@@ -1,0 +1,29 @@
+[project]
+name = "irip-contest-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "pydantic-settings",
+    "sqlalchemy>=2",
+    "psycopg[binary]",
+]
+
+[dependency-groups]
+dev = ["pytest", "httpx", "ruff", "black"]
+
+[tool.pytest.ini_options]
+addopts = "-m \"not stand\""
+markers = ["stand: needs the running stand (Postgres, Judge0, Moodle)"]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.black]
+target-version = ["py312"]

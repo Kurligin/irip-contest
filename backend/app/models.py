@@ -1,0 +1,271 @@
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Text,
+    TypeDecorator,
+    UniqueConstraint,
+)
+from sqlalchemy.engine import Dialect
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+
+LANGS = ("cpp", "python")
+
+
+class UTCDateTime(TypeDecorator[datetime]):
+    """Timezone-aware datetime on every backend (SQLite drops tzinfo on read)."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: datetime | None, dialect: Dialect
+    ) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("naive datetime is not allowed")
+        return value.astimezone(UTC)
+
+    def process_result_value(
+        self, value: datetime | None, dialect: Dialect
+    ) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value
+
+
+def _choice(name: str, *values: str) -> Enum:
+    return Enum(
+        *values, name=name, native_enum=False, create_constraint=True, length=32
+    )
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _default_rules() -> dict[str, Any]:
+    return {
+        "forbidden": [],
+        "passed_topics": None,
+        "required_method": None,
+        "forbidden_libs": [],
+    }
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lti_sub: Mapped[str | None] = mapped_column(unique=True)
+    moodle_user_id: Mapped[int | None]
+    name: Mapped[str] = mapped_column(default="")
+    is_teacher: Mapped[bool] = mapped_column(default=False)
+
+
+class Course(Base):
+    __tablename__ = "courses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lti_context_id: Mapped[str] = mapped_column(unique=True)
+    title: Mapped[str] = mapped_column(default="")
+
+    groups: Mapped[list["Group"]] = relationship(back_populates="course")
+    practices: Mapped[list["Practice"]] = relationship(back_populates="course")
+
+
+class Group(Base):
+    __tablename__ = "groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"))
+    moodle_group_id: Mapped[int | None]
+    name: Mapped[str] = mapped_column(default="")
+
+    course: Mapped[Course] = relationship(back_populates="groups")
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), primary_key=True)
+
+
+class Practice(Base):
+    __tablename__ = "practices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"))
+    lti_resource_link_id: Mapped[str] = mapped_column(unique=True)
+    title: Mapped[str] = mapped_column(default="")
+    lineitem_url: Mapped[str | None]
+
+    course: Mapped[Course] = relationship(back_populates="practices")
+    tasks: Mapped[list["Task"]] = relationship(
+        back_populates="practice", order_by="Task.position"
+    )
+
+
+class Task(Base):
+    __tablename__ = "tasks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    practice_id: Mapped[int] = mapped_column(ForeignKey("practices.id"))
+    position: Mapped[int]
+    title: Mapped[str]
+    statement_md: Mapped[str] = mapped_column(Text, default="")
+    examples: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
+    time_limit_ms: Mapped[int] = mapped_column(default=1000)
+    memory_mb: Mapped[int] = mapped_column(default=256)
+    max_score: Mapped[float]
+    languages: Mapped[list[str]] = mapped_column(JSON, default=lambda: list(LANGS))
+    scoring: Mapped[str] = mapped_column(
+        _choice("scoring", "proportional", "all_or_nothing"), default="proportional"
+    )
+    starred: Mapped[bool] = mapped_column(default=False)
+    reference_lang: Mapped[str | None] = mapped_column(
+        _choice("reference_lang", *LANGS)
+    )
+    reference_source: Mapped[str | None] = mapped_column(Text)
+    rules: Mapped[dict[str, Any]] = mapped_column(JSON, default=_default_rules)
+
+    practice: Mapped[Practice] = relationship(back_populates="tasks")
+    tests: Mapped[list["TestCase"]] = relationship(
+        back_populates="task", order_by="TestCase.position"
+    )
+
+
+class TestCase(Base):
+    __tablename__ = "test_cases"
+    __test__ = False  # not a pytest class
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    position: Mapped[int]
+    label: Mapped[str] = mapped_column(default="")
+    kind: Mapped[str] = mapped_column(
+        _choice("test_kind", "example", "killer", "easy", "medium", "edge", "custom")
+    )
+    input: Mapped[str] = mapped_column(Text, default="")
+    expected: Mapped[str] = mapped_column(Text, default="")
+    valid: Mapped[bool] = mapped_column(default=True)
+
+    task: Mapped[Task] = relationship(back_populates="tests")
+
+
+class GroupSettings(Base):
+    __tablename__ = "group_settings"
+
+    practice_id: Mapped[int] = mapped_column(
+        ForeignKey("practices.id"), primary_key=True
+    )
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"), primary_key=True)
+    deadline: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    strictness: Mapped[str] = mapped_column(
+        _choice("strictness", "soft", "normal", "strict"), default="normal"
+    )
+    run_hour: Mapped[int | None]
+
+
+class Submission(Base):
+    __tablename__ = "submissions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    lang: Mapped[str] = mapped_column(_choice("submission_lang", *LANGS))
+    source: Mapped[str] = mapped_column(Text)
+    filename: Mapped[str] = mapped_column(default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+    late: Mapped[bool] = mapped_column(default=False)
+    status: Mapped[str] = mapped_column(
+        _choice("submission_status", "uploaded", "judged", "error"),
+        default="uploaded",
+    )
+
+    user: Mapped[User] = relationship()
+    task: Mapped[Task] = relationship()
+    runs: Mapped[list["TestRun"]] = relationship(back_populates="submission")
+
+
+class TestRun(Base):
+    __tablename__ = "test_runs"
+    __test__ = False  # not a pytest class
+
+    submission_id: Mapped[int] = mapped_column(
+        ForeignKey("submissions.id"), primary_key=True
+    )
+    test_id: Mapped[int] = mapped_column(ForeignKey("test_cases.id"), primary_key=True)
+    verdict: Mapped[str]
+    time_ms: Mapped[int | None]
+    memory_kb: Mapped[int | None]
+
+    submission: Mapped[Submission] = relationship(back_populates="runs")
+    test: Mapped[TestCase] = relationship()
+
+
+class Analysis(Base):
+    __tablename__ = "analyses"
+
+    submission_id: Mapped[int] = mapped_column(
+        ForeignKey("submissions.id"), primary_key=True
+    )
+    findings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    ai_level: Mapped[str] = mapped_column(
+        _choice("ai_level", "none", "weak", "strong"), default="none"
+    )
+    reasons: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    similar_to: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    supported: Mapped[bool] = mapped_column(default=True)
+
+
+class Grade(Base):
+    __tablename__ = "grades"
+    __table_args__ = (UniqueConstraint("user_id", "practice_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    practice_id: Mapped[int] = mapped_column(ForeignKey("practices.id"))
+    task_scores: Mapped[dict[str, float]] = mapped_column(JSON, default=dict)
+    prelim_score: Mapped[float | None]
+    prelim_comment: Mapped[str | None] = mapped_column(Text)
+    final_score: Mapped[float | None]
+    final_comment: Mapped[str | None] = mapped_column(Text)
+    locked_in_person: Mapped[bool] = mapped_column(default=False)
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    user: Mapped[User] = relationship()
+    practice: Mapped[Practice] = relationship()
+
+
+class BatchRun(Base):
+    __tablename__ = "batch_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    practice_id: Mapped[int] = mapped_column(ForeignKey("practices.id"))
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"))
+    scheduled_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    status: Mapped[str] = mapped_column(
+        _choice("batch_status", "queued", "running", "done", "failed"),
+        default="queued",
+    )
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class AiSolution(Base):
+    __tablename__ = "ai_solutions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    lang: Mapped[str] = mapped_column(_choice("ai_solution_lang", *LANGS))
+    source: Mapped[str] = mapped_column(Text)
