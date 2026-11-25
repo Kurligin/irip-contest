@@ -1,0 +1,22 @@
+from dataclasses import dataclass
+from typing import Literal
+
+RunStatus = Literal["ok", "tle", "mle", "re", "ce", "ole", "internal"]
+
+
+@dataclass(frozen=True)
+class Limits:
+    time_ms: int
+    memory_mb: int
+    output_kb: int = 1024
+
+
+@dataclass(frozen=True)
+class RunResult:
+    status: RunStatus
+    stdout: str
+    stderr: str
+    compile_output: str
+    time_ms: int | None
+    memory_kb: int | None
+    wall_ms: int
