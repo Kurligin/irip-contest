@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     max_parallel: int = 4
     run_hour: int = 3
     tz: str = "Europe/Moscow"
+    # built frontend; empty — frontend/dist next to the backend
+    frontend_dist: str = ""
 
 
 @lru_cache

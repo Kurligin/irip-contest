@@ -1,10 +1,14 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import models  # noqa: F401  registers tables on Base.metadata
+from app.api import me
 from app.config import get_settings
 from app.db import Base, engine
 from app.lti import keys, launch
@@ -28,8 +32,31 @@ app.add_middleware(
     https_only=get_settings().cookie_secure,
 )
 app.include_router(launch.router)
+app.include_router(me.router)
 
 
 @app.get("/api/health")
 def health() -> dict[str, bool]:
     return {"ok": True}
+
+
+def mount_frontend(target: FastAPI, dist: Path) -> None:
+    """Serve the built frontend: assets and index.html for client-side routes."""
+    index = dist / "index.html"
+
+    def spa(path: str) -> FileResponse:
+        return FileResponse(index)
+
+    # only the app's own pages: /api/* and /lti/* keep their 404s
+    for prefix in ("/practice", "/teacher"):
+        target.add_api_route(prefix + "/{path:path}", spa, include_in_schema=False)
+    target.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+
+# repo root/frontend/dist; in the image /app/frontend/dist
+_dist = Path(
+    get_settings().frontend_dist
+    or Path(__file__).resolve().parents[2] / "frontend" / "dist"
+)
+if (_dist / "index.html").is_file():
+    mount_frontend(app, _dist)
