@@ -31,9 +31,14 @@ def test_ce_is_zero() -> None:
     assert task_score(["CE"] * 3, 2.0, "proportional") == 0.0
 
 
-def test_empty_is_zero() -> None:
-    assert task_score([], 2.0, "proportional") == 0.0
-    assert task_score([], 2.0, "all_or_nothing") == 0.0
+def test_empty_is_none() -> None:
+    assert task_score([], 2.0, "proportional") is None
+    assert task_score([], 2.0, "all_or_nothing") is None
+
+
+def test_internal_error_is_none() -> None:
+    assert task_score(["OK", "IE", "OK"], 2.0, "proportional") is None
+    assert task_score(["IE"], 2.0, "all_or_nothing") is None
 
 
 def test_pick_counted_last_on_time() -> None:
@@ -59,3 +64,15 @@ def test_pick_counted_only_late() -> None:
 
 def test_pick_counted_empty() -> None:
     assert pick_counted([], DEADLINE) == (None, False)
+
+
+def test_pick_counted_no_deadline() -> None:
+    subs = [_sub(2, 30), _sub(1, -30)]
+    assert pick_counted(subs, None) == (subs[0], False)
+
+
+def test_pick_counted_same_time_by_id() -> None:
+    subs = [_sub(3, -5), _sub(2, -5)]
+    counted, _ = pick_counted(subs, DEADLINE)
+    assert counted is subs[0]
+    assert pick_counted(subs, None)[0] is subs[0]
