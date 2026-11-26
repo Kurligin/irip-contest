@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -146,11 +145,6 @@ def load_env() -> None:
             os.environ.setdefault(key, value)
 
 
-def random_password() -> str:
-    # Meets Moodle's default policy; demo users are reached via admin "log in as".
-    return "Aa1-" + secrets.token_urlsafe(12)
-
-
 def ensure_course(m: Moodle) -> int:
     found = m.call(
         "core_course_get_courses_by_field", field="shortname", value=COURSE_SHORTNAME
@@ -178,7 +172,7 @@ def ensure_users(m: Moodle, wanted: dict[str, tuple[str, str]]) -> dict[str, int
     missing = [
         {
             "username": name,
-            "password": random_password(),
+            "password": name,  # demo stand: login == password, needs passwordpolicy=0
             "firstname": first,
             "lastname": last,
             "email": f"{name}@example.com",
