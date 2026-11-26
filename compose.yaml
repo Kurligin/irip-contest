@@ -1,0 +1,89 @@
+# Test stand: Judge0 CE 1.13.1 (sandbox) + Moodle 4.5 LTS copy.
+# Judge0 part follows the official v1.13.1 release docker-compose.yml; needs cgroup v1 on the host.
+# Secrets: ./judge0.conf (Judge0) and ./.env (Moodle), both stay on the host. See moodle/README.md.
+
+x-logging: &default-logging
+  logging:
+    driver: json-file
+    options:
+      max-size: 100M
+
+services:
+  judge0-server:
+    image: judge0/judge0:1.13.1
+    volumes:
+      - ./judge0.conf:/judge0.conf:ro
+    ports:
+      - "2358:2358"
+    privileged: true
+    <<: *default-logging
+    restart: unless-stopped
+    depends_on: [judge0-db, judge0-redis]
+
+  judge0-workers:
+    image: judge0/judge0:1.13.1
+    command: ["./scripts/workers"]
+    volumes:
+      - ./judge0.conf:/judge0.conf:ro
+    privileged: true
+    <<: *default-logging
+    restart: unless-stopped
+    depends_on: [judge0-db, judge0-redis]
+
+  judge0-db:
+    image: postgres:16.2
+    env_file: judge0.conf
+    volumes:
+      - judge0-data:/var/lib/postgresql/data/
+    <<: *default-logging
+    restart: unless-stopped
+
+  judge0-redis:
+    image: redis:7.2.4
+    command:
+      [
+        "bash",
+        "-c",
+        'docker-entrypoint.sh --appendonly no --requirepass "$$REDIS_PASSWORD"',
+      ]
+    env_file: judge0.conf
+    <<: *default-logging
+    restart: unless-stopped
+
+  moodle-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: moodle
+      POSTGRES_USER: moodle
+      POSTGRES_PASSWORD: ${MOODLE_DB_PASSWORD:?set in .env}
+    volumes:
+      - moodle-db:/var/lib/postgresql/data
+    <<: *default-logging
+    restart: unless-stopped
+
+  moodle:
+    image: erseco/alpine-moodle:v4.5.16
+    environment:
+      SITE_URL: ${MOODLE_URL:?set in .env}
+      DB_TYPE: pgsql
+      DB_HOST: moodle-db
+      DB_NAME: moodle
+      DB_USER: moodle
+      DB_PASS: ${MOODLE_DB_PASSWORD}
+      MOODLE_USERNAME: admin
+      MOODLE_PASSWORD: ${MOODLE_ADMIN_PASSWORD:?set in .env}
+      MOODLE_EMAIL: admin@example.com
+      MOODLE_SITENAME: Kubok-IRIP-demo  # no spaces: the image passes it to install.php unquoted
+      MOODLE_LANGUAGE: en
+    ports:
+      - "8080:8080"
+    volumes:
+      - moodledata:/var/www/moodledata
+    depends_on: [moodle-db]
+    <<: *default-logging
+    restart: unless-stopped
+
+volumes:
+  judge0-data:
+  moodle-db:
+  moodledata:
