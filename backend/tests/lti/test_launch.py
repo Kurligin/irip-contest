@@ -4,6 +4,7 @@ import time
 from typing import Annotated
 from urllib.parse import parse_qs, urlparse
 
+import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
@@ -17,7 +18,17 @@ from app.db import get_session
 from app.lti import keys
 from app.models import Course, Practice, User
 
-from .conftest import CLIENT_ID, INSTRUCTOR, ISSUER, LINEITEM, launch_with
+from .conftest import (
+    CLAIM,
+    CLIENT_ID,
+    INSTRUCTOR,
+    ISSUER,
+    LINEITEM,
+    PLATFORM_KID,
+    claims,
+    launch_with,
+    start_login,
+)
 
 
 def test_login_redirects_to_platform_auth(client: TestClient) -> None:
@@ -112,12 +123,14 @@ def test_replayed_nonce_rejected(
 ) -> None:
     first, token, state = launch_with(client, platform_key)
     assert first.status_code == 302
+    client.cookies.set("lti_state", state)  # same browser: only the nonce is reused
     replay = client.post(
         "/lti/launch",
         data={"id_token": token, "state": state},
         follow_redirects=False,
     )
     assert replay.status_code == 401
+    assert replay.json()["detail"] == "unknown or used state"
 
 
 def test_expired_token_rejected(
@@ -219,3 +232,38 @@ def test_student_is_not_teacher(session: Session) -> None:
     probe = TestClient(_probe_app(session))
     probe.get(f"/login/{user.id}")
     assert probe.get("/probe/1").status_code == 403
+
+
+def test_launch_without_state_cookie_rejected(
+    client: TestClient, platform_key: rsa.RSAPrivateKey
+) -> None:
+    state, nonce = start_login(client)
+    client.cookies.clear()
+    token = jwt.encode(
+        claims(nonce), platform_key, algorithm="RS256", headers={"kid": PLATFORM_KID}
+    )
+    response = client.post(
+        "/lti/launch",
+        data={"id_token": token, "state": state},
+        follow_redirects=False,
+    )
+    assert response.status_code == 401
+
+
+def test_other_user_in_same_browser_does_not_inherit_teacher_courses(
+    client: TestClient, session: Session, platform_key: rsa.RSAPrivateKey
+) -> None:
+    launch_with(client, platform_key, **{CLAIM + "roles": [INSTRUCTOR]})
+    first_course = session.scalars(select(Course)).one()
+    launch_with(
+        client,
+        platform_key,
+        sub="43",
+        **{
+            CLAIM + "roles": [INSTRUCTOR],
+            CLAIM + "context": {"id": "6", "title": "Other"},
+            CLAIM + "resource_link": {"id": "12", "title": "P"},
+        },
+    )
+    probe_client = TestClient(_probe_app(session), cookies=client.cookies)
+    assert probe_client.get(f"/probe/{first_course.id}").status_code == 403

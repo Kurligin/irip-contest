@@ -21,8 +21,9 @@ AGS_CLAIM = "https://purl.imsglobal.org/spec/lti-ags/claim/endpoint"
 INSTRUCTOR = "membership#Instructor"
 STATE_TTL = 600
 
-# state -> (nonce, expires_at). Kept server-side, not in a cookie: Moodle posts the
-# id_token cross-site, and a SameSite=Lax cookie is not sent on that POST.
+STATE_COOKIE = "lti_state"
+
+# state -> (nonce, expires_at); the state is also bound to the browser by a cookie.
 # Popping it on launch makes both state and nonce single-use.
 # shortcut: one uvicorn process only; move to a table if we run several workers
 pending: dict[str, tuple[str, float]] = {}
@@ -67,10 +68,26 @@ async def login(request: Request) -> RedirectResponse:
     }
     if "lti_message_hint" in params:
         query["lti_message_hint"] = params["lti_message_hint"]
-    return RedirectResponse(f"{settings.lti_auth_url}?{urlencode(query)}", 302)
+    response = RedirectResponse(f"{settings.lti_auth_url}?{urlencode(query)}", 302)
+    https = request.url.scheme == "https"
+    # SameSite=None needs Secure; on plain http only Lax is accepted by browsers,
+    # and then the cookie reaches the launch only if Moodle and the tool are same-site
+    response.set_cookie(
+        STATE_COOKIE,
+        state,
+        max_age=STATE_TTL,
+        path="/lti",
+        httponly=True,
+        secure=https,
+        samesite="none" if https else "lax",
+    )
+    return response
 
 
-def _verify(id_token: str, state: str) -> dict[str, Any]:
+def _verify(id_token: str, state: str, cookie_state: str) -> dict[str, Any]:
+    # login CSRF: the launch must come to the browser that started the login
+    if not state or not secrets.compare_digest(state, cookie_state):
+        raise HTTPException(401, "state does not match this browser")
     entry = pending.pop(state, None)
     if entry is None or entry[1] < time.monotonic():
         raise HTTPException(401, "unknown or used state")
@@ -125,7 +142,11 @@ def launch(
     session: Annotated[Session, Depends(get_session)],
 ) -> RedirectResponse:
     # sync on purpose: JWKS fetch and DB calls run in the threadpool
-    claims = _verify(params.get("id_token", ""), params.get("state", ""))
+    claims = _verify(
+        params.get("id_token", ""),
+        params.get("state", ""),
+        request.cookies.get(STATE_COOKIE, ""),
+    )
     teacher = any(INSTRUCTOR in role for role in claims.get(CLAIM + "roles", []))
     context = claims[CLAIM + "context"]
     link = claims[CLAIM + "resource_link"]
@@ -145,12 +166,20 @@ def launch(
     session.add(practice)
     session.commit()
 
-    request.session["user_id"] = user.id
+    same_user = request.session.get("user_id") == user.id
+    courses = set(request.session.get("teacher_courses", [])) if same_user else set()
     if teacher:
-        courses = set(request.session.get("teacher_courses", [])) | {course.id}
-        request.session["teacher_courses"] = sorted(courses)
-        return RedirectResponse(f"/teacher/practice/{practice.id}", 302)
-    return RedirectResponse(f"/practice/{practice.id}", 302)
+        courses.add(course.id)
+    else:
+        courses.discard(course.id)
+    # a new login never inherits anything from someone else's session
+    request.session.clear()
+    request.session["user_id"] = user.id
+    request.session["teacher_courses"] = sorted(courses)
+    target = "/teacher/practice" if teacher else "/practice"
+    response = RedirectResponse(f"{target}/{practice.id}", 302)
+    response.delete_cookie(STATE_COOKIE, path="/lti")
+    return response
 
 
 @router.get("/jwks")
