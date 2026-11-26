@@ -1,0 +1,9 @@
+# Allow-list: the build context on the stand (/opt/irip) also holds .env, judge0.conf and Judge0 sources.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app
+!frontend
+frontend/node_modules
+frontend/dist
+**/__pycache__

@@ -7,6 +7,7 @@
 |---|---|
 | Moodle (админ — `admin`) | http://192.168.1.125:8080 |
 | Judge0 CE 1.13.1 API (заголовок `X-Auth-Token`) | http://192.168.1.125:2358 |
+| Приложение (сервис контеста, LTI-инструмент) | http://192.168.1.125:8000 |
 
 ## Секреты
 
@@ -78,6 +79,72 @@
    перед выкладкой наружу сменить. Повторный запуск ничего не дублирует.
    Пароли студентов и преподавателя случайные и нигде не сохраняются: заходить под ними — через
    «Войти под именем» у админа.
+
+## Приложение
+
+Сервис контеста — контейнер `app` (образ собирается из `Dockerfile` в корне: фронтенд + бэкенд) и его база
+`app-db`. Стоит на той же ВМ, что и Moodle: кука входа по LTI ставится на хост `192.168.1.125`, на другом
+хосте она не дойдёт.
+
+Moodle и Judge0 приложение зовёт по внешним адресам (`MOODLE_URL`, `JUDGE0_URL`), а не `http://moodle:8080`:
+`iss` в токене запуска и адресат токена AGS (`aud` = `…/mod/lti/token.php`) Moodle сверяет со своим
+`wwwroot`, то есть с `http://192.168.1.125:8080`. Из контейнера этот адрес доступен через опубликованный порт.
+Ключ подписи инструмента бэкенд создаёт сам при первом старте в томе `app-keys` (`/data/lti_private.pem`),
+открытая часть — на `/lti/jwks`; при пересборке образа ключ не меняется.
+
+1. С ноутбука, из корня репозитория — исходники на ВМ (`.env` и сборочный мусор не копируются):
+   ```sh
+   rsync -a compose.yaml Dockerfile .dockerignore irip-vm:/opt/irip/
+   rsync -a --exclude .env --exclude node_modules --exclude dist --exclude .venv --exclude __pycache__ \
+     --exclude .pytest_cache --exclude .ruff_cache backend frontend moodle irip-vm:/opt/irip/
+   ```
+2. Дальше на ВМ (`ssh irip-vm`). Секреты приложения — в `.env`, не печатаются:
+   ```sh
+   cd /opt/irip && umask 077
+   grep -q '^APP_DB_PASSWORD=' .env || echo "APP_DB_PASSWORD=$(openssl rand -hex 16)" >> .env
+   grep -q '^SECRET_KEY=' .env || echo "SECRET_KEY=$(openssl rand -hex 32)" >> .env
+   ```
+3. Сборка и запуск (нужно около 1 ГБ свободного места на время сборки, `df -h /`):
+   ```sh
+   docker compose build app
+   docker compose up -d app-db app
+   curl -fsS http://192.168.1.125:8000/api/health      # {"ok":true}
+   ```
+4. Синтаксис скриптов Moodle — внутри контейнера Moodle (там тот же PHP, что их исполнит):
+   ```sh
+   docker compose exec -T moodle php -l < moodle/setup_ws.php
+   docker compose exec -T moodle php -l < moodle/register_lti.php
+   ```
+   Оба — `No syntax errors detected`.
+5. Веб-сервисы (идемпотентно; токены пишутся в `.env`, не печатаются):
+   ```sh
+   sh moodle/setup_ws.sh
+   ```
+6. Регистрация инструмента в Moodle и запись `LTI_*` в `.env` (идемпотентно: повторный запуск обновит тот же
+   инструмент с тем же `client_id`):
+   ```sh
+   docker compose exec -T -e TOOL_URL=http://192.168.1.125:8000 moodle php < moodle/register_lti.php \
+     | grep '^LTI_' | while IFS= read -r line; do
+         sed -i "/^${line%%=*}=/d" .env && printf '%s\n' "$line" >> .env
+       done
+   grep -c '^LTI_' .env      # 6
+   ```
+7. Перезапуск `app` с новыми переменными (`restart` переменные не перечитывает, `up -d` пересоздаёт контейнер):
+   ```sh
+   docker compose up -d app
+   docker compose exec -T app python -c \
+     "import urllib.request as u; print(u.urlopen('http://192.168.1.125:8080/mod/lti/certs.php').status)"  # 200
+   ```
+8. Активность в курсе — через интерфейс (сайт на английском). Готового CLI для создания экземпляра
+   `mod_lti` в Moodle нет, а свой PHP-скрипт с `create_module` пришлось бы отдельно проверять; форма
+   интерфейса сама создаёт элемент журнала оценок под AGS. Под `admin`: курс «Информатика (демо)» →
+   **Edit mode** → в разделе **Add an activity or resource** → **IRIP Contest** (инструмент виден в выборе
+   активностей, так его регистрирует `register_lti.php`) → **Activity name** `🧩 Практика. Массивы` →
+   **Save and return to course**.
+9. Проверка входа — в двух приватных окнах браузера (у каждого своя сессия):
+   `teacher1` / `teacher1` → курс → «🧩 Практика. Массивы» → в новом окне открывается экран преподавателя
+   приложения; `student01` / `student01` → та же активность → экран студента. Ошибки запуска —
+   `docker compose logs --tail 50 app`.
 
 ## Проверка
 

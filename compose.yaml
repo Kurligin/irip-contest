@@ -1,4 +1,4 @@
-# Test stand: Judge0 CE 1.13.1 (sandbox) + Moodle 4.5 LTS copy.
+# Test stand: Judge0 CE 1.13.1 (sandbox) + Moodle 4.5 LTS copy + the contest service (app).
 # Judge0 part follows the official v1.13.1 release docker-compose.yml; needs cgroup v1 on the host.
 # Secrets: ./judge0.conf (Judge0) and ./.env (Moodle), both stay on the host. See moodle/README.md.
 # Port 2358 is open to the LAN, so judge0.conf sets AUTHN_TOKEN (header X-Auth-Token).
@@ -84,7 +84,49 @@ services:
     <<: *default-logging
     restart: unless-stopped
 
+  app-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:?set in .env}
+    volumes:
+      - app-db:/var/lib/postgresql/data
+    <<: *default-logging
+    restart: unless-stopped
+
+  # The app reaches Moodle and Judge0 by their external addresses (MOODLE_URL, JUDGE0_URL), not
+  # http://moodle:8080: LTI iss and the token endpoint audience must equal Moodle wwwroot, and the
+  # LTI login cookie needs the app on the same host 192.168.1.125 as Moodle.
+  app:
+    build: .
+    image: irip-contest:latest
+    environment:
+      DATABASE_URL: postgresql+psycopg://app:${APP_DB_PASSWORD}@app-db:5432/app
+      SECRET_KEY: ${SECRET_KEY:?set in .env}
+      MOODLE_URL: ${MOODLE_URL}
+      MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
+      JUDGE0_URL: ${JUDGE0_URL:-}
+      JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
+      # empty until register_lti.php has run; filled in .env afterwards
+      LTI_ISSUER: ${LTI_ISSUER:-}
+      LTI_CLIENT_ID: ${LTI_CLIENT_ID:-}
+      LTI_DEPLOYMENT_ID: ${LTI_DEPLOYMENT_ID:-}
+      LTI_AUTH_URL: ${LTI_AUTH_URL:-}
+      LTI_TOKEN_URL: ${LTI_TOKEN_URL:-}
+      LTI_JWKS_URL: ${LTI_JWKS_URL:-}
+      LTI_PRIVATE_KEY_PATH: /data/lti_private.pem
+    ports:
+      - "8000:8000"
+    volumes:
+      - app-keys:/data
+    depends_on: [app-db]
+    <<: *default-logging
+    restart: unless-stopped
+
 volumes:
+  app-db:
+  app-keys:
   judge0-data:
   moodle-db:
   moodledata:
