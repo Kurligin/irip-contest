@@ -51,6 +51,8 @@ def mock_judge0(results: list[dict]) -> respx.Route:
 async def test_status_mapping() -> None:
     results = [done(3, "3\n"), done(5), done(6, compile_output=b64("err")), done(7)]
     results += [done(11), done(12), done(13), done(14), done(11, memory=64 * 1024)]
+    results += [done(8), done(11, memory=62259), done(11, memory=62300)]
+    results += [done(12, exit_signal=9), done(11, stderr=b64("MemoryError\n"))]
     mock_judge0(results)
     runs = await Judge0Sandbox(URL).run_many("cpp", "src", ["x"] * len(results), LIMITS)
     assert [r.status for r in runs] == [
@@ -62,6 +64,11 @@ async def test_status_mapping() -> None:
         "re",
         "internal",
         "internal",
+        "mle",
+        "ole",
+        "re",
+        "mle",
+        "mle",
         "mle",
     ]
     assert runs[0].stdout == "3\n"
@@ -83,6 +90,7 @@ async def test_request_is_base64_with_limits() -> None:
     assert sub["cpu_time_limit"] == 1.0
     assert sub["memory_limit"] == 64 * 1024
     assert sub["max_file_size"] == 2
+    assert sub["wall_time_limit"] == 3.0
     assert "X-Auth-Token" not in request.headers
 
 
@@ -138,6 +146,112 @@ async def test_http_error_is_internal() -> None:
     respx.post(f"{URL}/submissions/batch").mock(return_value=httpx.Response(503))
     [run] = await Judge0Sandbox(URL).run_many("rust", "s", [""], LIMITS)
     assert run.status == "internal"
+
+
+@pytest.mark.parametrize(
+    ("time_ms", "wall_s"), [(100, 2.0), (1000, 3.0), (5000, 15.0), (15000, 20.0)]
+)
+@pytest.mark.anyio
+@respx.mock
+async def test_wall_time_limit(time_ms: int, wall_s: float) -> None:
+    mock_judge0([done(3)])
+    await Judge0Sandbox(URL).run_many("c", "s", [""], Limits(time_ms, 64))
+    sub = json.loads(respx.calls[0].request.content)["submissions"][0]
+    assert sub["wall_time_limit"] == wall_s
+
+
+@pytest.mark.parametrize(
+    ("limits", "field"),
+    [
+        (Limits(time_ms=15001, memory_mb=64), "time"),
+        (Limits(time_ms=1000, memory_mb=501), "memory"),
+        (Limits(time_ms=1000, memory_mb=64, output_kb=4096), "output"),
+    ],
+)
+@pytest.mark.anyio
+@respx.mock
+async def test_limits_over_stand_max_rejected_before_sending(
+    limits: Limits, field: str
+) -> None:
+    with pytest.raises(ValueError, match=field):
+        await Judge0Sandbox(URL).run_many("c", "s", [""], limits)
+    assert not respx.calls
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_rejected_batch_item_is_internal_with_judge0_error() -> None:
+    respx.post(f"{URL}/submissions/batch").mock(
+        return_value=httpx.Response(
+            201,
+            json=[{"token": "t0"}, {"memory_limit": ["must be at most 512000"]}],
+        )
+    )
+    get = respx.get(f"{URL}/submissions/batch").mock(
+        return_value=httpx.Response(200, json={"submissions": [done(3, "1")]})
+    )
+    runs = await Judge0Sandbox(URL).run_many("c", "s", ["a", "b"], LIMITS)
+    assert [r.status for r in runs] == ["ok", "internal"]
+    assert "must be at most 512000" in runs[1].stderr
+    assert "KeyError" not in runs[1].stderr
+    assert all(c.request.url.params["tokens"] == "t0" for c in get.calls)
+
+
+def sequence(*statuses: int) -> list[dict]:
+    """Poll replies: one submission going through the given status ids."""
+    return [
+        {"submissions": [{"token": "t0", "status": {"id": s, "description": "x"}}]}
+        for s in statuses
+    ]
+
+
+def mock_polls(polls: list[dict], final: dict) -> respx.Route:
+    replies = iter(polls)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if request.url.params["fields"] == "token,status":
+            return httpx.Response(200, json=next(replies, polls[-1]))
+        return httpx.Response(200, json={"submissions": [final]})
+
+    respx.post(f"{URL}/submissions/batch").mock(
+        return_value=httpx.Response(201, json=[{"token": "t0"}])
+    )
+    return respx.get(f"{URL}/submissions/batch").mock(side_effect=reply)
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_polls_status_only_then_fetches_full_once() -> None:
+    get = mock_polls(sequence(1, 2, 3), done(3, "42"))
+    sandbox = Judge0Sandbox(URL, poll_interval_s=0)
+    [run] = await sandbox.run_many("c", "s", [""], LIMITS)
+    assert run.status == "ok"
+    assert run.stdout == "42"
+    fields = [c.request.url.params["fields"] for c in get.calls]
+    assert fields[:3] == ["token,status"] * 3
+    assert len(fields) == 4
+    assert "stdout" in fields[3]
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_queue_time_not_counted_in_poll_timeout() -> None:
+    mock_polls(sequence(*[1] * 8, 3), done(3, "ok"))
+    sandbox = Judge0Sandbox(URL, poll_timeout_s=0.02, poll_interval_s=0.005)
+    [run] = await sandbox.run_many("c", "s", [""], LIMITS)
+    assert run.status == "ok"
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_batch_ceiling_covers_queue_time() -> None:
+    mock_polls(sequence(1), done(3))
+    sandbox = Judge0Sandbox(
+        URL, poll_timeout_s=10, poll_interval_s=0.005, batch_timeout_s=0.02
+    )
+    [run] = await sandbox.run_many("c", "s", [""], LIMITS)
+    assert run.status == "internal"
+    assert "timeout" in run.stderr
 
 
 def test_get_sandbox_judge0() -> None:

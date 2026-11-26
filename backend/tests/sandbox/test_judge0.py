@@ -59,7 +59,13 @@ async def test_python_tle(sandbox: Judge0Sandbox) -> None:
 
 async def test_memory_limit(sandbox: Judge0Sandbox) -> None:
     result = await run_one(sandbox, "python", "memory_hog.py", Limits(2000, 64))
-    assert result.status in ("mle", "re"), result
+    assert result.status == "mle", result
+
+
+async def test_stand_maximum_limits_accepted(sandbox: Judge0Sandbox) -> None:
+    limits = Limits(time_ms=15000, memory_mb=500, output_kb=4095)
+    runs = await sandbox.run_many("cpp", evil("sum.cpp"), ["1 2"], limits)
+    assert [r.status for r in runs] == ["ok"], runs
 
 
 async def test_compile_error(sandbox: Judge0Sandbox) -> None:
@@ -75,7 +81,7 @@ async def test_no_network(sandbox: Judge0Sandbox) -> None:
 
 async def test_output_flood(sandbox: Judge0Sandbox) -> None:
     result = await run_one(sandbox, "python", "output_flood.py")
-    assert result.status in ("ole", "tle"), result.status
+    assert result.status == "ole", result.status
     assert len(result.stdout) <= 1024 * 1024
 
 

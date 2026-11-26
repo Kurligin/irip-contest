@@ -9,8 +9,16 @@ from app.sandbox.base import Limits, RunResult, RunStatus
 from app.sandbox.langs import JUDGE0_IDS
 
 BATCH_SIZE = 20  # Judge0 max_submission_batch_size
-FIELDS = "status,stdout,stderr,compile_output,time,memory"
-PENDING = {1, 2}  # In Queue, Processing
+POLL_FIELDS = "token,status"
+FIELDS = "token,status,stdout,stderr,compile_output,time,memory,exit_signal"
+IN_QUEUE, PROCESSING = 1, 2
+PENDING = {IN_QUEUE, PROCESSING}
+SIGKILL = 9
+# maximums of the stand's Judge0 (GET /config_info); a larger limit is rejected there
+MAX_CPU_S = 15
+MAX_WALL_S = 20
+MAX_MEMORY_KB = 512000
+MAX_FILE_KB = 4096
 
 
 def _b64(text: str) -> str:
@@ -25,6 +33,27 @@ def _text(raw: bytes) -> str:
     return raw.decode(errors="replace")
 
 
+def _check(limits: Limits) -> None:
+    if limits.time_ms > MAX_CPU_S * 1000:
+        raise ValueError(
+            f"time limit {limits.time_ms} ms is over the sandbox maximum {MAX_CPU_S} s"
+        )
+    if limits.memory_mb * 1024 > MAX_MEMORY_KB:
+        raise ValueError(
+            f"memory limit {limits.memory_mb} MB is over the sandbox maximum"
+            f" {MAX_MEMORY_KB // 1024} MB"
+        )
+    if limits.output_kb + 1 > MAX_FILE_KB:
+        raise ValueError(
+            f"output limit {limits.output_kb} KB is over the sandbox maximum"
+            f" {MAX_FILE_KB - 1} KB"
+        )
+
+
+def _wall_s(limits: Limits) -> float:
+    return min(max(limits.time_ms * 3, 2000), MAX_WALL_S * 1000) / 1000
+
+
 def _status(status_id: int) -> RunStatus:
     if status_id == 3:
         return "ok"
@@ -32,6 +61,8 @@ def _status(status_id: int) -> RunStatus:
         return "tle"
     if status_id == 6:
         return "ce"
+    if status_id == 8:  # SIGXFSZ: wrote past max_file_size
+        return "ole"
     if 7 <= status_id <= 12:
         return "re"
     return "internal"
@@ -44,7 +75,13 @@ def _internal(message: str, wall_ms: int) -> RunResult:
 def _result(sub: dict[str, Any], limits: Limits, wall_ms: int) -> RunResult:
     status = _status(sub["status"]["id"])
     memory_kb = sub.get("memory")
-    if status in ("ok", "re") and memory_kb and memory_kb >= limits.memory_mb * 1024:
+    stderr = _text(_decode(sub.get("stderr")))
+    # Judge0 has no MLE status: a run killed near its memory limit reports re
+    if status == "re" and (
+        (memory_kb or 0) >= limits.memory_mb * 1024 * 0.95
+        or sub.get("exit_signal") == SIGKILL
+        or "MemoryError" in stderr
+    ):
         status = "mle"
     stdout = _decode(sub.get("stdout"))
     if len(stdout) > limits.output_kb * 1024:
@@ -54,7 +91,7 @@ def _result(sub: dict[str, Any], limits: Limits, wall_ms: int) -> RunResult:
     return RunResult(
         status=status,
         stdout=_text(stdout),
-        stderr=_text(_decode(sub.get("stderr"))),
+        stderr=stderr,
         compile_output=_text(_decode(sub.get("compile_output"))),
         time_ms=round(float(seconds) * 1000) if seconds is not None else None,
         memory_kb=memory_kb,
@@ -71,11 +108,13 @@ class Judge0Sandbox:
         auth_token: str = "",
         poll_timeout_s: float = 60.0,
         poll_interval_s: float = 0.5,
+        batch_timeout_s: float = 600.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.headers = {"X-Auth-Token": auth_token} if auth_token else {}
         self.poll_timeout_s = poll_timeout_s
         self.poll_interval_s = poll_interval_s
+        self.batch_timeout_s = batch_timeout_s
 
     def languages(self) -> list[str]:
         return list(JUDGE0_IDS)
@@ -83,6 +122,7 @@ class Judge0Sandbox:
     async def run_many(
         self, lang: str, source: str, stdins: list[str], limits: Limits
     ) -> list[RunResult]:
+        _check(limits)
         results: list[RunResult] = []
         async with httpx.AsyncClient(
             base_url=self.base_url, headers=self.headers, timeout=30
@@ -117,6 +157,7 @@ class Judge0Sandbox:
                 "memory_limit": limits.memory_mb * 1024,
                 # one KB over our limit, so an overflow shows up and becomes ole
                 "max_file_size": limits.output_kb + 1,
+                "wall_time_limit": _wall_s(limits),
             }
             for stdin in stdins
         ]
@@ -126,25 +167,59 @@ class Judge0Sandbox:
             json={"submissions": submissions},
         )
         response.raise_for_status()
-        tokens = ",".join(item["token"] for item in response.json())
-        deadline = started + self.poll_timeout_s
-        while True:
+        items = response.json()
+        tokens = [item.get("token") for item in items]
+        # poll timeout runs from leaving the queue: a long queue is not a hang
+        running_since: dict[str, float] = {}
+        live = [t for t in tokens if t]
+        finished: list[str] = []
+        timeouts: dict[str, str] = {}
+        while live:
             response = await client.get(
                 "/submissions/batch",
-                params={"tokens": tokens, "base64_encoded": "true", "fields": FIELDS},
+                params={"tokens": ",".join(live), "fields": POLL_FIELDS},
+            )
+            response.raise_for_status()
+            now = time.monotonic()
+            still: list[str] = []
+            for token, sub in zip(live, response.json()["submissions"], strict=True):
+                status_id = sub["status"]["id"]
+                if status_id not in PENDING:
+                    finished.append(token)
+                    continue
+                if status_id != IN_QUEUE:
+                    running_since.setdefault(token, now)
+                if now - started >= self.batch_timeout_s:
+                    timeouts[token] = "judge0: batch timeout"
+                elif now - running_since.get(token, now) >= self.poll_timeout_s:
+                    timeouts[token] = "judge0: poll timeout"
+                else:
+                    still.append(token)
+            live = still
+            if live:
+                await asyncio.sleep(self.poll_interval_s)
+        full: dict[str, dict[str, Any]] = {}
+        if finished:
+            response = await client.get(
+                "/submissions/batch",
+                params={
+                    "tokens": ",".join(finished),
+                    "base64_encoded": "true",
+                    "fields": FIELDS,
+                },
             )
             response.raise_for_status()
             subs = response.json()["submissions"]
-            wall_ms = round((time.monotonic() - started) * 1000)
-            if all(sub["status"]["id"] not in PENDING for sub in subs):
-                return [_result(sub, limits, wall_ms) for sub in subs]
-            if time.monotonic() >= deadline:
-                return [
-                    (
-                        _internal("judge0: poll timeout", wall_ms)
-                        if sub["status"]["id"] in PENDING
-                        else _result(sub, limits, wall_ms)
-                    )
-                    for sub in subs
-                ]
-            await asyncio.sleep(self.poll_interval_s)
+            full = dict(zip(finished, subs, strict=True))
+        wall_ms = round((time.monotonic() - started) * 1000)
+        return [
+            (
+                _result(full[token], limits, wall_ms)
+                if token in full
+                else _internal(
+                    timeouts.get(token) or f"judge0 rejected the submission: {item}",
+                    wall_ms,
+                )
+            )
+            for token, item in zip(tokens, items, strict=True)
+        ]
