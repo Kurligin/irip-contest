@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.models import User
+from app.models import CourseTeacher, User
 
 
 def current_user(
@@ -17,9 +17,7 @@ def current_user(
     return user
 
 
-def require_teacher(request: Request, user: User, course_id: int) -> None:
-    """403 unless the user launched this course as an instructor in this session."""
-    if not user.is_teacher or course_id not in request.session.get(
-        "teacher_courses", []
-    ):
+def require_teacher(user: User, course_id: int, session: Session) -> None:
+    """403 unless the last launch of this course by the user was as an instructor."""
+    if session.get(CourseTeacher, (user.id, course_id)) is None:
         raise HTTPException(403, "teachers of this course only")

@@ -3,16 +3,17 @@ import time
 from typing import Annotated, Any
 from urllib.parse import parse_qsl, urlencode
 
+import httpx
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_session
 from app.lti import keys
-from app.models import Course, Practice, User
+from app.models import Course, CourseTeacher, Practice, User
 
 router = APIRouter(prefix="/lti")
 
@@ -20,20 +21,29 @@ CLAIM = "https://purl.imsglobal.org/spec/lti/claim/"
 AGS_CLAIM = "https://purl.imsglobal.org/spec/lti-ags/claim/endpoint"
 INSTRUCTOR = "membership#Instructor"
 STATE_TTL = 600
+# seconds of clock skew allowed between Moodle and the tool for iat/exp
+LEEWAY = 30
+PENDING_MAX = 10_000
+CLEANUP_EVERY = 60
 
-STATE_COOKIE = "lti_state"
+# one cookie per login, so two tabs starting a launch at once do not clash
+STATE_COOKIE = "lti_state_"
 
 # state -> (nonce, expires_at); the state is also bound to the browser by a cookie.
 # Popping it on launch makes both state and nonce single-use.
 # shortcut: one uvicorn process only; move to a table if we run several workers
 pending: dict[str, tuple[str, float]] = {}
+_next_cleanup = 0.0
 
 
 async def _params(request: Request) -> dict[str, str]:
     """Query plus urlencoded body: LTI never posts multipart, so no form parser dep."""
     params = dict(request.query_params)
     if request.method == "POST":
-        params.update(parse_qsl((await request.body()).decode()))
+        try:
+            params.update(parse_qsl((await request.body()).decode()))
+        except UnicodeDecodeError as exc:
+            raise HTTPException(400, "request body is not UTF-8") from exc
     return params
 
 
@@ -48,9 +58,14 @@ async def login(request: Request) -> RedirectResponse:
     if not params.get("login_hint") or not params.get("target_link_uri"):
         raise HTTPException(400, "login_hint and target_link_uri are required")
 
+    global _next_cleanup
     now = time.monotonic()
-    for expired in [s for s, (_, exp) in pending.items() if exp < now]:
-        del pending[expired]
+    if now >= _next_cleanup or len(pending) >= PENDING_MAX:
+        for expired in [s for s, (_, exp) in pending.items() if exp < now]:
+            del pending[expired]
+        _next_cleanup = now + CLEANUP_EVERY
+    if len(pending) >= PENDING_MAX:
+        raise HTTPException(429, "too many logins in progress, try again later")
     state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     pending[state] = (nonce, now + STATE_TTL)
 
@@ -73,7 +88,7 @@ async def login(request: Request) -> RedirectResponse:
     # SameSite=None needs Secure; on plain http only Lax is accepted by browsers,
     # and then the cookie reaches the launch only if Moodle and the tool are same-site
     response.set_cookie(
-        STATE_COOKIE,
+        STATE_COOKIE + state,
         state,
         max_age=STATE_TTL,
         path="/lti",
@@ -85,24 +100,36 @@ async def login(request: Request) -> RedirectResponse:
 
 
 def _verify(id_token: str, state: str, cookie_state: str) -> dict[str, Any]:
+    if not state.isascii():
+        raise HTTPException(400, "malformed state")
     # login CSRF: the launch must come to the browser that started the login
-    if not state or not secrets.compare_digest(state, cookie_state):
+    if not state or not secrets.compare_digest(state.encode(), cookie_state.encode()):
         raise HTTPException(401, "state does not match this browser")
-    entry = pending.pop(state, None)
+    entry = pending.get(state)
     if entry is None or entry[1] < time.monotonic():
         raise HTTPException(401, "unknown or used state")
     settings = get_settings()
     try:
         kid = jwt.get_unverified_header(id_token).get("kid", "")
+        # fetched before the state is spent, so a JWKS outage can be retried
+        key = keys.platform_key(kid)
+    except (jwt.PyJWTError, KeyError) as exc:
+        raise HTTPException(401, f"invalid id_token: {exc}") from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "platform JWKS unavailable") from exc
+    if pending.pop(state, None) is None:  # a concurrent launch spent it first
+        raise HTTPException(401, "unknown or used state")
+    try:
         claims: dict[str, Any] = jwt.decode(
             id_token,
-            keys.platform_key(kid),
+            key,
             algorithms=["RS256"],
             audience=settings.lti_client_id,
             issuer=settings.lti_issuer,
+            leeway=LEEWAY,
             options={"require": ["exp", "iat", "sub", "nonce"]},
         )
-    except (jwt.PyJWTError, KeyError) as exc:
+    except jwt.PyJWTError as exc:
         raise HTTPException(401, f"invalid id_token: {exc}") from exc
     if claims["nonce"] != entry[0]:
         raise HTTPException(401, "nonce mismatch")
@@ -142,10 +169,9 @@ def launch(
     session: Annotated[Session, Depends(get_session)],
 ) -> RedirectResponse:
     # sync on purpose: JWKS fetch and DB calls run in the threadpool
+    state = params.get("state", "")
     claims = _verify(
-        params.get("id_token", ""),
-        params.get("state", ""),
-        request.cookies.get(STATE_COOKIE, ""),
+        params.get("id_token", ""), state, request.cookies.get(STATE_COOKIE + state, "")
     )
     teacher = any(INSTRUCTOR in role for role in claims.get(CLAIM + "roles", []))
     context = claims[CLAIM + "context"]
@@ -164,21 +190,23 @@ def launch(
     lineitem = claims.get(AGS_CLAIM, {}).get("lineitem")
     practice.lineitem_url = lineitem or practice.lineitem_url
     session.add(practice)
+    session.flush()
+    if teacher:
+        session.merge(CourseTeacher(user_id=user.id, course_id=course.id))
+    else:
+        session.execute(
+            delete(CourseTeacher).where(
+                CourseTeacher.user_id == user.id, CourseTeacher.course_id == course.id
+            )
+        )
     session.commit()
 
-    same_user = request.session.get("user_id") == user.id
-    courses = set(request.session.get("teacher_courses", [])) if same_user else set()
-    if teacher:
-        courses.add(course.id)
-    else:
-        courses.discard(course.id)
     # a new login never inherits anything from someone else's session
     request.session.clear()
     request.session["user_id"] = user.id
-    request.session["teacher_courses"] = sorted(courses)
     target = "/teacher/practice" if teacher else "/practice"
     response = RedirectResponse(f"{target}/{practice.id}", 302)
-    response.delete_cookie(STATE_COOKIE, path="/lti")
+    response.delete_cookie(STATE_COOKIE + state, path="/lti")
     return response
 
 

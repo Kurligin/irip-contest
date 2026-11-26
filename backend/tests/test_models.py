@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     Analysis,
     Course,
+    CourseTeacher,
     Grade,
     Group,
     Practice,
@@ -159,5 +160,16 @@ def test_group_unique_per_course(session: Session) -> None:
     session.add_all([Group(course=course, moodle_group_id=5)])
     session.commit()
     session.add(Group(course=course, moodle_group_id=5))
+    with pytest.raises(IntegrityError):
+        session.commit()
+
+
+def test_course_teacher_unique_per_user_course(session: Session) -> None:
+    user, course = User(lti_sub="t"), Course(lti_context_id="ctx-t")
+    session.add_all([user, course])
+    session.flush()
+    session.add(CourseTeacher(user_id=user.id, course_id=course.id))
+    session.commit()
+    session.add(CourseTeacher(user_id=user.id, course_id=course.id))
     with pytest.raises(IntegrityError):
         session.commit()

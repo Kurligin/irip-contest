@@ -74,6 +74,7 @@ class User(Base):
     lti_sub: Mapped[str | None] = mapped_column(unique=True)
     moodle_user_id: Mapped[int | None]
     name: Mapped[str] = mapped_column(default="")
+    # role of the last launch, for display only; rights are in CourseTeacher
     is_teacher: Mapped[bool] = mapped_column(default=False)
 
 
@@ -86,6 +87,15 @@ class Course(Base):
 
     groups: Mapped[list["Group"]] = relationship(back_populates="course")
     practices: Mapped[list["Practice"]] = relationship(back_populates="course")
+
+
+class CourseTeacher(Base):
+    """Instructor role per course, written by every LTI launch into that course."""
+
+    __tablename__ = "course_teachers"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), primary_key=True)
 
 
 class Group(Base):

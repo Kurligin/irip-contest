@@ -22,7 +22,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="irip-contest", lifespan=lifespan)
 # Lax: the session is set by the launch response and read by same-site navigation
 app.add_middleware(
-    SessionMiddleware, secret_key=get_settings().secret_key, same_site="lax"
+    SessionMiddleware,
+    secret_key=get_settings().secret_key,
+    same_site="lax",
+    https_only=get_settings().cookie_secure,
 )
 app.include_router(launch.router)
 

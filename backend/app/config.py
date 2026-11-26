@@ -6,6 +6,8 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     database_url: str
     secret_key: str
+    # Secure flag on the session cookie; turn on behind https
+    cookie_secure: bool = False
     judge0_url: str = ""
     judge0_auth_token: str = ""
     sandbox: str = "judge0"
