@@ -6,8 +6,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
+    Analysis,
     Course,
     Grade,
+    Group,
     Practice,
     Submission,
     Task,
@@ -113,3 +115,49 @@ def test_submission_accepts_go(session: Session) -> None:
     )
     session.commit()
     assert session.scalars(select(Submission)).one().lang == "go"
+
+
+def test_json_changes_in_place_persist(session: Session) -> None:
+    practice = _practice(session)
+    user = User(name="Ivan")
+    task = Task(practice=practice, position=1, title="T", max_score=1.0)
+    grade = Grade(user=user, practice=practice)
+    submission = Submission(user=user, task=task, lang="python", source="")
+    session.add_all([grade, submission])
+    session.flush()
+    analysis = Analysis(submission_id=submission.id)
+    session.add(analysis)
+    session.commit()
+
+    grade.task_scores["1"] = 5.0
+    task.rules["forbidden"] = ["sort"]
+    task.languages.append("go")
+    task.examples.append({"input": "1", "output": "1"})
+    analysis.findings.append("loop")
+    analysis.reasons.append("style")
+    analysis.similar_to.append(7)
+    session.commit()
+    session.expunge_all()
+
+    assert session.scalars(select(Grade)).one().task_scores == {"1": 5.0}
+    got_task = session.scalars(select(Task)).one()
+    assert got_task.rules["forbidden"] == ["sort"]
+    assert got_task.languages == ["cpp", "python", "go"]
+    assert got_task.examples == [{"input": "1", "output": "1"}]
+    got = session.scalars(select(Analysis)).one()
+    assert (got.findings, got.reasons, got.similar_to) == (["loop"], ["style"], [7])
+
+
+def test_foreign_keys_enforced(session: Session) -> None:
+    session.add(Submission(user_id=999, task_id=999, lang="python", source=""))
+    with pytest.raises(IntegrityError):
+        session.commit()
+
+
+def test_group_unique_per_course(session: Session) -> None:
+    course = Course(lti_context_id="ctx-g")
+    session.add_all([Group(course=course, moodle_group_id=5)])
+    session.commit()
+    session.add(Group(course=course, moodle_group_id=5))
+    with pytest.raises(IntegrityError):
+        session.commit()

@@ -11,12 +11,18 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.engine import Dialect
+from sqlalchemy.ext.mutable import MutableDict, MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 
 LANGS = ("cpp", "python")
 SANDBOX_LANGS = ("c", "cpp", "python", "go", "rust", "java")
+
+# shortcut: only top-level changes are tracked (d[k] = v, l.append(x));
+# nested ones like rules["forbidden"].append(x) need a reassignment
+JSONDict = MutableDict.as_mutable(JSON)
+JSONList = MutableList.as_mutable(JSON)
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -84,6 +90,7 @@ class Course(Base):
 
 class Group(Base):
     __tablename__ = "groups"
+    __table_args__ = (UniqueConstraint("course_id", "moodle_group_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"))
@@ -123,11 +130,11 @@ class Task(Base):
     position: Mapped[int]
     title: Mapped[str]
     statement_md: Mapped[str] = mapped_column(Text, default="")
-    examples: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
+    examples: Mapped[list[dict[str, str]]] = mapped_column(JSONList, default=list)
     time_limit_ms: Mapped[int] = mapped_column(default=1000)
     memory_mb: Mapped[int] = mapped_column(default=256)
     max_score: Mapped[float]
-    languages: Mapped[list[str]] = mapped_column(JSON, default=lambda: list(LANGS))
+    languages: Mapped[list[str]] = mapped_column(JSONList, default=lambda: list(LANGS))
     scoring: Mapped[str] = mapped_column(
         _choice("scoring", "proportional", "all_or_nothing"), default="proportional"
     )
@@ -136,7 +143,7 @@ class Task(Base):
         _choice("reference_lang", *SANDBOX_LANGS)
     )
     reference_source: Mapped[str | None] = mapped_column(Text)
-    rules: Mapped[dict[str, Any]] = mapped_column(JSON, default=_default_rules)
+    rules: Mapped[dict[str, Any]] = mapped_column(JSONDict, default=_default_rules)
 
     practice: Mapped[Practice] = relationship(back_populates="tasks")
     tests: Mapped[list["TestCase"]] = relationship(
@@ -219,12 +226,12 @@ class Analysis(Base):
     submission_id: Mapped[int] = mapped_column(
         ForeignKey("submissions.id"), primary_key=True
     )
-    findings: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    findings: Mapped[list[Any]] = mapped_column(JSONList, default=list)
     ai_level: Mapped[str] = mapped_column(
         _choice("ai_level", "none", "weak", "strong"), default="none"
     )
-    reasons: Mapped[list[Any]] = mapped_column(JSON, default=list)
-    similar_to: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    reasons: Mapped[list[Any]] = mapped_column(JSONList, default=list)
+    similar_to: Mapped[list[Any]] = mapped_column(JSONList, default=list)
     supported: Mapped[bool] = mapped_column(default=True)
 
 
@@ -235,7 +242,7 @@ class Grade(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     practice_id: Mapped[int] = mapped_column(ForeignKey("practices.id"))
-    task_scores: Mapped[dict[str, float]] = mapped_column(JSON, default=dict)
+    task_scores: Mapped[dict[str, float]] = mapped_column(JSONDict, default=dict)
     prelim_score: Mapped[float | None]
     prelim_comment: Mapped[str | None] = mapped_column(Text)
     final_score: Mapped[float | None]

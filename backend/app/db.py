@@ -1,6 +1,7 @@
 from collections.abc import Iterator
+from typing import Any
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -12,13 +13,22 @@ class Base(DeclarativeBase):
     pass
 
 
+def _sqlite_foreign_keys(dbapi_connection: Any, _: Any) -> None:
+    dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+
 def _make_engine(url: str) -> Engine:
-    if url.startswith("sqlite"):
+    if not url.startswith("sqlite"):
+        return create_engine(url, pool_pre_ping=True)
+    if url in ("sqlite://", "sqlite:///:memory:"):
         # one shared connection: each new one would open its own empty in-memory db
-        return create_engine(
+        engine = create_engine(
             url, connect_args={"check_same_thread": False}, poolclass=StaticPool
         )
-    return create_engine(url, pool_pre_ping=True)
+    else:
+        engine = create_engine(url)
+    event.listen(engine, "connect", _sqlite_foreign_keys)
+    return engine
 
 
 engine = _make_engine(get_settings().database_url)

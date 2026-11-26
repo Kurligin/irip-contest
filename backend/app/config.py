@@ -4,8 +4,8 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
-    database_url: str = "sqlite://"
-    secret_key: str = ""
+    database_url: str
+    secret_key: str
     judge0_url: str = ""
     moodle_url: str = ""
     moodle_ws_token: str = ""
