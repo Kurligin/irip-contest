@@ -8,10 +8,19 @@ dependencies = [
     "pydantic-settings",
     "sqlalchemy>=2",
     "psycopg[binary]",
+    "httpx>=0.28.1",
+    "pyjwt[crypto]>=2.15.1",
+    "itsdangerous>=2.2.0",
 ]
 
 [dependency-groups]
-dev = ["pytest", "httpx", "ruff", "black"]
+dev = [
+    "pytest",
+    "httpx",
+    "ruff",
+    "black",
+    "respx>=0.23.1",
+]
 
 [tool.pytest.ini_options]
 addopts = "-m \"not stand\""
