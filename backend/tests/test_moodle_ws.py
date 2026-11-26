@@ -1,13 +1,15 @@
 import asyncio
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 import respx
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import event, select
+from sqlalchemy.orm import ORMExecuteState, Session
 
 from app.config import get_settings
+from app.db import Base, _make_engine
 from app.models import Course, Group, Membership, User
 from app.moodle_ws import MoodleError, sync_groups
 
@@ -29,21 +31,33 @@ def course(session: Session) -> Course:
     return course
 
 
-def mock_moodle(groups: dict[int, list[int]]) -> respx.Route:
+def mock_moodle(
+    groups: dict[int, list[int]], names: dict[int, str] | None = None
+) -> respx.Route:
     def reply(request: httpx.Request) -> httpx.Response:
-        items = httpx.QueryParams(request.content.decode()).multi_items()
-        form = dict(items)
+        form = dict(httpx.QueryParams(request.content.decode()).multi_items())
         assert form["wstoken"] == "tok"
         assert "wstoken" not in request.url.params
+        assert form["courseid"] == "7"
         if form["wsfunction"] == "core_group_get_course_groups":
-            assert form["courseid"] == "7"
             body: Any = [
                 {"id": gid, "courseid": 7, "name": f"G{gid}"} for gid in groups
             ]
         else:
-            asked = [int(v) for k, v in items if k.startswith("groupids[")]
-            assert sorted(asked) == sorted(groups)
-            body = [{"groupid": g, "userids": groups[g]} for g in asked]
+            assert form["wsfunction"] == "core_enrol_get_enrolled_users"
+            uids = {u for members in groups.values() for u in members}
+            body = [
+                {
+                    "id": uid,
+                    "fullname": (names or {}).get(uid, f"User {uid}"),
+                    "groups": [
+                        {"id": g, "name": f"G{g}", "description": ""}
+                        for g, members in groups.items()
+                        if uid in members
+                    ],
+                }
+                for uid in sorted(uids)
+            ]
         return httpx.Response(200, json=body)
 
     return respx.post(ENDPOINT).mock(side_effect=reply)
@@ -119,3 +133,47 @@ def test_ws_error_raises_readable(session: Session, course: Course) -> None:
 
     with pytest.raises(MoodleError, match="accessexception.*Access control exception"):
         asyncio.run(sync_groups(session, course))
+
+
+@respx.mock
+def test_sync_fills_names_once(session: Session, course: Course) -> None:
+    known = User(lti_sub="sub-101", moodle_user_id=101, name="Ann (LTI)")
+    session.add(known)
+    session.commit()
+    mock_moodle({10: [101, 102]}, names={101: "Ann Moodle", 102: "Bob Smith"})
+
+    asyncio.run(sync_groups(session, course))
+
+    names = dict(session.execute(select(User.moodle_user_id, User.name)).all())
+    # a name already set (by LTI) is kept, an empty one is filled from Moodle
+    assert names == {101: "Ann (LTI)", 102: "Bob Smith"}
+
+
+@respx.mock
+def test_concurrent_sync_retries_on_conflict(tmp_path: Path, course: Course) -> None:
+    """Another process commits the same group between our read and our write."""
+    engine = _make_engine(f"sqlite:///{tmp_path / 'race.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as setup:
+        setup.add(Course(id=course.id, lti_context_id="7", title="Algo"))
+        setup.commit()
+    mock_moodle({10: [101]})
+    raced = False
+
+    def rival_commits(state: ORMExecuteState) -> None:
+        nonlocal raced
+        if state.is_delete and not raced:
+            raced = True
+            with Session(engine) as rival:
+                rival.add(Group(course_id=course.id, moodle_group_id=10, name="G10"))
+                rival.commit()
+
+    with Session(engine) as mine:
+        event.listen(mine, "do_orm_execute", rival_commits)
+        mine_course = mine.get(Course, course.id)
+        assert mine_course is not None
+        assert asyncio.run(sync_groups(mine, mine_course)) == 1
+        assert raced
+        assert memberships(mine) == {(101, 10)}
+        assert len(mine.scalars(select(Group)).all()) == 1
+    engine.dispose()

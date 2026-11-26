@@ -10,7 +10,7 @@ require('/var/www/html/config.php');
 $services = [
     'irip-groups' => [
         'env' => 'MOODLE_WS_TOKEN',
-        'functions' => ['core_group_get_course_groups', 'core_group_get_group_members'],
+        'functions' => ['core_group_get_course_groups', 'core_enrol_get_enrolled_users'],
     ],
     'irip-admin' => [
         'env' => 'MOODLE_ADMIN_WS_TOKEN',
