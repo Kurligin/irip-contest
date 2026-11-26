@@ -1,0 +1,31 @@
+/* Токены СДО МИРЭА (online-edu.mirea.ru, Moodle Boost), сняты 26.11.2026 computed styles. */
+:root {
+  --primary: #355ca7;        /* шапка, кнопки, активный пункт меню, ссылки */
+  --primary-hover: #2b4c8c;
+  --primary-soft: #e8effb;   /* фон баннера «Кубок ИРИП», подсветки */
+  --success: #1ca374;
+  --warning: #f0ad4e;
+  --danger: #ca3120;
+  --info: #a1b2d1;
+  --fg: #1d2125;             /* основной текст */
+  --fg-muted: #6a737b;       /* подписи, «Всего 40 баллов» */
+  --bg: #ffffff;
+  --bg-soft: #f8f9fa;        /* боковой ящик курса, фон секций */
+  --bg-band: #eceef1;        /* полоса-подсказка внутри секции */
+  --line: rgba(0, 0, 0, 0.125);
+  --input-border: #8f959e;
+  --code: #db1a74;           /* inline code */
+
+  --font: InterVariable, Inter, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --fs: 15px;
+  --lh: 1.5;
+  --fs-h1: 30px;             /* заголовок страницы, 700 */
+  --fs-h2: 22px;             /* «Состояние ответа», 700 */
+
+  --radius: 8px;             /* карточки, кнопки, поля */
+  --navbar-h: 61px;
+  --drawer-w: 285px;
+  --btn-pad: 6px 12px;
+  --input-h: 36px;
+}
