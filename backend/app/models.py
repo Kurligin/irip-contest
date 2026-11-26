@@ -72,7 +72,7 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     lti_sub: Mapped[str | None] = mapped_column(unique=True)
-    moodle_user_id: Mapped[int | None]
+    moodle_user_id: Mapped[int | None] = mapped_column(unique=True)
     name: Mapped[str] = mapped_column(default="")
     # role of the last launch, for display only; rights are in CourseTeacher
     is_teacher: Mapped[bool] = mapped_column(default=False)

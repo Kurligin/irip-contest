@@ -173,3 +173,9 @@ def test_course_teacher_unique_per_user_course(session: Session) -> None:
     session.add(CourseTeacher(user_id=user.id, course_id=course.id))
     with pytest.raises(IntegrityError):
         session.commit()
+
+
+def test_moodle_user_id_unique(session: Session) -> None:
+    session.add_all([User(moodle_user_id=7, name="A"), User(moodle_user_id=7, name="")])
+    with pytest.raises(IntegrityError):
+        session.commit()
