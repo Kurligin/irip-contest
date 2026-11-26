@@ -42,6 +42,7 @@ FIRST_NAMES = [
     "Ксения",
     "Максим",
 ]
+FEMININE_FIRST_NAMES = {"Мария", "Анна", "Елена", "Ольга", "Дарья", "Полина", "Ксения"}
 LAST_NAMES = [
     "Иванов",
     "Смирнов",
@@ -82,10 +83,12 @@ def person(n: int) -> tuple[str, str]:
 
     >>> person(1)
     ('Мария', 'Новикова')
+    >>> person(8)
+    ('Никита', 'Соколов')
     """
     first = FIRST_NAMES[n % len(FIRST_NAMES)]
     last = LAST_NAMES[(n * 7) % len(LAST_NAMES)]
-    if first.endswith(("а", "я")):
+    if first in FEMININE_FIRST_NAMES:
         last += "а"
     return first, last
 
@@ -112,16 +115,35 @@ class Moodle:
         return result
 
 
+def parse_env(text: str) -> dict[str, str]:
+    """Parse a dotenv file: comments, `export ` prefix and quoted values.
+
+    >>> parse_env("# stand\\nexport MOODLE_URL=\\"http://x\\"\\nA = 'b'\\nB=c=d\\n")
+    {'MOODLE_URL': 'http://x', 'A': 'b', 'B': 'c=d'}
+    """
+    env: dict[str, str] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.removeprefix("export ").partition("=")
+        if not sep:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        env[key.strip()] = value
+    return env
+
+
 def load_env() -> None:
     # moodle/.env on the laptop, ./.env next to compose.yaml on the stand host.
     here = Path(__file__).resolve().parent
     for env_file in (here / ".env", here.parent / ".env"):
         if not env_file.exists():
             continue
-        for line in env_file.read_text().splitlines():
-            key, sep, value = line.partition("=")
-            if sep and not line.startswith("#"):
-                os.environ.setdefault(key.strip(), value.strip())
+        for key, value in parse_env(env_file.read_text()).items():
+            os.environ.setdefault(key, value)
 
 
 def random_password() -> str:
