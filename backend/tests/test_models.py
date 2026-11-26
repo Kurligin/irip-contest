@@ -95,3 +95,21 @@ def test_datetimes_keep_timezone(session: Session) -> None:
     session.commit()
     session.expunge_all()
     assert session.scalars(select(Grade)).one().published_at == when
+
+
+def test_submission_accepts_go(session: Session) -> None:
+    task = Task(
+        practice=_practice(session),
+        position=1,
+        title="T",
+        statement_md="",
+        max_score=1.0,
+    )
+    user = User(lti_sub="sub-go", name="S", is_teacher=False)
+    session.add(
+        Submission(
+            user=user, task=task, lang="go", source="package main", filename="a.go"
+        )
+    )
+    session.commit()
+    assert session.scalars(select(Submission)).one().lang == "go"

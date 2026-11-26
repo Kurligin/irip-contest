@@ -16,6 +16,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db import Base
 
 LANGS = ("cpp", "python")
+SANDBOX_LANGS = ("c", "cpp", "python", "go", "rust", "java")
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -132,7 +133,7 @@ class Task(Base):
     )
     starred: Mapped[bool] = mapped_column(default=False)
     reference_lang: Mapped[str | None] = mapped_column(
-        _choice("reference_lang", *LANGS)
+        _choice("reference_lang", *SANDBOX_LANGS)
     )
     reference_source: Mapped[str | None] = mapped_column(Text)
     rules: Mapped[dict[str, Any]] = mapped_column(JSON, default=_default_rules)
@@ -181,7 +182,7 @@ class Submission(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
-    lang: Mapped[str] = mapped_column(_choice("submission_lang", *LANGS))
+    lang: Mapped[str] = mapped_column(_choice("submission_lang", *SANDBOX_LANGS))
     source: Mapped[str] = mapped_column(Text)
     filename: Mapped[str] = mapped_column(default="")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
