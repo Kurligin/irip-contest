@@ -277,3 +277,6 @@ ul.plain li:first-child { border-top: 0; }
 .edit-box textarea { width: 100%; border: 1px solid var(--input-border); border-radius: var(--radius); padding: 8px; font: inherit; resize: vertical; }
 .edit-actions { display: flex; flex-direction: column; gap: 8px; align-self: flex-end; }
 .edit-actions .check { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; }
+.work-nav { margin-bottom: 14px; }
+.work-nav .tabs { margin-bottom: 0; }
+.tabs .off { padding: 10px 16px; color: var(--fg-muted); }

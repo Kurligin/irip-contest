@@ -89,12 +89,12 @@ export type Work = {
   score: number;
   testScore: number;
   comment: string;
-  tests: { name: string; time: string; memory: string }[];
+  tests: { name: string; time: string; memory: string; ok: boolean }[];
   maxTime: string;
   maxMemory: string;
   /** «before <code>code</code> after · ссылка на строку» */
-  rules: { before: string; code: string; after: string; ref: Ref }[];
+  rules: { before: string; code: string; after: string; ref?: Ref }[];
   similar: { name: string; percent: number }[];
-  ai: { level: string; reasons: { text: string; ref?: Ref }[] };
-  nextFlagged: string;
+  /** null — подозрения нет */
+  ai: { level: string | null; reasons: { text: string; ref?: Ref }[] };
 };

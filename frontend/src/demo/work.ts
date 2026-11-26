@@ -33,6 +33,7 @@ const ms = (name: string, time: string, memory: string) => ({
   name,
   time,
   memory,
+  ok: true,
 });
 
 // Работа Комарова Дениса по задаче 4 — та же, что в макете.
@@ -99,5 +100,48 @@ export const work: Work = {
       { text: "87% совпадения с решением нейросети для этого условия" },
     ],
   },
-  nextFlagged: "Лебедев М.",
+};
+
+/** код-заглушка для работ без разбора, по номеру задачи */
+export const stubCode: Record<number, string> = {
+  1: `n = int(input())
+a = list(map(int, input().split())) if n else []
+s = 0
+for x in a:
+    s += x
+print(s)`,
+  2: `n = int(input())
+a = list(map(int, input().split()))
+best = 0
+for i in range(1, n):
+    if a[i] > a[best]:
+        best = i
+print(a[best], best + 1)`,
+  4: `def merge(l, r):
+    res, i, j = [], 0, 0
+    while i < len(l) and j < len(r):
+        if l[i] <= r[j]:
+            res.append(l[i]); i += 1
+        else:
+            res.append(r[j]); j += 1
+    return res + l[i:] + r[j:]
+
+
+def merge_sort(a):
+    if len(a) <= 1:
+        return a
+    m = len(a) // 2
+    return merge(merge_sort(a[:m]), merge_sort(a[m:]))
+
+
+n = int(input())
+print(*merge_sort(list(map(int, input().split())) if n else []))`,
+  5: `n, k = map(int, input().split())
+a = list(map(int, input().split()))
+seen, pairs = set(), set()
+for x in a:
+    if k - x in seen:
+        pairs.add((min(x, k - x), max(x, k - x)))
+    seen.add(x)
+print(len(pairs))`,
 };

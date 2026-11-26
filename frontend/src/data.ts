@@ -11,8 +11,8 @@ import {
   tasks,
 } from "./demo/practice";
 import { students } from "./demo/students";
-import { work } from "./demo/work";
-import type { Submission } from "./demo/types";
+import { stubCode, work } from "./demo/work";
+import type { Student, Submission, Task, Work } from "./demo/types";
 
 export type Me = { name: string; role: "student" | "teacher" | "guest" };
 
@@ -91,14 +91,112 @@ export async function getGroups(_id: string) {
   return { groups };
 }
 
-// shortcut: в демо одна разобранная работа, sid игнорируется до перехода на API
-export async function getWork(id: string, _sid: string) {
+const RULE = "Нарушено правило: ";
+const SIMILAR = /^Похожа на работу: (.+), (\d+)%$/;
+const AI = "Подозрение на использование ИИ: ";
+
+const hasFlags = (s: Student) => s.flags.some((f) => f.length > 0);
+
+/** работа студента по задаче; null — не сдано */
+export function cellWork(student: Student, task: Task): Work | null {
+  const score = student.scores[task.n - 1];
+  if (score === null) return null;
+  // shortcut: разобрана одна работа из макета, остальные собираются из ячейки отчёта и кода-заглушки
+  if (student.id === work.studentId && task.n === work.task) return work;
+  const titles = student.flags[task.n - 1].map((f) => f.title);
+  const banned = titles
+    .filter((t) => t.startsWith(RULE))
+    .map((t) => t.slice(RULE.length));
+  const source = stubCode[task.n] ?? sampleCode;
+  const lines = [...banned.map((b) => `import ${b}`), source]
+    .join("\n")
+    .split("\n");
+  const ref = (token: string) => {
+    const i = lines.findIndex((l) => l.includes(token));
+    return i < 0 ? undefined : { line: i + 1, label: `строка ${i + 1}` };
+  };
+  const testScore = banned.length ? task.maxScore : score;
+  const failed = Math.round(
+    ((task.maxScore - testScore) / task.maxScore) * work.tests.length,
+  );
+  const late = titles.includes("После дедлайна");
+  const ai = titles.find((t) => t.startsWith(AI))?.slice(AI.length) ?? null;
+  return {
+    studentId: student.id,
+    task: task.n,
+    header: late
+      ? "Отправка №1 · 4 дек., 09:12 · после дедлайна"
+      : `Отправка №1 · ${20 + (student.id % 6)} нояб., 18:${10 + student.id + task.n}`,
+    language: "Python 3",
+    code: lines.map((text, i) =>
+      i < banned.length
+        ? { text, hl: "bad", note: "запрещено заданием" }
+        : { text },
+    ),
+    score,
+    testScore,
+    comment: "",
+    tests: work.tests.map((t, i) => ({
+      ...t,
+      ok: i < work.tests.length - failed,
+    })),
+    maxTime: `0,05 с из ${task.timeLimit} с`,
+    maxMemory: `9 МБ из ${task.memoryLimit} МБ`,
+    rules: banned.map((b) => ({
+      before: "",
+      code: b,
+      after: " запрещено заданием",
+      ref: ref(b),
+    })),
+    similar: titles.flatMap((t) => {
+      const m = SIMILAR.exec(t);
+      return m ? [{ name: m[1], percent: Number(m[2]) }] : [];
+    }),
+    ai: {
+      level: ai,
+      reasons: banned.map((b) => ({
+        text: "Запрещённая конструкция",
+        ref: ref(b),
+      })),
+    },
+  };
+}
+
+const initials = (name: string) => {
+  const [last, first] = name.split(" ");
+  return `${last} ${first[0]}.`;
+};
+
+/** работа студента по задаче и соседи по порядку отчёта (с фильтром флагов — только среди них) */
+export async function getWork(
+  id: string,
+  uid: number,
+  n: number,
+  flaggedOnly: boolean,
+) {
   const { practice, tasks } = await getPractice(id);
-  const student = students.find((s) => s.id === work.studentId)!;
+  const student = students.find((s) => s.id === uid);
+  const task = tasks.find((t) => t.n === n);
+  if (!student || !task) return null;
+  const order = flaggedOnly ? students.filter(hasFlags) : students;
+  const at = order.indexOf(student);
+  const cells = students.flatMap((s) =>
+    tasks.map((t) => ({ s, n: t.n, flagged: s.flags[t.n - 1].length > 0 })),
+  );
+  const here = cells.findIndex((c) => c.s === student && c.n === n);
+  const next = cells.slice(here + 1).find((c) => c.flagged);
   return {
     practice,
-    work,
+    tasks,
     student,
-    task: tasks.find((t) => t.n === work.task)!,
+    task,
+    work: cellWork(student, task),
+    prev: at > 0 ? order[at - 1] : undefined,
+    next: order[at + 1],
+    nextFlagged: next && {
+      uid: next.s.id,
+      n: next.n,
+      label: initials(next.s.name),
+    },
   };
 }

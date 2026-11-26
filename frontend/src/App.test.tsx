@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import { students } from "./demo/students";
 
 function renderAt(path: string) {
   return render(
@@ -70,5 +71,59 @@ describe("студент", () => {
     renderAt("/practice/1");
     expect(await screen.findByTitle("Гость")).toBeTruthy();
     expect(screen.getByText("Сумма элементов")).toBeTruthy();
+  });
+});
+
+describe("работа студента", () => {
+  const heading = () => screen.findByRole("heading", { level: 2 });
+  const flaggedOnly = students.filter((s) => s.flags.some((f) => f.length));
+
+  it("полоса задач: 5 задач, текущая выделена, несданная неактивна", async () => {
+    renderAt("/teacher/practice/1/student/11/task/4");
+    await heading();
+    const tabs = screen.getAllByTestId("task-tab");
+    expect(tabs).toHaveLength(5);
+    const current = tabs.find((t) => t.getAttribute("aria-current"));
+    expect(current?.textContent).toContain("4. Слияние");
+    expect(current?.querySelectorAll(".dot.bad")).toHaveLength(2);
+    expect(tabs[4].textContent).toContain("—");
+    expect(tabs[4].tagName).not.toBe("A");
+    await userEvent.click(tabs[1]);
+    expect((await heading()).textContent).toBe(
+      "Комаров Денис · Задача 2. Максимум и его позиция",
+    );
+  });
+
+  it("«Следующий студент» — следующий по отчёту", async () => {
+    renderAt("/teacher/practice/1/student/11/task/4");
+    await heading();
+    const i = students.findIndex((s) => s.id === 11);
+    await userEvent.click(screen.getByText("Следующий студент ►"));
+    expect((await heading()).textContent).toContain(students[i + 1].name);
+  });
+
+  it("с фильтром флагов — следующий с флагами", async () => {
+    renderAt("/teacher/practice/1/student/11/task/4?flagged=1");
+    await heading();
+    const i = flaggedOnly.findIndex((s) => s.id === 11);
+    await userEvent.click(screen.getByText("Следующий студент ►"));
+    expect((await heading()).textContent).toContain(flaggedOnly[i + 1].name);
+  });
+
+  it("старый адрес work/:sid открывает работу студента", async () => {
+    renderAt("/teacher/practice/1/work/11");
+    expect((await heading()).textContent).toContain("Комаров Денис");
+  });
+});
+
+describe("ячейка отчёта", () => {
+  it("открывает работу этого студента по этой задаче", async () => {
+    renderAt("/teacher/practice/1/report");
+    const row = (await screen.findAllByTestId("student-row"))[2];
+    const name = row.querySelector("td")!.textContent;
+    await userEvent.click(within(row).getAllByRole("link")[1]);
+    expect((await screen.findByRole("heading", { level: 2 })).textContent).toBe(
+      `${name} · Задача 2. Максимум и его позиция`,
+    );
   });
 });

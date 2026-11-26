@@ -1,9 +1,15 @@
 import { Fragment, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { getReport } from "../data";
 import type { Student } from "../demo/types";
 import { useLoad } from "../useLoad";
 import { TeacherLayout } from "./TeacherLayout";
+import { workPath } from "./TeacherWork";
 
 const flagged = (s: Student) => s.flags.some((f) => f.length > 0);
 const sum = (s: Student) => s.scores.reduce<number>((a, b) => a + (b ?? 0), 0);
@@ -80,7 +86,8 @@ export function TeacherReport() {
   const navigate = useNavigate();
   const data = useLoad(() => getReport(id), [id]);
   const [edits, setEdits] = useState<Record<number, Partial<Student>>>({});
-  const [onlyFlags, setOnlyFlags] = useState(false);
+  const [query] = useSearchParams();
+  const [onlyFlags, setOnlyFlags] = useState(query.get("flagged") === "1");
   const [editing, setEditing] = useState<number | null>(null);
   if (!data) return null;
 
@@ -93,7 +100,7 @@ export function TeacherReport() {
   );
   const flags = students.filter(flagged).length;
   const locked = students.filter((s) => s.locked).length;
-  const workUrl = (s: Student) => `/teacher/practice/${id}/work/${s.id}`;
+  const workUrl = (s: Student, n: number) => workPath(id, s.id, n, onlyFlags);
   const shown = onlyFlags ? students.filter(flagged) : students;
   const cols = tasks.length + 3;
 
@@ -177,9 +184,9 @@ export function TeacherReport() {
                             s.flags[i].map((f) => f.title).join("; ") ||
                             "Открыть работу"
                           }
-                          onClick={() => navigate(workUrl(s))}
+                          onClick={() => navigate(workUrl(s, i + 1))}
                         >
-                          <Link to={workUrl(s)}>{score}</Link>
+                          <Link to={workUrl(s, i + 1)}>{score}</Link>
                           {s.flags[i].map((f, j) => (
                             <span
                               className={`dot ${f.kind}`}
