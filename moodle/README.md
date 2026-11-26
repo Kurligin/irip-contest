@@ -6,12 +6,14 @@
 | Что | Адрес |
 |---|---|
 | Moodle (админ — `admin`) | http://192.168.1.125:8080 |
-| Judge0 CE 1.13.1 API | http://192.168.1.125:2358 |
+| Judge0 CE 1.13.1 API (заголовок `X-Auth-Token`) | http://192.168.1.125:2358 |
 
 ## Секреты
 
 - `/opt/irip/.env` на ВМ — пароли Moodle и токены веб-сервисов (имена — в `moodle/.env.example`).
-- `/opt/irip/judge0.conf` на ВМ — пароли Postgres и Redis для Judge0.
+- `/opt/irip/judge0.conf` на ВМ — пароли Postgres и Redis для Judge0 и токен API `AUTHN_TOKEN`.
+  Порт 2358 открыт в сеть (бэкенд и замеры ходят с ноутбука), поэтому без токена Judge0 не отвечает;
+  тот же токен лежит в `.env` как `JUDGE0_AUTH_TOKEN`.
 - `moodle/.env` на ноутбуке — копия `/opt/irip/.env`, нужна `seed.py` и бэкенду; в git не попадает.
 
 Токены веб-сервисов:
@@ -41,12 +43,17 @@
      -e "s/^POSTGRES_HOST=.*/POSTGRES_HOST=judge0-db/" \
      -e "s/^REDIS_PASSWORD=.*/REDIS_PASSWORD=$(openssl rand -hex 16)/" \
      -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/" \
+     -e "s/^AUTHN_TOKEN=.*/AUTHN_TOKEN=$(openssl rand -hex 32)/" \
      -e "s/^ENABLE_NETWORK=.*/ENABLE_NETWORK=false/" \
      -e "s/^ALLOW_ENABLE_NETWORK=.*/ALLOW_ENABLE_NETWORK=false/" judge0.conf
    ```
    `.env` — по образцу `moodle/.env.example`: `MOODLE_URL=http://192.168.1.125:8080`,
    `JUDGE0_URL=http://192.168.1.125:2358`, случайные `MOODLE_ADMIN_PASSWORD` (с цифрой, заглавной и
-   спецсимволом — политика паролей Moodle) и `MOODLE_DB_PASSWORD`. `chmod 600 .env judge0.conf`.
+   спецсимволом — политика паролей Moodle) и `MOODLE_DB_PASSWORD`. Токен Judge0 — из `judge0.conf`:
+   ```sh
+   umask 077 && echo "JUDGE0_AUTH_TOKEN=$(sed -n 's/^AUTHN_TOKEN=//p' judge0.conf)" >> .env
+   chmod 600 .env judge0.conf
+   ```
 5. `docker compose up -d`. Первый запуск Moodle ставит базу несколько минут
    (`docker compose logs -f moodle`).
 6. Веб-сервисы и токены (повторный запуск ничего не дублирует, токены те же):
@@ -69,13 +76,16 @@
 ## Проверка
 
 `python3 moodle/check.py` — токеном `irip-groups` проверяет три группы по 25 студентов (код выхода 0).
-Вручную:
+`python3 -m doctest moodle/seed.py` — тесты разбора `.env` и имён.
+Вручную (токены — из `moodle/.env`, в адрес не попадают, чтобы не оседать в логах и истории):
 
 ```sh
+set -a && . moodle/.env && set +a
 curl -s -X POST "http://192.168.1.125:2358/submissions?base64_encoded=false&wait=true" \
-  -H 'Content-Type: application/json' \
+  -H "X-Auth-Token: $JUDGE0_AUTH_TOKEN" -H 'Content-Type: application/json' \
   -d '{"language_id":71,"source_code":"print(\"hi\")"}'
-curl -s "http://192.168.1.125:8080/webservice/rest/server.php?wstoken=$MOODLE_WS_TOKEN&wsfunction=core_group_get_course_groups&moodlewsrestformat=json&courseid=2"
+curl -s "http://192.168.1.125:8080/webservice/rest/server.php" -d wstoken="$MOODLE_WS_TOKEN" \
+  -d wsfunction=core_group_get_course_groups -d moodlewsrestformat=json -d courseid=2
 ```
 
 ## Перезапуск

@@ -1,6 +1,7 @@
 # Test stand: Judge0 CE 1.13.1 (sandbox) + Moodle 4.5 LTS copy.
 # Judge0 part follows the official v1.13.1 release docker-compose.yml; needs cgroup v1 on the host.
 # Secrets: ./judge0.conf (Judge0) and ./.env (Moodle), both stay on the host. See moodle/README.md.
+# Port 2358 is open to the LAN, so judge0.conf sets AUTHN_TOKEN (header X-Auth-Token).
 
 x-logging: &default-logging
   logging:
