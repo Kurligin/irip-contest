@@ -115,6 +115,8 @@ class Judge0Sandbox:
                 "stdin": _b64(stdin),
                 "cpu_time_limit": limits.time_ms / 1000,
                 "memory_limit": limits.memory_mb * 1024,
+                # one KB over our limit, so an overflow shows up and becomes ole
+                "max_file_size": limits.output_kb + 1,
             }
             for stdin in stdins
         ]

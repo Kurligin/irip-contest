@@ -82,6 +82,7 @@ async def test_request_is_base64_with_limits() -> None:
     assert base64.b64decode(sub["stdin"]).decode() == "5"
     assert sub["cpu_time_limit"] == 1.0
     assert sub["memory_limit"] == 64 * 1024
+    assert sub["max_file_size"] == 2
     assert "X-Auth-Token" not in request.headers
 
 
