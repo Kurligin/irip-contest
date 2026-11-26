@@ -1,0 +1,49 @@
+<?php
+// Demo stand only: make our Moodle copy look like the university LMS (Russian UI, Moscow time,
+// site name, blue navbar, Inter font). Idempotent. Run:
+//   docker compose exec -T moodle php < moodle/sdo_look.php
+define('CLI_SCRIPT', true);
+require '/var/www/html/config.php';
+require_once($CFG->libdir . '/clilib.php');
+
+$installed = get_string_manager()->get_list_of_translations(true);
+if (!isset($installed['ru'])) {
+    // Falls back to a zip placed at $CFG->dataroot/lang/ru by hand when download.moodle.org is unreachable.
+    try {
+        $c = new tool_langimport\controller();
+        $c->install_languagepacks('ru');
+    } catch (Throwable $e) {
+        cli_writeln('langpack download failed: ' . $e->getMessage());
+    }
+    get_string_manager()->reset_caches();
+    $installed = get_string_manager()->get_list_of_translations(true);
+}
+if (isset($installed['ru'])) {
+    set_config('lang', 'ru');
+}
+set_config('timezone', 'Europe/Moscow');
+set_config('forcetimezone', 'Europe/Moscow');
+
+$site = get_site();
+$site->fullname = 'Дистанционное обучение РТУ МИРЭА';
+$site->shortname = 'СДО РТУ МИРЭА';
+$DB->update_record('course', $site);
+
+// Theme Boost: brand colour and SDO-like navbar (see design/sdo-tokens.md).
+set_config('brandcolor', '#355ca7', 'theme_boost');
+set_config('scss', <<<'SCSS'
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap");
+$font-family-sans-serif: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+body { font-family: $font-family-sans-serif; font-size: 15px; }
+.navbar.fixed-top { background-color: #355ca7 !important; border-bottom: 0; height: 61px; }
+.navbar.fixed-top .navbar-brand, .navbar.fixed-top .nav-link, .navbar.fixed-top .primary-navigation .nav-link,
+.navbar.fixed-top .usermenu .login, .navbar.fixed-top .popover-region-toggle .icon,
+.navbar.fixed-top .editmode-switch-form label { color: #fff !important; }
+.navbar.fixed-top .primary-navigation .nav-link.active { border-bottom-color: #fff !important; }
+.navbar.fixed-top .navbar-brand { font-weight: 700; font-size: 20px; }
+.btn-primary { background-color: #355ca7; border-color: #355ca7; }
+.card, .btn, .form-control, .custom-select { border-radius: 8px; }
+SCSS, 'theme_boost');
+theme_reset_all_caches();
+purge_all_caches();
+cli_writeln('ok: lang=' . $CFG->lang . ' site=' . $site->fullname);
