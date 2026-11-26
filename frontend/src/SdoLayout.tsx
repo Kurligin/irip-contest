@@ -1,3 +1,4 @@
+import gerb from "./assets/mirea-gerb.png";
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { getMe, type Me } from "./data";
@@ -55,7 +56,7 @@ export function SdoLayout({ title, crumbs, practiceTo, children }: Props) {
     <>
       <header className="navbar">
         <a className="brand" href="#">
-          <span className="crest">РТУ</span>
+          <img className="crest" src={gerb} alt="" />
           {BRAND}
         </a>
         <nav className="menu">

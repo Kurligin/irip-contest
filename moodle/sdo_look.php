@@ -1,6 +1,7 @@
 <?php
 // Demo stand only: make our Moodle copy look like the university LMS (Russian UI, Moscow time,
 // site name, blue navbar, Inter font). Idempotent. Run:
+//   docker compose cp moodle/mirea-gerb.png moodle:/tmp/mirea-gerb.png
 //   docker compose exec -T moodle php < moodle/sdo_look.php
 define('CLI_SCRIPT', true);
 require '/var/www/html/config.php';
@@ -26,24 +27,38 @@ set_config('forcetimezone', 'Europe/Moscow');
 
 $site = get_site();
 $site->fullname = 'Дистанционное обучение РТУ МИРЭА';
-$site->shortname = 'СДО РТУ МИРЭА';
+$site->shortname = 'Дистанционное обучение РТУ МИРЭА'; // Boost shows shortname in the navbar
 $DB->update_record('course', $site);
 
 // Theme Boost: brand colour and SDO-like navbar (see design/sdo-tokens.md).
 set_config('brandcolor', '#355ca7', 'theme_boost');
 set_config('scss', <<<'SCSS'
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap");
-$font-family-sans-serif: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-body { font-family: $font-family-sans-serif; font-size: 15px; }
+body { font-family: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-serif; font-size: 15px; }
 .navbar.fixed-top { background-color: #355ca7 !important; border-bottom: 0; height: 61px; }
 .navbar.fixed-top .navbar-brand, .navbar.fixed-top .nav-link, .navbar.fixed-top .primary-navigation .nav-link,
 .navbar.fixed-top .usermenu .login, .navbar.fixed-top .popover-region-toggle .icon,
 .navbar.fixed-top .editmode-switch-form label { color: #fff !important; }
 .navbar.fixed-top .primary-navigation .nav-link.active { border-bottom-color: #fff !important; }
-.navbar.fixed-top .navbar-brand { font-weight: 700; font-size: 20px; }
+.navbar.fixed-top .navbar-brand { font-weight: 700; font-size: 20px; display: flex; align-items: center; gap: 8px; }
+.navbar.fixed-top .navbar-brand .logo { max-height: 45px; }
 .btn-primary { background-color: #355ca7; border-color: #355ca7; }
 .card, .btn, .form-control, .custom-select { border-radius: 8px; }
 SCSS, 'theme_boost');
+// Navbar crest (compact logo). The PNG is piped into the container next to this script.
+$crest = '/tmp/mirea-gerb.png';
+if (is_readable($crest)) {
+    $fs = get_file_storage();
+    $ctx = context_system::instance();
+    $fs->delete_area_files($ctx->id, 'core_admin', 'logocompact');
+    $fs->create_file_from_pathname(['contextid' => $ctx->id, 'component' => 'core_admin',
+        'filearea' => 'logocompact', 'itemid' => 0, 'filepath' => '/', 'filename' => 'mirea-gerb.png'], $crest);
+    set_config('logocompact', '/mirea-gerb.png', 'core_admin');
+}
+
+// Course news forum created in English before the Russian pack was installed.
+$DB->set_field('forum', 'name', 'Объявления', ['type' => 'news', 'name' => 'Announcements']);
+
+set_config('additionalhtmlhead', '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">');
 theme_reset_all_caches();
 purge_all_caches();
 cli_writeln('ok: lang=' . $CFG->lang . ' site=' . $site->fullname);
