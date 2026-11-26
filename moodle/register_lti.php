@@ -1,7 +1,7 @@
 <?php
 // Registers the contest service as a site-level LTI 1.3 external tool:
 // new window, accepts grades, tool public key via our JWKS URL. Idempotent:
-// a second run updates the same tool and keeps its client_id.
+// a second run updates the tool with the same launch URL and keeps its client_id.
 // Run inside the Moodle container (TOOL_URL = where Moodle and browsers reach the backend):
 //   docker compose exec -T -e TOOL_URL=http://192.168.1.50:8000 moodle php < moodle/register_lti.php
 // Prints LTI_* lines for the backend .env.
@@ -42,7 +42,18 @@ $config = (object) [
     'ltiservice_gradesynchronization' => 1,
 ];
 
-$existing = $DB->get_record('lti_types', ['name' => TOOL_NAME, 'course' => SITEID]);
+// Find our tool by its launch URL, not by name: an admin may rename it in the UI.
+$found = $DB->get_records_select(
+    'lti_types',
+    'course = :course AND ' . $DB->sql_compare_text('baseurl') . ' = ' . $DB->sql_compare_text(':baseurl'),
+    ['course' => SITEID, 'baseurl' => $config->lti_toolurl],
+    'id ASC'
+);
+$existing = $found ? reset($found) : null;
+if (count($found) > 1) {
+    fwrite(STDERR, 'WARNING: ' . count($found) . " tools point to {$config->lti_toolurl}"
+        . " (ids " . implode(', ', array_keys($found)) . "), updating the oldest id {$existing->id}\n");
+}
 if ($existing) {
     $type = (object) ['id' => $existing->id, 'state' => LTI_TOOL_STATE_CONFIGURED];
     $config->lti_clientid = $existing->clientid;
