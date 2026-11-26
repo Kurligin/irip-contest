@@ -117,7 +117,9 @@ class _PyVisitor(ast.NodeVisitor):
             self.add(f"call:{name}", node)
             if name in _PY_DICT_SET_CALLS:
                 self.add("dict_set", node)
-        if (name == "sorted" and isinstance(node.func, ast.Name)) or name == "sort":
+        # sorted(...) and the method x.sort(); a plain sort(...) is the student's own
+        is_method = isinstance(node.func, ast.Attribute)
+        if (name == "sorted" and not is_method) or (name == "sort" and is_method):
             self.add("builtin_sort", node)
         if self.functions and _is_self_call(node, self.functions[-1]):
             self.add("recursion", node)

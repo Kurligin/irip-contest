@@ -123,6 +123,20 @@ a.sort()
     assert Construct("call:sort", 4) in found
 
 
+def test_py_own_function_named_sort_is_not_builtin() -> None:
+    # only the list method .sort() is built in; sort(a) calls the student's function
+    source = """\
+def sort(a):
+    return a
+
+
+print(sort([2, 1]))
+"""
+    found = detect_constructs("python", source)
+    assert "builtin_sort" not in ids(found)
+    assert Construct("call:sort", 5) in found
+
+
 def test_py_imports() -> None:
     source = "import os.path, heapq\nfrom math import sqrt\nfrom . import local\n"
     found = detect_constructs("python", source)
