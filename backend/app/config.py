@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     database_url: str
     secret_key: str
     judge0_url: str = ""
+    judge0_auth_token: str = ""
+    sandbox: str = "judge0"
     moodle_url: str = ""
     moodle_ws_token: str = ""
     lti_issuer: str = ""

@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Protocol
 
 RunStatus = Literal["ok", "tle", "mle", "re", "ce", "ole", "internal"]
 
@@ -20,3 +20,13 @@ class RunResult:
     time_ms: int | None
     memory_kb: int | None
     wall_ms: int
+
+
+class Sandbox(Protocol):
+    name: str
+
+    def languages(self) -> list[str]: ...
+
+    async def run_many(
+        self, lang: str, source: str, stdins: list[str], limits: Limits
+    ) -> list[RunResult]: ...
