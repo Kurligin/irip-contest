@@ -6,19 +6,17 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import SessionLocal
-from app.judging.grade import pick_counted, task_score
+from app.judging.grade import pick_counted, primary_groups, task_score
 from app.judging.judge import judge_submission
 from app.models import (
     BatchRun,
     Grade,
-    Group,
     GroupSettings,
-    Membership,
     Practice,
     Submission,
 )
@@ -42,9 +40,20 @@ def next_run_at(deadline: datetime, run_hour: int, tz: str) -> datetime:
 def schedule_batch(
     session: Session, practice_id: int, group_id: int, at: datetime | None
 ) -> BatchRun:
-    """None — run now (always a new run); a time moves the queued night run
-    or adds one."""
-    if at is not None:
+    """None — run now (a manual run already queued or running is returned
+    instead of a second one); a time moves the queued night run or adds one."""
+    if at is None:
+        manual = session.scalars(
+            select(BatchRun).where(
+                BatchRun.practice_id == practice_id,
+                BatchRun.group_id == group_id,
+                BatchRun.status.in_(("queued", "running")),
+                BatchRun.nightly.is_(False),
+            )
+        ).first()
+        if manual is not None:
+            return manual
+    else:
         queued = _queued_nightly(session, practice_id, group_id)
         if queued is not None:
             queued.scheduled_at = at
@@ -85,7 +94,8 @@ def plan_nightly(session: Session, practice_id: int, group_id: int) -> BatchRun 
         return None
     settings = get_settings()
     hour = settings.run_hour if gs.run_hour is None else gs.run_hour
-    at = next_run_at(gs.deadline, hour, settings.tz)
+    # a deadline already passed: the nearest night, never right now
+    at = next_run_at(max(gs.deadline, datetime.now(UTC)), hour, settings.tz)
     return schedule_batch(session, practice_id, group_id, at)
 
 
@@ -98,15 +108,7 @@ async def process_batch(
     practice = session.get_one(Practice, batch.practice_id)
     gs = session.get(GroupSettings, (batch.practice_id, batch.group_id))
     deadline = gs.deadline if gs else None
-    # a student in several groups of the course belongs to the one with the
-    # smallest id, as in the student API
-    primary = (
-        select(Membership.user_id, func.min(Membership.group_id).label("group_id"))
-        .join(Group, Group.id == Membership.group_id)
-        .where(Group.course_id == practice.course_id)
-        .group_by(Membership.user_id)
-        .subquery()
-    )
+    primary = primary_groups(practice.course_id)
     user_ids = session.scalars(
         select(primary.c.user_id).where(primary.c.group_id == batch.group_id)
     ).all()

@@ -11,7 +11,7 @@ from starlette.datastructures import UploadFile
 
 from app.api.deps import current_user
 from app.db import get_session
-from app.judging.grade import pick_counted
+from app.judging.grade import pick_counted, primary_group_id
 from app.judging.source import decode_source, lang_from_filename, notebook_to_script
 from app.models import (
     CourseStudent,
@@ -19,7 +19,6 @@ from app.models import (
     Grade,
     Group,
     GroupSettings,
-    Membership,
     Practice,
     Submission,
     Task,
@@ -167,12 +166,8 @@ def _open_practice(
     practice = session.get(Practice, practice_id)
     if practice is None:
         raise HTTPException(404, "Практика не найдена")
-    group = session.scalars(
-        select(Group)
-        .join(Membership, Membership.group_id == Group.id)
-        .where(Membership.user_id == user.id, Group.course_id == practice.course_id)
-        .order_by(Group.id)
-    ).first()
+    group_id = primary_group_id(session, user.id, practice.course_id)
+    group = session.get(Group, group_id) if group_id else None
     if group is None and not (
         session.get(CourseStudent, (user.id, practice.course_id))
         or session.get(CourseTeacher, (user.id, practice.course_id))

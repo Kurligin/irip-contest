@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import Subquery, func, select
 from sqlalchemy.orm import Session
 
 from app.judging.compare import Verdict
@@ -38,12 +38,23 @@ def pick_counted(
     return (ordered[-1] if ordered else None), has_late
 
 
-def primary_group_id(session: Session, user_id: int, course_id: int) -> int | None:
-    """A student in several groups of a course belongs to the smallest group id."""
-    return session.scalar(
-        select(func.min(Membership.group_id))
+def primary_groups(course_id: int) -> Subquery:
+    """(user_id, group_id): a student in several groups of a course belongs to
+    the smallest group id. The one rule for runs, reports, publication and the
+    student API."""
+    return (
+        select(Membership.user_id, func.min(Membership.group_id).label("group_id"))
         .join(Group, Group.id == Membership.group_id)
-        .where(Membership.user_id == user_id, Group.course_id == course_id)
+        .where(Group.course_id == course_id)
+        .group_by(Membership.user_id)
+        .subquery()
+    )
+
+
+def primary_group_id(session: Session, user_id: int, course_id: int) -> int | None:
+    primary = primary_groups(course_id)
+    return session.scalar(
+        select(primary.c.group_id).where(primary.c.user_id == user_id)
     )
 
 
