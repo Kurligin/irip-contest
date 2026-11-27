@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -80,7 +80,10 @@ def client(session: Session, fakes: type[Holder]) -> Iterator[TestClient]:
         request.session["user_id"] = user_id
 
     # background jobs open their own session: give them the test one
-    with mock.patch.object(teacher, "SessionLocal", lambda: nullcontext(session)):
+    with (
+        mock.patch.object(teacher, "SessionLocal", lambda: nullcontext(session)),
+        mock.patch.object(teacher, "access_token", return_value="tok"),
+    ):
         yield TestClient(probe)
 
 
@@ -300,7 +303,7 @@ def test_put_reference_invalidates_and_refills_generated(
 ) -> None:
     login(client, world.teacher)
     new = "print(-1)"
-    fakes.sandbox = FakeSandbox({new: {"0 0\n": ok("-1\n")}})
+    fakes.sandbox = FakeSandbox({new: {"0 0\n": ok("-1\n"), "1 2\n": ok("-1\n")}})
     r = client.put(
         f"/api/teacher/tasks/{world.task.id}/reference",
         json={"lang": "python", "source": new},
@@ -308,11 +311,13 @@ def test_put_reference_invalidates_and_refills_generated(
     assert r.status_code == 200
     session.refresh(world.task)
     assert world.task.reference_source == new
-    edge = world.task.tests[1]
+    example, edge, custom = world.task.tests
     session.refresh(edge)
-    # only the generated test is rerun; example and custom keep their expected
+    session.refresh(example)
     assert (edge.expected, edge.valid) == ("-1\n", True)
-    assert world.task.tests[2].expected == "4"
+    # the example keeps the statement answer and the new reference fails it
+    assert (example.expected, example.valid) == ("3", False)
+    assert custom.expected == "4"  # custom tests are not rerun
     session.refresh(world.sub)
     assert world.sub.status == "uploaded"
 
@@ -373,7 +378,7 @@ def test_generate_tests_sandbox_unavailable_is_503(
     login(client, world.teacher)
     fakes.llm = FakeLLM(json_answers=(items(*FULL),))
     inputs = [t["input"] for t in items(*FULL)["tests"]]
-    fakes.sandbox = FakeSandbox({REF: {s: internal() for s in inputs}})
+    fakes.sandbox = FakeSandbox({REF: {s: internal() for s in [*inputs, "1 2\n"]}})
     r = client.post(f"/api/teacher/tasks/{world.task.id}/tests/generate")
     assert r.status_code == 503
     assert "есочниц" in r.json()["detail"]
@@ -590,3 +595,289 @@ def test_publish_failure_keeps_snapshot_unchanged(
     assert r.json()["failed"] == 1 and r.json()["sent"] == 0
     session.refresh(grade)
     assert grade.published_at is None
+
+
+# --- regressions of the review ----------------------------------------------
+
+
+def busy(session: Session) -> bool:
+    """A transaction is open or the session holds unsaved changes."""
+    return session.in_transaction() or bool(
+        session.dirty or session.new or session.deleted
+    )
+
+
+class SpyLLM(FakeLLM):
+    def __init__(self, session: Session, *a: Any, **kw: Any) -> None:
+        super().__init__(*a, **kw)
+        self.session = session
+        self.busy: list[bool] = []
+
+    async def complete_json(self, system: str, user: str, schema: dict) -> dict:
+        self.busy.append(busy(self.session))
+        return await super().complete_json(system, user, schema)
+
+    async def complete_code(self, system: str, user: str, lang: str) -> str:
+        self.busy.append(busy(self.session))
+        return await super().complete_code(system, user, lang)
+
+
+class SpySandbox(FakeSandbox):
+    def __init__(self, session: Session, programs: dict[str, Any]) -> None:
+        super().__init__(programs)
+        self.session = session
+        self.busy: list[bool] = []
+
+    async def run_many(
+        self, lang: str, source: str, stdins: list[str], limits: Any
+    ) -> list[RunResult]:
+        self.busy.append(busy(self.session))
+        return await super().run_many(lang, source, stdins, limits)
+
+
+def test_no_open_transaction_while_model_and_sandbox_work(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    login(client, world.teacher)
+    t = world.task.id
+    fakes.llm = SpyLLM(session, json_answers=(items(*FULL),))
+    fakes.sandbox = SpySandbox(session, ref_sandbox().programs)
+    assert client.post(f"/api/teacher/tasks/{t}/tests/generate").status_code == 200
+    # tests, then 6 AI solutions in the background
+    assert fakes.llm.busy == [False] * 7 and fakes.sandbox.busy == [False]
+
+    fakes.llm = SpyLLM(session, code_answers=(REF,))
+    assert client.post(f"/api/teacher/tasks/{t}/reference/generate").status_code == 200
+    assert fakes.llm.busy == [False] and fakes.sandbox.busy == [False] * 3
+
+    r = client.put(
+        f"/api/teacher/tasks/{t}/reference", json={"lang": "python", "source": REF}
+    )
+    assert r.status_code == 200 and fakes.sandbox.busy == [False] * 4
+
+
+def test_task_changed_while_reference_runs_is_409(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    class Racing(FakeSandbox):
+        async def run_many(self, *a: Any) -> list[RunResult]:
+            # another teacher changes the limits meanwhile
+            session.execute(
+                update(Task).where(Task.id == world.task.id).values(memory_mb=64)
+            )
+            session.commit()
+            return await super().run_many(*a)
+
+    login(client, world.teacher)
+    fakes.sandbox = Racing({"print(1)": {"1 2\n": ok("1\n"), "0 0\n": ok("1\n")}})
+    r = client.put(
+        f"/api/teacher/tasks/{world.task.id}/reference",
+        json={"lang": "python", "source": "print(1)"},
+    )
+    assert r.status_code == 409
+    session.refresh(world.task)
+    assert world.task.reference_source == REF
+
+
+@pytest.mark.parametrize(
+    "method,path,body",
+    [
+        ("PUT", "", task_body(time_limit_ms=2000)),
+        ("PUT", "/tests", []),
+        ("POST", "/tests/generate", None),
+        ("PUT", "/reference", {"lang": "python", "source": REF}),
+    ],
+)
+def test_task_edits_during_running_batch_are_409(
+    client: TestClient,
+    world: World,
+    session: Session,
+    fakes: type[Holder],
+    method: str,
+    path: str,
+    body: Any,
+) -> None:
+    session.add(
+        BatchRun(
+            practice_id=world.practice.id,
+            group_id=world.group.id,
+            scheduled_at=datetime.now(UTC),
+            status="running",
+        )
+    )
+    session.commit()
+    login(client, world.teacher)
+    url = f"/api/teacher/tasks/{world.task.id}{path}"
+    r = client.request(method, url, json=body)
+    assert r.status_code == 409
+    assert r.json()["detail"] == "Идёт проверка, попробуйте после её окончания"
+    assert fakes.llm.prompts == [] and fakes.sandbox.calls == []
+    session.refresh(world.sub)
+    assert world.sub.status == "judged"
+    # the statement is not a test: it can be edited during a run
+    r = client.put(f"/api/teacher/tasks/{world.task.id}", json=task_body(title="Иное"))
+    assert r.status_code == 200
+
+
+def test_saving_groups_plans_past_deadline_at_night_once(
+    client: TestClient, world: World, session: Session
+) -> None:
+    login(client, world.teacher)
+    url = f"/api/teacher/practices/{world.practice.id}/groups"
+    past = (datetime.now(UTC) - timedelta(days=10)).isoformat()
+    body = [{"group_id": world.group.id, "deadline": past, "run_hour": 3}]
+    assert client.put(url, json=body).status_code == 200
+    run = session.scalars(select(BatchRun)).one()
+    # not right now: the nearest 03:00 from now
+    assert datetime.now(UTC) < run.scheduled_at < datetime.now(UTC) + timedelta(days=1)
+    run.status = "done"
+    session.commit()
+
+    body[0]["strictness"] = "strict"  # deadline and hour unchanged
+    assert client.put(url, json=body).status_code == 200
+    assert len(session.scalars(select(BatchRun)).all()) == 1
+
+
+class JunkLLM(FakeLLM):
+    async def complete_json(self, system: str, user: str, schema: dict) -> dict:
+        raise ValueError("not json")
+
+
+def test_generate_tests_empty_answer_keeps_old_tests(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    login(client, world.teacher)
+    fakes.llm = JunkLLM()
+    r = client.post(f"/api/teacher/tasks/{world.task.id}/tests/generate")
+    assert r.status_code == 503
+    assert r.json()["detail"] == "Нейросеть не вернула тесты, попробуйте ещё раз"
+    session.expire_all()
+    assert [t.kind for t in world.task.tests] == ["example", "edge", "custom"]
+    assert world.sub.status == "judged"
+
+
+def test_generate_reference_sandbox_down_is_503_after_one_call(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    login(client, world.teacher)
+    fakes.llm = FakeLLM(code_answers=(REF, REF, REF))
+    fakes.sandbox = FakeSandbox({REF: {"1 2\n": internal()}})
+    r = client.post(f"/api/teacher/tasks/{world.task.id}/reference/generate")
+    assert r.status_code == 503 and len(fakes.llm.prompts) == 1
+
+
+def test_put_grade_outside_course_is_404(client: TestClient, world: World) -> None:
+    login(client, world.teacher)
+    p = world.practice.id
+    r = client.put(f"/api/teacher/grades/{world.stranger.id}/{p}", json={})
+    assert r.status_code == 404
+    # a group member without a course enrolment record is a student
+    assert (
+        client.put(f"/api/teacher/grades/{world.other.id}/{p}", json={}).status_code
+        == 200
+    )
+
+
+def test_publish_without_lineitem_is_409(
+    client: TestClient, world: World, session: Session
+) -> None:
+    world.practice.lineitem_url = None
+    add_grade(session, world.student, world.practice, prelim_score=3.0)
+    login(client, world.teacher)
+    with mock.patch.object(teacher, "publish_score") as sent:
+        r = publish(client, world)
+    assert r.status_code == 409
+    assert r.json()["detail"] == (
+        "Практика не связана с журналом: откройте её из Moodle заново"
+    )
+    sent.assert_not_called()
+
+
+def test_publish_token_failure_is_503(
+    client: TestClient, world: World, session: Session
+) -> None:
+    grade = add_grade(session, world.student, world.practice, prelim_score=3.0)
+    login(client, world.teacher)
+    with (
+        mock.patch.object(
+            teacher, "access_token", side_effect=KeyError("access_token")
+        ),
+        mock.patch.object(teacher, "publish_score") as sent,
+    ):
+        r = publish(client, world)
+    assert r.status_code == 503
+    sent.assert_not_called()
+    session.refresh(grade)
+    assert grade.published_at is None
+
+
+def test_report_late_follows_current_deadline(
+    client: TestClient, world: World, session: Session
+) -> None:
+    session.add(
+        GroupSettings(
+            practice_id=world.practice.id,
+            group_id=world.group.id,
+            deadline=world.sub.created_at - timedelta(minutes=1),
+        )
+    )
+    session.commit()  # sub.late is still False: no run since the deadline moved
+    login(client, world.teacher)
+    url = f"/api/teacher/practices/{world.practice.id}/groups/{world.group.id}/report"
+    rows = {r["user"]["id"]: r for r in client.get(url).json()["rows"]}
+    assert rows[world.student.id]["tasks"][0]["late"] is True
+
+
+def test_student_of_two_groups_is_published_from_primary_only(
+    client: TestClient, world: World, session: Session
+) -> None:
+    second = Group(course_id=world.practice.course_id, moodle_group_id=2, name="Б")
+    session.add(second)
+    session.flush()
+    session.add(Membership(user_id=world.other.id, group_id=second.id))
+    session.add(
+        GroupSettings(
+            practice_id=world.practice.id,
+            group_id=second.id,
+            deadline=world.other_sub.created_at - timedelta(minutes=1),
+        )
+    )
+    add_grade(session, world.other, world.practice, prelim_score=4.0)
+    login(client, world.teacher)
+    p = world.practice.id
+    rows = client.get(f"/api/teacher/practices/{p}/groups/{second.id}/report").json()
+    row = rows["rows"][0]
+    # shown in the second group, judged by the deadline of the primary one
+    assert row["user"]["id"] == world.other.id and row["tasks"][0]["late"] is False
+    with mock.patch.object(teacher, "publish_score") as sent:
+        r = client.post(f"/api/teacher/practices/{p}/groups/{second.id}/publish")
+    assert r.status_code == 200 and r.json()["sent"] == 0
+    sent.assert_not_called()
+
+
+def test_generated_set_starts_with_examples_from_statement(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    world.task.examples = [
+        {"input": "1 2\n", "output": "3\n"},
+        {"input": "2 2\n", "output": "5\n"},  # a typo in the statement
+    ]
+    session.commit()
+    login(client, world.teacher)
+    fakes.llm = FakeLLM(json_answers=(items(*FULL),))
+    fakes.sandbox = ref_sandbox()
+    fakes.sandbox.programs[REF]["2 2\n"] = ok("4\n")
+    tests = client.post(f"/api/teacher/tasks/{world.task.id}/tests/generate").json()
+    assert [t["kind"] for t in tests] == ["example", "example", "custom", *FULL]
+    assert [(t["input"], t["expected"], t["valid"]) for t in tests[:2]] == [
+        ("1 2\n", "3\n", True),
+        ("2 2\n", "5\n", False),
+    ]
+    assert [t["position"] for t in tests] == list(range(1, len(tests) + 1))
+
+
+def test_run_now_twice_returns_the_same_run(client: TestClient, world: World) -> None:
+    login(client, world.teacher)
+    url = f"/api/teacher/practices/{world.practice.id}/groups/{world.group.id}/run"
+    first = client.post(url).json()["id"]
+    assert client.post(url).json()["id"] == first

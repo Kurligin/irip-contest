@@ -9,15 +9,16 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 import httpx
+import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, inspect, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import current_user, require_teacher
 from app.config import get_settings
 from app.db import SessionLocal, get_session
-from app.judging.grade import pick_counted, snapshot_for_publish
+from app.judging.grade import pick_counted, primary_groups, snapshot_for_publish
 from app.judging.judge import invalidate_task_runs
 from app.judging.testgen import (
     GEN_KINDS,
@@ -28,12 +29,13 @@ from app.judging.testgen import (
     generate_test_inputs,
 )
 from app.llm import LLMClient, LLMUnavailable, OpenAIClient
-from app.lti.ags import publish_score
+from app.lti.ags import access_token, publish_score
 from app.models import (
     LANGS,
     AiSolution,
     Analysis,
     BatchRun,
+    CourseStudent,
     Grade,
     Group,
     GroupSettings,
@@ -121,6 +123,51 @@ def _services(session: Session) -> Iterator[None]:
     except ReferenceGenerationError as e:
         session.rollback()
         raise HTTPException(422, str(e)) from e
+
+
+# The model and the sandbox take seconds to minutes. While they are awaited no
+# transaction is open and no row is locked: read into a detached copy, commit,
+# await, then write in a short transaction over a fresh read.
+
+
+def _detached(task: Task) -> Task:
+    """The task's columns outside the session; reading it never hits the db."""
+    return Task(**{a.key: getattr(task, a.key) for a in inspect(Task).column_attrs})
+
+
+def _test_copy(test: TestCase) -> TestCase:
+    return TestCase(kind=test.kind, input=test.input, expected=test.expected)
+
+
+def _no_running_batch(session: Session, practice_id: int) -> None:
+    """Tests, reference and limits are what a running batch judges by."""
+    running = session.scalars(
+        select(BatchRun.id).where(
+            BatchRun.practice_id == practice_id, BatchRun.status == "running"
+        )
+    ).first()
+    if running is not None:
+        raise HTTPException(409, "Идёт проверка, попробуйте после её окончания")
+
+
+def _fingerprint(task: Task, reference: bool = True) -> tuple[Any, ...]:
+    """What the awaited result depends on."""
+    tests = [(t.id, t.kind, t.input, t.expected) for t in task.tests]
+    ref = (task.reference_lang, task.reference_source) if reference else ()
+    return (*ref, task.time_limit_ms, task.memory_mb, task.examples, tests)
+
+
+def _reread(
+    session: Session, task_id: int, fingerprint: tuple[Any, ...], reference: bool = True
+) -> Task:
+    session.expire_all()
+    task = session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(404, "Задача не найдена")
+    _no_running_batch(session, task.practice_id)
+    if _fingerprint(task, reference) != fingerprint:
+        raise HTTPException(409, "Задача изменилась, пока шла проверка, повторите")
+    return task
 
 
 # --- practice and tasks -----------------------------------------------------
@@ -213,9 +260,14 @@ def create_task(practice: PracticeDep, body: TaskIn, session: SessionDep) -> Tas
 
 @router.put("/tasks/{task_id}")
 def put_task(task: TaskDep, body: TaskIn, session: SessionDep) -> TaskOut:
-    limits = (task.time_limit_ms, task.memory_mb)
+    limits_changed = (task.time_limit_ms, task.memory_mb) != (
+        body.time_limit_ms,
+        body.memory_mb,
+    )
+    if limits_changed:
+        _no_running_batch(session, task.practice_id)
     _apply_task(task, body)
-    if (task.time_limit_ms, task.memory_mb) != limits:
+    if limits_changed:
         invalidate_task_runs(session, task.id)
     session.commit()
     return TaskOut.model_validate(task)
@@ -271,6 +323,7 @@ def get_tests(task: TaskDep, session: SessionDep) -> list[TestOut]:
 @router.put("/tasks/{task_id}/tests")
 def put_tests(task: TaskDep, body: list[TestIn], session: SessionDep) -> list[TestOut]:
     """Replace the whole set; the expected of every test given here is trusted."""
+    _no_running_batch(session, task.practice_id)
     invalidate_task_runs(session, task.id)
     session.execute(delete(TestCase).where(TestCase.task_id == task.id))
     session.add_all(
@@ -287,10 +340,15 @@ async def _store_ai_solutions(task_id: int, llm: LLMClient) -> None:
         task = session.get(Task, task_id)
         if task is None:
             return
+        task = _detached(task)
+        session.commit()  # the connection goes back to the pool while the model works
         try:
             solutions = await generate_ai_solutions(llm, task)
         except LLMUnavailable:
             log.warning("ai solutions for task %s: model unavailable", task_id)
+            return
+        # deleted meanwhile; get() would answer from the identity map
+        if session.scalar(select(Task.id).where(Task.id == task_id)) is None:
             return
         session.execute(delete(AiSolution).where(AiSolution.task_id == task_id))
         session.add_all(solutions)
@@ -305,25 +363,39 @@ async def generate_tests(
     session: SessionDep,
     background: BackgroundTasks,
 ) -> list[TestOut]:
-    """Replace the generated tests (examples and custom ones stay); expected
-    comes from the saved reference."""
+    """Examples of the statement first, then custom tests (kept), then a new
+    generated set; expected comes from the saved reference."""
     if not task.reference_source:
         raise HTTPException(409, "Сначала сохраните эталонное решение")
-    kept = [t for t in task.tests if t.kind not in GEN_KINDS]
+    _no_running_batch(session, task.practice_id)
+    task_id, before, copy = task.id, _fingerprint(task), _detached(task)
+    session.commit()
     with _services(session):
-        inputs = await generate_test_inputs(llm, task)
-        new = [TestCase(position=len(kept) + i, **x) for i, x in enumerate(inputs, 1)]
-        await fill_expected(sandbox, task, new)
+        inputs = await generate_test_inputs(llm, copy)
+        if not inputs:
+            raise HTTPException(503, "Нейросеть не вернула тесты, попробуйте ещё раз")
+        examples = [
+            TestCase(
+                kind="example",
+                label=f"Пример {i}",
+                input=ex["input"],
+                expected=ex["output"],
+            )
+            for i, ex in enumerate(copy.examples, 1)
+        ]
+        new = [TestCase(**x) for x in inputs]
+        await fill_expected(sandbox, copy, [*examples, *new])
+    task = _reread(session, task_id, before)
+    custom = [t for t in task.tests if t.kind not in (*GEN_KINDS, "example")]
     invalidate_task_runs(session, task.id)
     for t in task.tests:
-        if t.kind in GEN_KINDS:
+        if t not in custom:
             session.delete(t)
-    for i, t in enumerate(kept, 1):
-        t.position = i
     session.flush()
-    for t in new:
+    for i, t in enumerate([*examples, *custom, *new], 1):
+        t.position = i
         t.task_id = task.id
-    session.add_all(new)
+    session.add_all([*examples, *new])
     session.commit()
     background.add_task(_store_ai_solutions, task.id, llm)
     return _tests_out(session, task)
@@ -347,6 +419,8 @@ async def generate_reference_draft(
     lang: Literal["python", "cpp"] = "python",
 ) -> GeneratedReference:
     """A draft that passes the examples; nothing is saved until PUT /reference."""
+    task = _detached(task)
+    session.commit()
     with _services(session):
         source = await generate_reference(llm, sandbox, task, lang)
         results = await sandbox.run_many(
@@ -366,13 +440,29 @@ async def generate_reference_draft(
 async def put_reference(
     task: TaskDep, body: ReferenceIn, sandbox: SandboxDep, session: SessionDep
 ) -> TaskOut:
-    """Save the reference and recompute expected of generated tests from it."""
-    task.reference_lang = body.lang
-    task.reference_source = body.source
-    generated = [t for t in task.tests if t.kind in GEN_KINDS]
-    if generated:
+    """Save the reference, recompute expected of generated tests and recheck
+    the examples with it."""
+    _no_running_batch(session, task.practice_id)
+    before = _fingerprint(task, reference=False)
+    ref = _detached(task)
+    ref.reference_lang, ref.reference_source = body.lang, body.source
+    checked = [t for t in task.tests if t.kind in (*GEN_KINDS, "example")]
+    task_id, ids, copies = (
+        task.id,
+        [t.id for t in checked],
+        list(map(_test_copy, checked)),
+    )
+    session.commit()
+    if copies:
         with _services(session):
-            await fill_expected(sandbox, task, generated)
+            await fill_expected(sandbox, ref, copies)
+    task = _reread(session, task_id, before, reference=False)
+    tests = {t.id: t for t in task.tests}
+    for test_id, copy in zip(ids, copies, strict=True):
+        test = tests[test_id]
+        test.expected, test.valid = copy.expected, copy.valid
+        test.invalid_reason = copy.invalid_reason
+    task.reference_lang, task.reference_source = body.lang, body.source
     invalidate_task_runs(session, task.id)
     session.commit()
     return TaskOut.model_validate(task)
@@ -425,15 +515,19 @@ def put_groups(
         teacher_group(practice, item.group_id, session)
     for item in body:
         key = (practice.id, item.group_id)
-        gs = session.get(GroupSettings, key) or GroupSettings(
-            practice_id=practice.id, group_id=item.group_id
+        gs = session.get(GroupSettings, key)
+        plan = gs is None or (gs.deadline, gs.run_hour) != (
+            item.deadline,
+            item.run_hour,
         )
+        gs = gs or GroupSettings(practice_id=practice.id, group_id=item.group_id)
         gs.deadline = item.deadline
         gs.strictness = item.strictness
         gs.run_hour = item.run_hour
         session.add(gs)
         session.flush()
-        plan_nightly(session, practice.id, item.group_id)
+        if plan:  # a strictness change alone must not start a run
+            plan_nightly(session, practice.id, item.group_id)
     session.commit()
     return _groups_out(session, practice)
 
@@ -465,6 +559,7 @@ class RunOut(BaseModel):
 
 @router.post("/practices/{practice_id}/groups/{group_id}/run", status_code=201)
 def run_now(practice: PracticeDep, group: GroupDep, session: SessionDep) -> RunOut:
+    """A second click returns the manual run already queued or running."""
     batch = schedule_batch(session, practice.id, group.id, None)
     session.commit()
     return RunOut.model_validate(batch)
@@ -526,7 +621,11 @@ def _flagged(r: TaskResult) -> bool:
 
 
 def _task_result(
-    session: Session, task: Task, sub: Submission | None, grade: Grade | None
+    session: Session,
+    task: Task,
+    sub: Submission | None,
+    grade: Grade | None,
+    deadline: datetime | None,
 ) -> TaskResult:
     runs = sorted(sub.runs, key=lambda r: r.test.position) if sub else []
     analysis = session.get(Analysis, sub.id) if sub else None
@@ -537,7 +636,8 @@ def _task_result(
         total=len(runs),
         failed_labels=[r.test.label for r in runs if r.verdict != "OK"],
         score=(grade.task_scores or {}).get(str(task.id)) if grade else None,
-        late=sub.late if sub else False,
+        # by the current deadline: sub.late is only rewritten by a run
+        late=sub is not None and deadline is not None and sub.created_at > deadline,
         ai_level=analysis.ai_level if analysis else None,
         findings=list(analysis.findings) if analysis else [],
         similar_to=list(analysis.similar_to) if analysis else [],
@@ -548,9 +648,8 @@ def _task_result(
 def report(
     practice: PracticeDep, group: GroupDep, session: SessionDep, flagged: bool = False
 ) -> Report:
-    """Every student of the group, including those who never logged in."""
-    gs = session.get(GroupSettings, (practice.id, group.id))
-    deadline = gs.deadline if gs else None
+    """Every student of the group, including those who never logged in; one
+    whose primary group is another is judged by that group's deadline."""
     users = session.scalars(
         select(User)
         .join(Membership, Membership.user_id == User.id)
@@ -570,12 +669,27 @@ def report(
         g.user_id: g
         for g in session.scalars(select(Grade).where(Grade.practice_id == practice.id))
     }
+    primary = primary_groups(practice.course_id)
+    group_of = dict(
+        session.execute(select(primary.c.user_id, primary.c.group_id)).all()
+    )
+    deadlines = {
+        gs.group_id: gs.deadline
+        for gs in session.scalars(
+            select(GroupSettings).where(GroupSettings.practice_id == practice.id)
+        )
+    }
     rows = []
     for u in users:
         grade = grades.get(u.id)
+        deadline = deadlines.get(group_of.get(u.id, group.id))
         tasks = [
             _task_result(
-                session, t, pick_counted(subs.get((u.id, t.id), []), deadline)[0], grade
+                session,
+                t,
+                pick_counted(subs.get((u.id, t.id), []), deadline)[0],
+                grade,
+                deadline,
             )
             for t in practice.tasks
         ]
@@ -691,7 +805,15 @@ def put_grade(
     user_id: int, practice: PracticeDep, body: GradeIn, session: SessionDep
 ) -> GradeOut:
     """Only the fields sent are changed."""
-    if session.get(User, user_id) is None:
+    in_group = session.scalars(
+        select(Membership.user_id)
+        .join(Group, Group.id == Membership.group_id)
+        .where(Membership.user_id == user_id, Group.course_id == practice.course_id)
+    ).first()
+    if (
+        in_group is None
+        and session.get(CourseStudent, (user_id, practice.course_id)) is None
+    ):
         raise HTTPException(404, "Студент не найден")
     total = sum(t.max_score for t in practice.tasks)
     if body.final_score is not None and body.final_score > total:
@@ -715,14 +837,25 @@ class PublishOut(BaseModel):
 
 @router.post("/practices/{practice_id}/groups/{group_id}/publish")
 def publish(practice: PracticeDep, group: GroupDep, session: SessionDep) -> PublishOut:
-    """Send final ?? prelim of every graded student; "in person" is never sent."""
+    """Send final ?? prelim of every graded student whose primary group this
+    is; "in person" is never sent."""
+    if not practice.lineitem_url:
+        raise HTTPException(
+            409, "Практика не связана с журналом: откройте её из Moodle заново"
+        )
     max_score = sum(t.max_score for t in practice.tasks)
+    primary = primary_groups(practice.course_id)
     grades = session.scalars(
         select(Grade)
-        .join(Membership, Membership.user_id == Grade.user_id)
-        .where(Membership.group_id == group.id, Grade.practice_id == practice.id)
+        .join(primary, primary.c.user_id == Grade.user_id)
+        .where(primary.c.group_id == group.id, Grade.practice_id == practice.id)
         .order_by(Grade.id)
     ).all()
+    try:
+        token = access_token()
+    except (httpx.HTTPError, KeyError, ValueError, OSError, jwt.PyJWTError) as e:
+        log.warning("gradebook token: %r", e)
+        raise HTTPException(503, "Moodle недоступен, повторите позже") from e
     out = PublishOut()
     for grade in grades:
         if grade.locked_in_person:
@@ -739,7 +872,9 @@ def publish(practice: PracticeDep, group: GroupDep, session: SessionDep) -> Publ
         # skipped_overridden: a manual override check (GET {lineitem}/results)
         # goes here once docs/lti-findings.md answers whether Moodle overwrites it
         try:
-            publish_score(practice, grade.user, score, max_score, comment or "")
+            publish_score(
+                practice, grade.user, score, max_score, comment or "", token=token
+            )
         except (ValueError, httpx.HTTPError) as e:
             log.warning("publish grade %s: %s", grade.id, e)
             out.failed += 1
