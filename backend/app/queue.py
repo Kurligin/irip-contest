@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.analysis.analyze import Analyzer
 from app.config import get_settings
 from app.db import SessionLocal
 from app.judging.grade import pick_counted, primary_groups, task_score
@@ -243,6 +244,8 @@ def requeue_interrupted(session: Session) -> None:
 
 async def _loop() -> None:
     sandbox = get_sandbox(get_settings())
+    # rules, similar works and AI signs for the report, after judging
+    analyze = Analyzer()
     requeued = False
     while True:
         try:
@@ -250,7 +253,7 @@ async def _loop() -> None:
                 if not requeued:
                     requeue_interrupted(session)
                     requeued = True
-                busy = await run_once(session, sandbox)
+                busy = await run_once(session, sandbox, analyze)
         except Exception:
             # e.g. the database is not up yet or tables are not created by app
             log.exception("queue poll failed")

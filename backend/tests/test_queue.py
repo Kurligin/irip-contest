@@ -437,3 +437,44 @@ def test_invalidated_task_is_rerun(session: Session) -> None:
     assert again.calls == 1
     assert [r.verdict for r in sub.runs] == ["OK", "OK"]
     assert _grade(session, a, practice).prelim_score == 2.0
+
+
+def test_worker_loop_passes_the_analyzer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+
+    from app import queue
+    from app.analysis.analyze import Analyzer
+
+    seen = []
+
+    async def first_poll(session: object, sandbox: object, analyze: object = None):
+        seen.append(analyze)
+        raise asyncio.CancelledError  # stop the endless loop after one poll
+
+    monkeypatch.setattr(queue, "run_once", first_poll)
+    monkeypatch.setattr(queue, "requeue_interrupted", lambda session: None)
+    monkeypatch.setattr(queue, "SessionLocal", lambda: contextlib.nullcontext())
+    monkeypatch.setattr(queue, "get_sandbox", lambda settings: FakeSandbox())
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(queue._loop())
+    assert isinstance(seen[0], Analyzer)
+
+
+def test_batch_with_the_analyzer_writes_analyses(session: Session) -> None:
+    from app.analysis.analyze import Analyzer
+    from app.models import Analysis
+
+    practice, group = _practice(session, (5.0,))
+    task = practice.tasks[0]
+    users = [_student(session, group, n) for n in (1, 2)]
+    subs = [_submit(session, user, task, "OK OK") for user in users]
+    batch = schedule_batch(session, practice.id, group.id, None)
+    asyncio.run(process_batch(session, FakeSandbox(), batch, Analyzer()))
+    session.flush()
+    analyses = [session.get(Analysis, sub.id) for sub in subs]
+    assert all(a is not None for a in analyses)
+    # the two identical works find each other
+    assert [a.similar_to[0]["submission_id"] for a in analyses] == [
+        subs[1].id,
+        subs[0].id,
+    ]
