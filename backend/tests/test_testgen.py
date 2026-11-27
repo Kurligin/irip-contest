@@ -2,6 +2,8 @@ from collections import Counter
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
+import openai
 import pytest
 
 from app.judging.testgen import (
@@ -11,9 +13,10 @@ from app.judging.testgen import (
     generate_reference,
     generate_test_inputs,
 )
-from app.llm import OpenAIClient
+from app.llm import LLMUnavailable, OpenAIClient
 from app.models import Task, TestCase
-from app.sandbox.base import Limits, RunResult
+from app.sandbox.base import Limits, RunResult, SandboxUnavailable
+from app.sandbox.judge0 import MAX_CPU_S
 
 
 @pytest.fixture
@@ -159,6 +162,42 @@ async def test_invalid_when_reference_fails() -> None:
 
     assert [t.valid for t in filled] == [True, False]
     assert filled[0].expected == "2\n"
+    assert [t.invalid_reason for t in filled] == ["", "эталон: TLE"]
+
+
+@pytest.mark.anyio
+async def test_fill_expected_raises_when_sandbox_is_down() -> None:
+    task = make_task(reference_lang="python", reference_source="ref")
+    tests = [TestCase(position=0, kind="easy", input="1 1\n", expected="2\n")]
+    down = RunResult("internal", "", "", "", None, None, 0)
+    sandbox = FakeSandbox({"ref": {"1 1\n": down}})
+
+    with pytest.raises(SandboxUnavailable):
+        await fill_expected(sandbox, task, tests)
+    assert tests[0].expected == "2\n" and tests[0].valid is not False
+
+
+@pytest.mark.anyio
+async def test_reference_gets_three_times_the_time_limit() -> None:
+    task = make_task(reference_lang="python", reference_source="ref")
+    sandbox = FakeSandbox({"ref": {"1 1\n": ok("2\n")}})
+    await fill_expected(
+        sandbox, task, [TestCase(position=0, kind="easy", input="1 1\n")]
+    )
+    task.time_limit_ms = 10_000
+    await fill_expected(
+        sandbox, task, [TestCase(position=0, kind="easy", input="1 1\n")]
+    )
+    assert [c[3].time_ms for c in sandbox.calls] == [4500, MAX_CPU_S * 1000]
+
+
+@pytest.mark.anyio
+async def test_inputs_keep_the_best_attempt() -> None:
+    llm = FakeLLM(json_answers=(items(*FULL[:-1]), items("easy"), items("edge")))
+
+    tests = await generate_test_inputs(llm, make_task())
+
+    assert len(tests) == len(FULL) - 1
 
 
 @pytest.mark.anyio
@@ -187,3 +226,33 @@ async def test_openai_client_strips_code_fence() -> None:
 
     assert await client.complete_code("s", "u", "python") == "print(1)\n"
     assert sent["model"] == "m"
+
+
+def _client_answering(content: str) -> OpenAIClient:
+    client = OpenAIClient("http://llm.test/v1", "key", "m")
+
+    async def create(**kw: Any) -> SimpleNamespace:
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
+        )
+
+    client._client.chat.completions.create = create  # type: ignore[method-assign]
+    return client
+
+
+@pytest.mark.anyio
+async def test_openai_client_reads_fenced_json() -> None:
+    client = _client_answering('```json\n{"tests": []}\n```')
+    assert await client.complete_json("s", "u", {}) == {"tests": []}
+
+
+@pytest.mark.anyio
+async def test_openai_errors_become_llm_unavailable() -> None:
+    client = OpenAIClient("http://llm.test/v1", "key", "m")
+
+    async def create(**kw: Any) -> SimpleNamespace:
+        raise openai.APIConnectionError(request=httpx.Request("POST", "http://x"))
+
+    client._client.chat.completions.create = create  # type: ignore[method-assign]
+    with pytest.raises(LLMUnavailable):
+        await client.complete_code("s", "u", "python")

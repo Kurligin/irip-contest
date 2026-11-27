@@ -12,7 +12,8 @@ from typing import Any
 from app.judging.compare import outputs_match
 from app.llm import LLMClient
 from app.models import LANGS, AiSolution, Task, TestCase
-from app.sandbox.base import Limits, RunResult, Sandbox
+from app.sandbox.base import Limits, RunResult, Sandbox, SandboxUnavailable
+from app.sandbox.judge0 import MAX_CPU_S
 
 GEN_KINDS = ("killer", "easy", "medium", "edge")
 # minimum count of each kind in a generated set
@@ -79,10 +80,10 @@ async def generate_test_inputs(
 ) -> list[dict[str, str]]:
     """Items {label, kind, input}; asks again while a required kind is short.
 
-    After `attempts` the last set is returned as is: the teacher adds the rest.
+    After `attempts` the most complete set is returned: the teacher adds the rest.
     """
     prompt = _task_prompt(task)
-    tests: list[dict[str, str]] = []
+    best: list[dict[str, str]] = []
     for _ in range(attempts):
         try:
             answer = await llm.complete_json(TESTS_SYSTEM, prompt, TESTS_SCHEMA)
@@ -98,13 +99,15 @@ async def generate_test_inputs(
             and isinstance(t.get("input"), str)
         ]
         missing = _missing(tests)
+        if sum(missing.values()) < sum(_missing(best).values()):
+            best = tests
         if not missing:
             break
         short = ", ".join(f"{k}: ещё {n}" for k, n in missing.items())
         prompt = (
             f"{_task_prompt(task)}\n\nВ прошлом наборе не хватило тестов ({short})."
         )
-    return tests
+    return best
 
 
 def _limits(task: Task) -> Limits:
@@ -155,15 +158,21 @@ async def fill_expected(
     """expected = output of the reference; a test it fails on becomes invalid."""
     if not task.reference_source or not task.reference_lang:
         raise ReferenceGenerationError("у задачи нет эталона")
+    # the reference may be slower than the solutions the limit is set for
+    # (Python against a C++ limit): give it 3x, within the sandbox maximum
+    limits = Limits(min(task.time_limit_ms * 3, MAX_CPU_S * 1000), task.memory_mb)
     results = await sandbox.run_many(
         task.reference_lang,
         task.reference_source,
         [t.input for t in tests],
-        _limits(task),
+        limits,
     )
+    if any(r.status == "internal" for r in results):
+        raise SandboxUnavailable("песочница недоступна, повторите позже")
     for test, result in zip(tests, results, strict=True):
         test.valid = result.status == "ok"
         test.expected = result.stdout if test.valid else ""
+        test.invalid_reason = "" if test.valid else f"эталон: {result.status.upper()}"
     return tests
 
 

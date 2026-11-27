@@ -184,6 +184,7 @@ class TestCase(Base):
     input: Mapped[str] = mapped_column(Text, default="")
     expected: Mapped[str] = mapped_column(Text, default="")
     valid: Mapped[bool] = mapped_column(default=True)
+    invalid_reason: Mapped[str] = mapped_column(default="")  # e.g. "эталон: tle"
 
     task: Mapped[Task] = relationship(back_populates="tests")
 
