@@ -1,6 +1,8 @@
 import pytest
 
 from app.analysis.ai import AiResult, Reason, detect_ai
+from app.analysis.similarity import fingerprint
+from app.analysis.thresholds import AI_MIN_FINGERPRINTS
 
 NONE = AiResult("none", [])
 
@@ -261,3 +263,114 @@ def test_other_calls_are_fine(call: str) -> None:
 def test_single_keyword_is_fine() -> None:
     source = "def f(x):\n    return x\n\n\nprint(f(x=1))\n"
     assert detect_ai("python", source) == NONE
+
+
+# --- match with the neural network's solution --------------------------------
+
+MERGE = """def merge_sort(a):
+    if len(a) <= 1:
+        return a
+    m = len(a) // 2
+    left = merge_sort(a[:m])
+    right = merge_sort(a[m:])
+    res = []
+    i = j = 0
+    while i < len(left) and j < len(right):
+        if left[i] <= right[j]:
+            res.append(left[i])
+            i += 1
+        else:
+            res.append(right[j])
+            j += 1
+    res.extend(left[i:])
+    res.extend(right[j:])
+    return res
+
+
+n = int(input())
+a = list(map(int, input().split()))
+print(*merge_sort(a))
+"""
+
+BINSEARCH = """def first(a, x):
+    lo, hi = 0, len(a)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if a[mid] < x:
+            lo = mid + 1
+        else:
+            hi = mid
+    if lo < len(a) and a[lo] == x:
+        return lo + 1
+    return -1
+
+
+n = int(input())
+a = list(map(int, input().split()))
+q = int(input())
+xs = list(map(int, input().split()))
+print(*[first(a, x) for x in xs])
+"""
+
+SUM = "print(sum(map(int, input().split())))\n"
+
+
+def test_fixture_lengths_straddle_the_threshold() -> None:
+    assert len(fingerprint("python", MERGE)) >= AI_MIN_FINGERPRINTS
+    assert len(fingerprint("python", BINSEARCH)) >= AI_MIN_FINGERPRINTS
+    assert len(fingerprint("python", SUM)) < AI_MIN_FINGERPRINTS
+
+
+def test_long_match_is_weak() -> None:
+    result = detect_ai("python", MERGE, [MERGE])
+    assert result.level == "weak"
+    [reason] = result.reasons
+    assert reason.kind == "ai_match"
+    assert reason.text == "Совпадение с решением нейросети: 100 %"
+    assert reason.as_json() == {"text": reason.text}
+
+
+def test_short_match_is_ignored() -> None:
+    # on simple tasks every solution looks alike: a match proves nothing
+    assert detect_ai("python", SUM, [SUM]) == NONE
+
+
+def test_below_threshold_is_ignored() -> None:
+    assert detect_ai("python", MERGE, [BINSEARCH]) == NONE
+
+
+def test_best_of_several_solutions() -> None:
+    result = detect_ai("python", MERGE, [BINSEARCH, MERGE])
+    assert result.reasons[0].text.endswith(": 100 %")
+
+
+DOCUMENTED = MERGE.replace(
+    "def merge_sort(a):\n", 'def merge_sort(a):\n    """Сортирует список."""\n'
+)
+
+
+def test_two_soft_signals_are_strong() -> None:
+    result = detect_ai("python", DOCUMENTED, [MERGE])
+    assert result.level == "strong"
+    assert kinds(result) == ["style", "ai_match"]
+
+
+def test_reasons_order() -> None:
+    source = (
+        "def show(values, sep):\n"
+        "    print(*values, sep=sep)\n\n\n"
+        + DOCUMENTED.replace("n = int(input())", "n\u00a0= int(input())").replace(
+            "print(*merge_sort(a))",
+            "# сортировка\u00a0в порядке неубывания\n"
+            'show(values=merge_sort(a), sep=" ")',
+        )
+    )
+    result = detect_ai("python", source, [MERGE])
+    assert result.level == "strong"
+    assert kinds(result) == [
+        "hidden_chars",
+        "typography",
+        "style",
+        "named_args",
+        "ai_match",
+    ]

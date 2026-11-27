@@ -13,8 +13,10 @@ from typing import Any, Literal
 
 from pygments.token import Comment, String
 
-from app.analysis.similarity import _lexer
+from app.analysis.similarity import _lexer, fingerprint, similarity
 from app.analysis.thresholds import (
+    AI_MIN_FINGERPRINTS,
+    AI_SIMILAR,
     STATEMENT_WINDOW,
     STYLE_COMMENT_RATIO,
     STYLE_LONG_COMMENT_WORDS,
@@ -40,6 +42,7 @@ HIDDEN = {
 TYPOGRAPHY = {"\u00a0", "\u202f", "\u00ad"}
 RUSSIAN_NEXT = re.compile("[А-Яа-яЁё—–]")
 TYPOGRAPHY_TEXT = "Типографика в русском тексте: неразрывные пробелы, как ставит Word"
+AS_SPACES = {ord(char): " " for char in [*HIDDEN, "\ufeff"]}
 NAMED_ARGS_TEXT = "Аргументы своих функций переданы по именам"
 MAX_LINES_IN_LABEL = 5
 
@@ -169,10 +172,12 @@ def _comments(lang: str, source: str) -> tuple[list[int], int]:
 
 
 def _python_tree(lang: str, source: str) -> ast.AST | None:
+    """The syntax tree; hidden characters become plain spaces first, since Python
+    rejects them in code and the other signs would be lost (lines stay the same)."""
     if lang != "python":
         return None
     try:
-        return ast.parse(source)
+        return ast.parse(source.translate(AS_SPACES))
     except (SyntaxError, ValueError, RecursionError):
         return None
 
@@ -251,6 +256,22 @@ def _named_args(tree: ast.AST | None) -> Reason | None:
     return Reason("named_args", NAMED_ARGS_TEXT, tuple(sorted(lines)))
 
 
+def _ai_match(lang: str, source: str, ai_solutions: Sequence[str]) -> Reason | None:
+    """The best match with the neural network's solutions for the task, counted only
+    when both are long enough: on simple tasks every solution looks alike."""
+    work = fingerprint(lang, source)
+    if len(work) < AI_MIN_FINGERPRINTS:
+        return None
+    best = 0.0
+    for solution in ai_solutions:
+        theirs = fingerprint(lang, solution)
+        if len(theirs) >= AI_MIN_FINGERPRINTS:
+            best = max(best, similarity(work, theirs))
+    if best < AI_SIMILAR:
+        return None
+    return Reason("ai_match", f"Совпадение с решением нейросети: {round(100 * best)} %")
+
+
 def detect_ai(
     lang: str, source: str, ai_solutions: Sequence[str] = (), statement: str = ""
 ) -> AiResult:
@@ -258,7 +279,12 @@ def detect_ai(
     with its examples: hidden characters copied from it do not count."""
     tree = _python_tree(lang, source)
     hidden, typography = _invisible(lang, source, statement)
-    found = [typography, _style(lang, source, tree), _named_args(tree)]
+    found = [
+        typography,
+        _style(lang, source, tree),
+        _named_args(tree),
+        _ai_match(lang, source, ai_solutions),
+    ]
     soft = [r for r in found if r]
     reasons = [hidden, *soft] if hidden else soft
     if hidden or len(soft) >= 2:
