@@ -5,12 +5,13 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from app.api.deps import current_user
 from app.db import get_session
+from app.judging.grade import pick_counted
 from app.judging.source import decode_source, lang_from_filename, notebook_to_script
 from app.models import (
     CourseTeacher,
@@ -21,7 +22,6 @@ from app.models import (
     Practice,
     Submission,
     Task,
-    TestRun,
     User,
 )
 
@@ -30,6 +30,7 @@ router = APIRouter(prefix="/api")
 MAX_BYTES = 256 * 1024
 WAITING = "Ожидает проверки"
 JUDGED = "Проверено"
+NOT_COUNTED = "Не засчитывается: есть более поздняя отправка"
 LANG_NAMES = {
     "cpp": "C++",
     "python": "Python",
@@ -195,7 +196,8 @@ def _published_grade(user: User, practice_id: int, session: Session) -> Grade | 
 def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> PracticeOut:
     practice, _ = _open_practice(user, practice_id, session)
     grade = _published_grade(user, practice_id, session)
-    scores: dict[str, Any] = grade.task_scores if grade else {}
+    details: dict[str, Any] = grade.published_details if grade else {}
+    scores = {k: v["score"] for k, v in details.items() if v["score"] is not None}
     tasks = [
         TaskItem(
             id=t.id,
@@ -213,7 +215,7 @@ def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> Practi
         tasks=tasks,
         progress=Progress(solved=sum(t.solved for t in tasks), total=len(tasks)),
         published=(
-            Published(score=grade.final_score, comment=grade.final_comment)
+            Published(score=grade.published_score, comment=grade.published_comment)
             if grade
             else None
         ),
@@ -276,19 +278,28 @@ def submit(
 
 @router.get("/tasks/{task_id}/submissions")
 def history(task_id: int, user: UserDep, session: SessionDep) -> History:
-    task, _ = _open_task(user, task_id, session)
+    task, group = _open_task(user, task_id, session)
     grade = _published_grade(user, task.practice_id, session)
     subs = session.scalars(
         select(Submission)
         .where(Submission.user_id == user.id, Submission.task_id == task.id)
-        .options(selectinload(Submission.runs).selectinload(TestRun.test))
         .order_by(Submission.created_at.desc(), Submission.id.desc())
     ).all()
+    # verdicts come from the publication snapshot only, never from later reruns
+    snap = grade.published_details.get(str(task.id), {}) if grade else {}
+    settings = (
+        session.get(GroupSettings, (task.practice_id, group.id)) if group else None
+    )
+    counted, _ = pick_counted(list(subs), settings.deadline if settings else None)
     items = []
     for s in subs:
-        # a submission sent after the publication waits for the next one
-        shown = grade is not None and s.created_at <= grade.published_at  # type: ignore[operator]
-        runs = sorted(s.runs, key=lambda r: r.test.position)
+        verdicts = snap["verdicts"] if s.id == snap.get("submission_id") else None
+        if verdicts:
+            status = JUDGED
+        elif grade and counted and counted.created_at > s.created_at:
+            status = NOT_COUNTED
+        else:
+            status = WAITING
         items.append(
             HistoryItem(
                 id=s.id,
@@ -296,11 +307,8 @@ def history(task_id: int, user: UserDep, session: SessionDep) -> History:
                 lang=s.lang,
                 filename=s.filename,
                 late=s.late,
-                status_text=JUDGED if shown and runs else WAITING,
-                verdicts=[r.verdict for r in runs] if shown else None,
+                status_text=status,
+                verdicts=verdicts,
             )
         )
-    return History(
-        score=grade.task_scores.get(str(task.id)) if grade else None,
-        submissions=items,
-    )
+    return History(score=snap.get("score"), submissions=items)

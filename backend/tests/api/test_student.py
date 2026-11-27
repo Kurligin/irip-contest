@@ -13,6 +13,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.api import student
 from app.config import get_settings
 from app.db import get_session
+from app.judging.grade import snapshot_for_publish
 from app.main import app
 from app.models import (
     Course,
@@ -112,18 +113,18 @@ def submit_file(
     return r.status_code, r.json()
 
 
-def publish(session: Session, w: World, score: float, comment: str) -> None:
-    session.add(
-        Grade(
-            user_id=w.student.id,
-            practice_id=w.practice.id,
-            task_scores={str(w.task.id): score},
-            final_score=score,
-            final_comment=comment,
-            published_at=datetime.now(UTC),
-        )
-    )
+def publish(session: Session, w: World, score: float, comment: str) -> Grade:
+    grade = session.scalars(
+        select(Grade).where(Grade.user_id == w.student.id)
+    ).one_or_none() or Grade(user_id=w.student.id, practice_id=w.practice.id)
+    session.add(grade)
+    grade.task_scores = {str(w.task.id): score}
+    grade.prelim_score = score
+    grade.final_comment = comment
+    session.flush()
+    snapshot_for_publish(session, grade)
     session.commit()
+    return grade
 
 
 def test_router_is_wired_into_the_app() -> None:
@@ -274,7 +275,6 @@ def test_verdicts_after_publish(
     login(client, world.student)
     url = f"/api/tasks/{world.task.id}/submissions"
     judged = client.post(url, json={"lang": "python", "source": "print(3)"}).json()
-    pending = client.post(url, json={"lang": "python", "source": "print(4)"}).json()
     first, second = world.task.tests
     session.add_all(
         [
@@ -283,17 +283,85 @@ def test_verdicts_after_publish(
         ]
     )
     publish(session, world, 5.0, "Хорошо")
+    pending = client.post(url, json={"lang": "python", "source": "print(4)"}).json()
     body = client.get(url).json()
     assert body["score"] == 5.0
     new, old = body["submissions"]
     assert new["id"] == pending["id"]
-    assert new["verdicts"] == [] and new["status_text"] == WAITING
+    assert new["verdicts"] is None and new["status_text"] == WAITING
     assert old["verdicts"] == ["OK", "WA"]
     assert old["status_text"] == "Проверено"
     practice = client.get(f"/api/practices/{world.practice.id}").json()
     assert practice["published"] == {"score": 5.0, "comment": "Хорошо"}
     assert practice["progress"] == {"solved": 1, "total": 2}
     assert [t["solved"] for t in practice["tasks"]] == [True, False]
+
+
+def test_student_sees_only_the_published_snapshot(
+    client: TestClient, session: Session, world: World
+) -> None:
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    sub_id = client.post(url, json={"lang": "python", "source": "x"}).json()["id"]
+    runs = [
+        TestRun(submission_id=sub_id, test_id=t.id, verdict="OK")
+        for t in world.task.tests
+    ]
+    session.add_all(runs)
+    grade = publish(session, world, 5.0, "Хорошо")
+    assert grade.published_score == 5.0 and grade.published_at is not None
+    # after publication a rerun rewrites scores and verdicts, the teacher drafts
+    grade.task_scores = {str(world.task.id): 0.0}
+    grade.final_score = 1.0
+    grade.final_comment = "черновик"
+    for run in runs:
+        run.verdict = "WA"
+    session.commit()
+
+    body = client.get(url).json()
+    assert body["score"] == 5.0
+    assert body["submissions"][0]["verdicts"] == ["OK", "OK"]
+    practice = client.get(f"/api/practices/{world.practice.id}").json()
+    assert practice["published"] == {"score": 5.0, "comment": "Хорошо"}
+
+
+def test_snapshot_takes_final_over_prelim(session: Session, world: World) -> None:
+    grade = Grade(
+        user_id=world.student.id,
+        practice_id=world.practice.id,
+        task_scores={str(world.task.id): 3.0},
+        prelim_score=3.0,
+        prelim_comment="авто",
+        final_score=4.0,
+    )
+    session.add(grade)
+    session.flush()
+    snapshot_for_publish(session, grade)
+    assert grade.published_score == 4.0
+    assert grade.published_comment == "авто"
+    assert grade.published_details == {
+        str(world.task.id): {"score": 3.0, "submission_id": None, "verdicts": []},
+        str(world.second.id): {"score": None, "submission_id": None, "verdicts": []},
+    }
+
+
+def test_older_submission_after_publish_is_not_counted(
+    client: TestClient, session: Session, world: World
+) -> None:
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    old = client.post(url, json={"lang": "python", "source": "a"}).json()
+    new = client.post(url, json={"lang": "python", "source": "b"}).json()
+    session.add_all(
+        TestRun(submission_id=new["id"], test_id=t.id, verdict="OK")
+        for t in world.task.tests
+    )
+    publish(session, world, 5.0, "")
+    items = client.get(url).json()["submissions"]
+    assert [(i["id"], i["status_text"]) for i in items] == [
+        (new["id"], "Проверено"),
+        (old["id"], "Не засчитывается: есть более поздняя отправка"),
+    ]
 
 
 def test_task_hides_tests_and_reference(client: TestClient, world: World) -> None:

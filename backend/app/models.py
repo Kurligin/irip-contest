@@ -259,6 +259,11 @@ class Grade(Base):
     final_comment: Mapped[str | None] = mapped_column(Text)
     locked_in_person: Mapped[bool] = mapped_column(default=False)
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # what the student sees: a snapshot taken by snapshot_for_publish
+    published_score: Mapped[float | None]
+    published_comment: Mapped[str | None] = mapped_column(Text)
+    # {task_id: {"score": float | None, "submission_id": int | None, "verdicts": [..]}}
+    published_details: Mapped[dict[str, Any]] = mapped_column(JSONDict, default=dict)
 
     user: Mapped[User] = relationship()
     practice: Mapped[Practice] = relationship()
