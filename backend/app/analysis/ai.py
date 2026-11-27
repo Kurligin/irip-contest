@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pygments.token import Comment
+from pygments.token import Comment, String
 
 from app.analysis.similarity import _lexer
 from app.analysis.thresholds import (
@@ -36,6 +36,10 @@ HIDDEN = {
     "\u2060": "невидимый соединитель",
     "\u00ad": "мягкий перенос",
 }
+# inside Russian text these are typography, as Word puts them; zero-width ones never are
+TYPOGRAPHY = {"\u00a0", "\u202f", "\u00ad"}
+RUSSIAN_NEXT = re.compile("[А-Яа-яЁё—–]")
+TYPOGRAPHY_TEXT = "Типографика в русском тексте: неразрывные пробелы, как ставит Word"
 MAX_LINES_IN_LABEL = 5
 
 
@@ -94,19 +98,52 @@ def _from_statement(source: str, index: int, statement: str) -> bool:
     return right - left - 1 >= STATEMENT_WINDOW
 
 
-def _hidden_chars(source: str, statement: str) -> Reason | None:
+def _text_spans(lang: str, source: str) -> list[tuple[int, int]]:
+    """Where comments and string literals are: Russian text lives there."""
+    spans = []
+    for index, token, value in _lexer(lang, source).get_tokens_unprocessed(source):
+        if (token in Comment and token not in Comment.Preproc) or token in String:
+            spans.append((index, index + len(value)))
+    return spans
+
+
+def _word_typography(source: str, index: int, spans: list[tuple[int, int]]) -> bool:
+    """A non-breaking space or soft hyphen inside Russian text of a comment or string:
+    after a letter or digit, before a Russian letter or a dash. Word puts them there
+    too, so it is only a soft sign."""
+    if source[index] not in TYPOGRAPHY or not 0 < index < len(source) - 1:
+        return False
+    if not source[index - 1].isalnum() or not RUSSIAN_NEXT.match(source[index + 1]):
+        return False
+    return any(start <= index < end for start, end in spans)
+
+
+def _invisible(
+    lang: str, source: str, statement: str
+) -> tuple[Reason | None, Reason | None]:
+    """Hidden characters (a strong sign) and Word-like typography (a soft one)."""
     names: dict[str, None] = {}  # ordered set: "name (U+XXXX)" by first appearance
     lines: set[int] = set()
+    typography: set[int] = set()
+    spans: list[tuple[int, int]] | None = None
     for index, char in enumerate(source):
         if char not in HIDDEN or _from_statement(source, index, statement):
             continue
+        if char in TYPOGRAPHY:
+            spans = _text_spans(lang, source) if spans is None else spans
+            if _word_typography(source, index, spans):
+                typography.add(_line_of(source, index))
+                continue
         names[f"{HIDDEN[char]} (U+{ord(char):04X})"] = None
         lines.add(_line_of(source, index))
-    if not names:
-        return None
-    return Reason(
-        "hidden_chars", "Скрытые символы: " + ", ".join(names), tuple(sorted(lines))
-    )
+    hidden = None
+    if names:
+        text = "Скрытые символы: " + ", ".join(names)
+        hidden = Reason("hidden_chars", text, tuple(sorted(lines)))
+    word = None
+    if typography:
+        word = Reason("typography", TYPOGRAPHY_TEXT, tuple(sorted(typography)))
+    return hidden, word
 
 
 COMMENT_MARKS = re.compile(r"^[\s/*#!<]+|[\s/*]+$")
@@ -189,8 +226,8 @@ def detect_ai(
     """Suspicion of a neural network in one work. `statement` is the task statement
     with its examples: hidden characters copied from it do not count."""
     tree = _python_tree(lang, source)
-    hidden = _hidden_chars(source, statement)
-    soft = [r for r in [_style(lang, source, tree)] if r]
+    hidden, typography = _invisible(lang, source, statement)
+    soft = [r for r in [typography, _style(lang, source, tree)] if r]
     reasons = [hidden, *soft] if hidden else soft
     if hidden or len(soft) >= 2:
         level: Level = "strong"

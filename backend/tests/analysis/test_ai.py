@@ -180,3 +180,50 @@ def test_syntax_error_keeps_text_signals() -> None:
     result = detect_ai("python", source)
     assert result.level == "strong"
     assert kinds(result) == ["hidden_chars", "style"]
+
+
+# --- typography in Russian text (as Word puts it) --------------------------
+
+
+def test_word_typography_in_comment_is_weak() -> None:
+    result = detect_ai("python", "# сумма\u00a0в массиве\nprint(1)\n")
+    assert result.level == "weak"
+    [reason] = result.reasons
+    assert reason.kind == "typography"
+    assert reason.lines == (1,)
+
+
+def test_number_and_unit_in_string_is_typography() -> None:
+    result = detect_ai("python", 'print("12\u00a0см")\n')
+    assert result.level == "weak"
+    assert kinds(result) == ["typography"]
+
+
+def test_dash_in_comment_is_typography() -> None:
+    result = detect_ai("cpp", "// размер\u00a0— n\nint main() {}\n")
+    assert kinds(result) == ["typography"]
+
+
+def test_nbsp_in_code_stays_strong() -> None:
+    result = detect_ai("python", "x\u00a0= 1\n")
+    assert result.level == "strong"
+    assert kinds(result) == ["hidden_chars"]
+
+
+def test_nbsp_in_latin_comment_stays_strong() -> None:
+    result = detect_ai("python", "# O(n\u00a0log n)\nprint(1)\n")
+    assert result.level == "strong"
+    assert kinds(result) == ["hidden_chars"]
+
+
+def test_zero_width_in_russian_text_stays_strong() -> None:
+    result = detect_ai("python", "# сумма\u200bв массиве\nprint(1)\n")
+    assert result.level == "strong"
+    assert kinds(result) == ["hidden_chars"]
+
+
+def test_typography_and_style_are_strong() -> None:
+    source = LONG_COMMENTS.replace("массива из", "массива\u00a0из")
+    result = detect_ai("python", source)
+    assert result.level == "strong"
+    assert kinds(result) == ["typography", "style"]
