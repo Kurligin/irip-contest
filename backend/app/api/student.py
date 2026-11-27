@@ -32,6 +32,7 @@ MAX_BYTES = 256 * 1024
 WAITING = "Ожидает проверки"
 JUDGED = "Проверено"
 NOT_COUNTED = "Не засчитывается: есть более поздняя отправка"
+NOT_COUNTED_LATE = "Не засчитывается: сдано после дедлайна"
 LANG_NAMES = {
     "cpp": "C++",
     "python": "Python",
@@ -301,6 +302,8 @@ def history(task_id: int, user: UserDep, session: SessionDep) -> History:
             status = JUDGED
         elif grade and counted and counted.created_at > s.created_at:
             status = NOT_COUNTED
+        elif grade and counted and s.late and not counted.late:
+            status = NOT_COUNTED_LATE
         else:
             status = WAITING
         items.append(

@@ -365,6 +365,34 @@ def test_older_submission_after_publish_is_not_counted(
     ]
 
 
+def test_late_submission_after_publish_is_not_counted(
+    client: TestClient, session: Session, world: World
+) -> None:
+    settings = GroupSettings(
+        practice_id=world.practice.id,
+        group_id=world.group.id,
+        deadline=datetime.now(UTC) + timedelta(days=1),
+    )
+    session.add(settings)
+    session.commit()
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    on_time = client.post(url, json={"lang": "python", "source": "a"}).json()
+    settings.deadline = datetime.now(UTC)
+    session.commit()
+    late = client.post(url, json={"lang": "python", "source": "b"}).json()
+    session.add_all(
+        TestRun(submission_id=on_time["id"], test_id=t.id, verdict="OK")
+        for t in world.task.tests
+    )
+    publish(session, world, 5.0, "")
+    items = client.get(url).json()["submissions"]
+    assert [(i["id"], i["status_text"]) for i in items] == [
+        (late["id"], "Не засчитывается: сдано после дедлайна"),
+        (on_time["id"], "Проверено"),
+    ]
+
+
 def test_task_hides_tests_and_reference(client: TestClient, world: World) -> None:
     login(client, world.student)
     body = client.get(f"/api/tasks/{world.task.id}").json()
