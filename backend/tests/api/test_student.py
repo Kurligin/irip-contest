@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -17,6 +17,7 @@ from app.judging.grade import snapshot_for_publish
 from app.main import app
 from app.models import (
     Course,
+    CourseStudent,
     CourseTeacher,
     Grade,
     Group,
@@ -436,3 +437,31 @@ def test_deeply_nested_notebook_422(client: TestClient, world: World) -> None:
     status, body = submit_file(client, world.task, "a.ipynb", b"[" * 200_000)
     assert status == 422
     assert body["detail"] == "Не удалось прочитать ноутбук"
+
+
+def test_student_without_group_enters_by_lti_link(
+    client: TestClient, session: Session, world: World
+) -> None:
+    session.execute(delete(Membership).where(Membership.user_id == world.student.id))
+    session.add(
+        GroupSettings(
+            practice_id=world.practice.id,
+            group_id=world.group.id,
+            deadline=datetime.now(UTC) - timedelta(days=1),
+        )
+    )
+    session.commit()
+    login(client, world.student)
+    assert client.get(f"/api/practices/{world.practice.id}").status_code == 403
+
+    session.add(
+        CourseStudent(user_id=world.student.id, course_id=world.group.course_id)
+    )
+    session.commit()
+    assert client.get(f"/api/practices/{world.practice.id}").status_code == 200
+    r = client.post(
+        f"/api/tasks/{world.task.id}/submissions",
+        json={"lang": "python", "source": "print(1)"},
+    )
+    assert r.status_code == 201
+    assert session.get(Submission, r.json()["id"]).late is False  # type: ignore[union-attr]

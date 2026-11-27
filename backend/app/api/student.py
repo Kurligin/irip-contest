@@ -14,6 +14,7 @@ from app.db import get_session
 from app.judging.grade import pick_counted
 from app.judging.source import decode_source, lang_from_filename, notebook_to_script
 from app.models import (
+    CourseStudent,
     CourseTeacher,
     Grade,
     Group,
@@ -171,8 +172,10 @@ def _open_practice(
         .where(Membership.user_id == user.id, Group.course_id == practice.course_id)
         .order_by(Group.id)
     ).first()
-    teacher = session.get(CourseTeacher, (user.id, practice.course_id))
-    if group is None and teacher is None:
+    if group is None and not (
+        session.get(CourseStudent, (user.id, practice.course_id))
+        or session.get(CourseTeacher, (user.id, practice.course_id))
+    ):
         raise HTTPException(403, "Нет доступа к этой практике")
     return practice, group
 

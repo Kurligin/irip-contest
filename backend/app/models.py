@@ -98,6 +98,15 @@ class CourseTeacher(Base):
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), primary_key=True)
 
 
+class CourseStudent(Base):
+    """A student seen in a course by an LTI launch, with or without a group."""
+
+    __tablename__ = "course_students"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), primary_key=True)
+
+
 class Group(Base):
     __tablename__ = "groups"
     __table_args__ = (UniqueConstraint("course_id", "moodle_group_id"),)

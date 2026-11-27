@@ -20,7 +20,7 @@ from app.config import Settings, get_settings
 from app.db import get_session
 from app.lti import keys, launch
 from app.main import app
-from app.models import Course, CourseTeacher, Practice, User
+from app.models import Course, CourseStudent, CourseTeacher, Practice, User
 
 from .conftest import (
     CLAIM,
@@ -363,6 +363,15 @@ def test_student_launch_in_same_course_revokes_rights(
     assert session.scalars(select(CourseTeacher)).all() == []
     probe = TestClient(_probe_app(session), cookies=client.cookies)
     assert probe.get(f"/probe/{_course_id(session, 'A')}").status_code == 403
+
+
+def test_student_launch_links_student_to_course(
+    client: TestClient, session: Session, platform_key: rsa.RSAPrivateKey
+) -> None:
+    _course_launch(client, platform_key, "A", LEARNER)
+    _course_launch(client, platform_key, "A", LEARNER)
+    [link] = session.scalars(select(CourseStudent)).all()
+    assert link.course_id == _course_id(session, "A")
 
 
 def test_session_has_no_teacher_courses(
