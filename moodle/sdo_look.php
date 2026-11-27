@@ -41,6 +41,8 @@ body { font-family: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-seri
 .navbar.fixed-top .primary-navigation .nav-link.active { border-bottom-color: #fff !important; }
 .navbar.fixed-top .navbar-brand { font-weight: 700; font-size: 20px; display: flex; align-items: center; gap: 8px; }
 .navbar.fixed-top .navbar-brand .logo { max-height: 45px; }
+// Boost shows either the logo or the site name; the university LMS shows both.
+.navbar.fixed-top .navbar-brand:has(img.logo)::after { content: "Дистанционное обучение РТУ МИРЭА"; color: #fff; white-space: nowrap; }
 .btn-primary { background-color: #355ca7; border-color: #355ca7; }
 .card, .btn, .form-control, .custom-select { border-radius: 8px; }
 SCSS, 'theme_boost');
