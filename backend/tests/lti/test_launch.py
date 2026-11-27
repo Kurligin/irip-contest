@@ -180,6 +180,7 @@ def test_jwks_publishes_tool_key(client: TestClient) -> None:
     assert "d" not in jwk
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no 0600 file mode")
 def test_tool_key_generated_once_with_private_mode() -> None:
     path = get_settings().lti_private_key_path
     first = keys.tool_key()
