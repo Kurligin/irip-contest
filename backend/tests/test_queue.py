@@ -1,0 +1,307 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.models import (
+    BatchRun,
+    Course,
+    Grade,
+    Group,
+    GroupSettings,
+    Membership,
+    Practice,
+    Submission,
+    Task,
+    TestCase,
+    TestRun,
+    User,
+)
+from app.queue import next_run_at, plan_nightly, process_batch, run_once, schedule_batch
+from app.sandbox.base import Limits, RunResult
+
+MSK = ZoneInfo("Europe/Moscow")
+DEADLINE = datetime(2026, 11, 30, 8, 0, tzinfo=MSK)
+
+
+class FakeSandbox:
+    """Source is verdict codes, one per test ("OK WA TLE"); "BIG" means bad limits."""
+
+    name = "fake"
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.active = 0
+        self.max_active = 0
+
+    def languages(self) -> list[str]:
+        return ["python"]
+
+    async def run_many(
+        self, lang: str, source: str, stdins: list[str], limits: Limits
+    ) -> list[RunResult]:
+        if source == "BIG":
+            raise ValueError("limits above the stand maximum")
+        self.calls += 1
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        await asyncio.sleep(0.01)
+        self.active -= 1
+        codes = source.split()
+        assert len(codes) == len(stdins)
+        return [_result(code) for code in codes]
+
+
+def _result(code: str) -> RunResult:
+    status = {"OK": "ok", "WA": "ok", "TLE": "tle", "IE": "internal"}[code]
+    stdout = "1" if code == "OK" else "0"
+    return RunResult(status, stdout, "", "", 10, 100, 20)  # type: ignore[arg-type]
+
+
+def _practice(
+    session: Session, max_scores: tuple[float, ...]
+) -> tuple[Practice, Group]:
+    course = Course(lti_context_id="c1")
+    group = Group(course=course, moodle_group_id=1, name="G1")
+    practice = Practice(course=course, lti_resource_link_id="r1", title="P")
+    for pos, max_score in enumerate(max_scores):
+        task = Task(
+            practice=practice, position=pos, title=f"T{pos}", max_score=max_score
+        )
+        for n in range(2):
+            task.tests.append(
+                TestCase(position=n, kind="easy", input="x", expected="1")
+            )
+    session.add_all([course, group, practice])
+    session.flush()
+    return practice, group
+
+
+def _student(session: Session, group: Group, n: int) -> User:
+    user = User(lti_sub=f"s{n}", name=f"S{n}")
+    session.add(user)
+    session.flush()
+    session.add(Membership(user_id=user.id, group_id=group.id))
+    return user
+
+
+def _submit(
+    session: Session, user: User, task: Task, codes: str, at: datetime | None = None
+) -> Submission:
+    sub = Submission(
+        user=user,
+        task=task,
+        lang="python",
+        source=codes,
+        created_at=at or DEADLINE - timedelta(days=1),
+    )
+    session.add(sub)
+    session.flush()
+    return sub
+
+
+def _grade(session: Session, user: User, practice: Practice) -> Grade:
+    return session.scalars(
+        select(Grade).where(Grade.user_id == user.id, Grade.practice_id == practice.id)
+    ).one()
+
+
+def _run(
+    session: Session, sandbox: FakeSandbox, practice: Practice, group: Group
+) -> None:
+    batch = schedule_batch(session, practice.id, group.id, None)
+    asyncio.run(process_batch(session, sandbox, batch))
+    session.flush()
+
+
+def test_next_run_at_after_deadline() -> None:
+    # Monday 08:00 -> Tuesday 03:00
+    assert next_run_at(DEADLINE, 3, "Europe/Moscow") == datetime(
+        2026, 12, 1, 3, 0, tzinfo=MSK
+    )
+
+
+def test_next_run_at_deadline_before_3am() -> None:
+    deadline = datetime(2026, 11, 30, 1, 0, tzinfo=MSK)
+    assert next_run_at(deadline, 3, "Europe/Moscow") == datetime(
+        2026, 11, 30, 3, 0, tzinfo=MSK
+    )
+
+
+def test_next_run_at_exactly_run_hour_goes_to_next_day() -> None:
+    deadline = datetime(2026, 11, 30, 3, 0, tzinfo=MSK)
+    assert next_run_at(deadline, 3, "Europe/Moscow") == datetime(
+        2026, 12, 1, 3, 0, tzinfo=MSK
+    )
+
+
+def test_batch_writes_prelim_scores(session: Session) -> None:
+    practice, group = _practice(session, (2.0, 3.0))
+    t1, t2 = practice.tasks
+    a, b = _student(session, group, 1), _student(session, group, 2)
+    _submit(session, a, t1, "OK OK")
+    _submit(session, a, t2, "OK WA")
+    _submit(session, b, t1, "WA WA")
+    _submit(session, b, t2, "OK OK")
+
+    _run(session, FakeSandbox(), practice, group)
+
+    ga, gb = _grade(session, a, practice), _grade(session, b, practice)
+    assert ga.task_scores == {str(t1.id): 2.0, str(t2.id): 1.5}
+    assert ga.prelim_score == 3.5
+    assert gb.task_scores == {str(t1.id): 0.0, str(t2.id): 3.0}
+    assert gb.prelim_score == 3.0
+    assert ga.prelim_comment == ""
+    assert {s.status for s in session.scalars(select(Submission))} == {"judged"}
+    verdicts = [r.verdict for r in session.scalars(select(TestRun))]
+    assert sorted(verdicts) == ["OK"] * 5 + ["WA"] * 3
+
+
+def test_locked_grade_untouched(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    a = _student(session, group, 1)
+    _submit(session, a, practice.tasks[0], "OK OK")
+    session.add(
+        Grade(
+            user_id=a.id, practice_id=practice.id, locked_in_person=True, final_score=5
+        )
+    )
+    session.flush()
+
+    _run(session, FakeSandbox(), practice, group)
+
+    g = _grade(session, a, practice)
+    assert g.final_score == 5
+    assert g.prelim_score is None
+    assert g.prelim_comment is None
+    assert g.task_scores == {}
+
+
+def test_late_submission_judged_and_marked(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    session.add(
+        GroupSettings(practice_id=practice.id, group_id=group.id, deadline=DEADLINE)
+    )
+    a = _student(session, group, 1)
+    task = practice.tasks[0]
+    on_time = _submit(session, a, task, "OK WA")
+    late = _submit(session, a, task, "OK OK", at=DEADLINE + timedelta(hours=1))
+
+    _run(session, FakeSandbox(), practice, group)
+
+    assert late.late and not on_time.late
+    assert late.status == "judged" and len(late.runs) == 2
+    assert _grade(session, a, practice).prelim_score == 1.0
+
+
+def test_rerun_skips_unchanged(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    a = _student(session, group, 1)
+    _submit(session, a, practice.tasks[0], "OK WA")
+    _run(session, FakeSandbox(), practice, group)
+
+    again = FakeSandbox()
+    _run(session, again, practice, group)
+
+    assert again.calls == 0
+    assert _grade(session, a, practice).prelim_score == 1.0
+
+
+def test_rerun_after_tests_changed(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    a = _student(session, group, 1)
+    sub = _submit(session, a, practice.tasks[0], "OK WA")
+    _run(session, FakeSandbox(), practice, group)
+
+    practice.tasks[0].tests[1].valid = False
+    sub.source = "OK"
+    again = FakeSandbox()
+    _run(session, again, practice, group)
+
+    assert again.calls == 1
+    assert [r.verdict for r in sub.runs] == ["OK"]
+    assert _grade(session, a, practice).prelim_score == 2.0
+
+
+def test_parallel_limit(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "max_parallel", 2)
+    practice, group = _practice(session, (2.0,))
+    for n in range(5):
+        _submit(session, _student(session, group, n), practice.tasks[0], "OK OK")
+    sandbox = FakeSandbox()
+
+    _run(session, sandbox, practice, group)
+
+    assert sandbox.calls == 5
+    assert sandbox.max_active == 2
+
+
+def test_sandbox_error_marks_submission_and_batch_goes_on(session: Session) -> None:
+    practice, group = _practice(session, (2.0, 3.0))
+    t1, t2 = practice.tasks
+    a = _student(session, group, 1)
+    big = _submit(session, a, t1, "BIG")
+    ie = _submit(session, a, t2, "OK IE")
+    b = _student(session, group, 2)
+    _submit(session, b, t1, "OK OK")
+
+    _run(session, FakeSandbox(), practice, group)
+
+    assert big.status == "error" and ie.status == "error"
+    ga = _grade(session, a, practice)
+    assert ga.task_scores == {} and ga.prelim_score is None
+    assert _grade(session, b, practice).prelim_score == 2.0
+
+
+def test_plan_nightly_follows_deadline(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    assert plan_nightly(session, practice.id, group.id) is None
+    gs = GroupSettings(practice_id=practice.id, group_id=group.id, deadline=DEADLINE)
+    session.add(gs)
+    first = plan_nightly(session, practice.id, group.id)
+    assert first is not None
+    assert first.scheduled_at == datetime(2026, 12, 1, 3, 0, tzinfo=MSK)
+
+    gs.deadline = DEADLINE + timedelta(days=2)
+    gs.run_hour = 4
+    again = plan_nightly(session, practice.id, group.id)
+
+    assert again is first
+    assert first.scheduled_at == datetime(2026, 12, 3, 4, 0, tzinfo=MSK)
+    assert len(session.scalars(select(BatchRun)).all()) == 1
+
+
+def test_run_once_takes_due_batch(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    a = _student(session, group, 1)
+    _submit(session, a, practice.tasks[0], "OK OK")
+    future = schedule_batch(
+        session, practice.id, group.id, datetime.now(UTC) + timedelta(hours=1)
+    )
+    now = schedule_batch(session, practice.id, group.id, None)
+    session.commit()
+
+    assert asyncio.run(run_once(session, FakeSandbox())) is True
+    assert asyncio.run(run_once(session, FakeSandbox())) is False
+
+    assert now.status == "done" and now.finished_at is not None
+    assert future.status == "queued"
+    assert _grade(session, a, practice).prelim_score == 2.0
+
+
+def test_run_once_marks_failed(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    _submit(session, _student(session, group, 1), practice.tasks[0], "OK OK")
+    batch = schedule_batch(session, practice.id, group.id, None)
+    session.commit()
+
+    async def broken(_: Session, __: Submission) -> None:
+        raise RuntimeError("analysis broke")
+
+    assert asyncio.run(run_once(session, FakeSandbox(), analyze=broken)) is True
+    assert batch.status == "failed"
+    assert batch.error is not None and "analysis broke" in batch.error
