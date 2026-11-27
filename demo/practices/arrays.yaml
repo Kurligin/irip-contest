@@ -127,7 +127,7 @@ tasks:
       **Формат вывода**
 
       Элементы сдвинутого массива через пробел. Для пустого массива — пустая строка.
-    limits: {time_ms: 1000, memory_mb: 256}
+    limits: {time_ms: 2000, memory_mb: 256}
     max_score: 10
     examples:
       - input: "5 2\n1 2 3 4 5\n"
@@ -188,7 +188,7 @@ tasks:
 
       Элементы отсортированного массива через пробел. Для пустого массива — пустая
       строка.
-    limits: {time_ms: 2000, memory_mb: 256}
+    limits: {time_ms: 4000, memory_mb: 256}
     max_score: 10
     examples:
       - input: "5\n3 1 4 1 5\n"

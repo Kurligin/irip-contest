@@ -26,7 +26,7 @@ tasks:
       **Формат вывода**
 
       q чисел через пробел — ответы на запросы по порядку.
-    limits: {time_ms: 2000, memory_mb: 256}
+    limits: {time_ms: 3000, memory_mb: 256}
     max_score: 10
     examples:
       - input: "5\n1 3 5 7 9\n3\n3 4 9\n"
@@ -106,7 +106,7 @@ tasks:
       **Формат вывода**
 
       q чисел через пробел — ответы на запросы по порядку.
-    limits: {time_ms: 3000, memory_mb: 256}
+    limits: {time_ms: 4000, memory_mb: 256}
     max_score: 10
     examples:
       - input: "6\n1 2 2 2 5 7\n3\n2 5 3\n"
