@@ -32,7 +32,9 @@ def course(session: Session) -> Course:
 
 
 def mock_moodle(
-    groups: dict[int, list[int]], names: dict[int, str] | None = None
+    groups: dict[int, list[int]],
+    names: dict[int, str] | None = None,
+    parts: dict[int, tuple[str, str]] | None = None,
 ) -> respx.Route:
     def reply(request: httpx.Request) -> httpx.Response:
         form = dict(httpx.QueryParams(request.content.decode()).multi_items())
@@ -50,6 +52,11 @@ def mock_moodle(
                 {
                     "id": uid,
                     "fullname": (names or {}).get(uid, f"User {uid}"),
+                    **(
+                        {"lastname": parts[uid][0], "firstname": parts[uid][1]}
+                        if parts and uid in parts
+                        else {}
+                    ),
                     "groups": [
                         {"id": g, "name": f"G{g}", "description": ""}
                         for g, members in groups.items()
@@ -177,3 +184,14 @@ def test_concurrent_sync_retries_on_conflict(tmp_path: Path, course: Course) -> 
         assert memberships(mine) == {(101, 10)}
         assert len(mine.scalars(select(Group)).all()) == 1
     engine.dispose()
+
+
+@respx.mock
+def test_sync_names_surname_first(session: Session, course: Course) -> None:
+    mock_moodle(
+        {10: [103]}, names={103: "Мария Новикова"}, parts={103: ("Новикова", "Мария")}
+    )
+
+    asyncio.run(sync_groups(session, course))
+
+    assert session.scalar(select(User.name)) == "Новикова Мария"

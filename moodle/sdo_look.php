@@ -20,8 +20,14 @@ if (!isset($installed['ru'])) {
     $installed = get_string_manager()->get_list_of_translations(true);
 }
 if (isset($installed['ru'])) {
+    // Russian only, as in the university LMS: no language menu, every account in Russian
     set_config('lang', 'ru');
+    set_config('langlist', 'ru');
+    set_config('langmenu', 0);
+    $DB->set_field_select('user', 'lang', 'ru', "lang <> 'ru'");
 }
+// "Фамилия Имя" everywhere, surname first
+set_config('fullnamedisplay', 'lastname firstname');
 set_config('timezone', 'Europe/Moscow');
 set_config('forcetimezone', 'Europe/Moscow');
 

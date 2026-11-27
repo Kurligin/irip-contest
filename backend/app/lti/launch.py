@@ -157,9 +157,10 @@ def _upsert_user(session: Session, claims: dict[str, Any], teacher: bool) -> Use
         session.add(user)
     user.lti_sub = sub
     user.moodle_user_id = moodle_id
-    name = claims.get("name") or " ".join(
-        filter(None, [claims.get("given_name"), claims.get("family_name")])
-    )
+    # surname first, as in university lists; "name" only when parts are missing
+    name = " ".join(
+        filter(None, [claims.get("family_name"), claims.get("given_name")])
+    ) or claims.get("name")
     user.name = name or user.name
     user.is_teacher = teacher
     return user

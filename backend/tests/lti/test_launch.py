@@ -104,6 +104,13 @@ def test_launch_student_creates_user_and_practice(
     assert practice.lineitem_url == LINEITEM
 
 
+def test_launch_name_surname_first(
+    client: TestClient, session: Session, platform_key: rsa.RSAPrivateKey
+) -> None:
+    launch_with(client, platform_key, given_name="Мария", family_name="Новикова")
+    assert session.scalars(select(User)).one().name == "Новикова Мария"
+
+
 def test_second_launch_updates_instead_of_duplicating(
     client: TestClient, session: Session, platform_key: rsa.RSAPrivateKey
 ) -> None:

@@ -116,7 +116,10 @@ def _apply(
             user = User(moodle_user_id=moodle_id)
             session.add(user)
         if not user.name:
-            user.name = person.get("fullname") or ""
+            surname_first = (
+                f"{person.get('lastname', '')} {person.get('firstname', '')}"
+            )
+            user.name = surname_first.strip() or person.get("fullname") or ""
         session.flush()
         session.add_all(Membership(user_id=user.id, group_id=g.id) for g in member_of)
     session.commit()
