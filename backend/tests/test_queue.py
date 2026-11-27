@@ -21,7 +21,14 @@ from app.models import (
     TestRun,
     User,
 )
-from app.queue import next_run_at, plan_nightly, process_batch, run_once, schedule_batch
+from app.queue import (
+    next_run_at,
+    plan_nightly,
+    process_batch,
+    requeue_interrupted,
+    run_once,
+    schedule_batch,
+)
 from app.sandbox.base import Limits, RunResult
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -293,9 +300,50 @@ def test_run_once_takes_due_batch(session: Session) -> None:
     assert _grade(session, a, practice).prelim_score == 2.0
 
 
-def test_run_once_marks_failed(session: Session) -> None:
+class DownSandbox(FakeSandbox):
+    async def run_many(
+        self, lang: str, source: str, stdins: list[str], limits: Limits
+    ) -> list[RunResult]:
+        return [_result("IE") for _ in stdins]
+
+
+def test_run_once_marks_failed_when_every_run_errs(session: Session) -> None:
     practice, group = _practice(session, (2.0,))
     _submit(session, _student(session, group, 1), practice.tasks[0], "OK OK")
+    batch = schedule_batch(session, practice.id, group.id, None)
+    session.commit()
+
+    assert asyncio.run(run_once(session, DownSandbox())) is True
+    assert batch.status == "failed"
+    assert batch.error == "ошибок песочницы: 1"
+
+
+def test_sandbox_outage_keeps_previous_task_score(session: Session) -> None:
+    practice, group = _practice(session, (2.0, 3.0))
+    a = _student(session, group, 1)
+    t1, t2 = practice.tasks
+    _submit(session, a, t1, "OK OK")
+    _submit(session, a, t2, "OK OK")
+    _run(session, FakeSandbox(), practice, group)
+    grade = _grade(session, a, practice)
+    assert grade.prelim_score == 5.0
+
+    # the teacher adds a test to the second task while the sandbox is down
+    t2.tests.append(TestCase(position=5, kind="custom", input="x", expected="1"))
+    session.flush()
+    batch = schedule_batch(session, practice.id, group.id, None)
+    asyncio.run(process_batch(session, DownSandbox(), batch))
+
+    assert grade.task_scores == {str(t1.id): 2.0, str(t2.id): 3.0}
+    assert grade.prelim_score == 5.0
+    assert batch.error == "ошибок песочницы: 1"
+    assert batch.status != "failed"
+
+
+def test_analyze_error_does_not_fail_batch(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    a = _student(session, group, 1)
+    sub = _submit(session, a, practice.tasks[0], "OK OK")
     batch = schedule_batch(session, practice.id, group.id, None)
     session.commit()
 
@@ -303,5 +351,67 @@ def test_run_once_marks_failed(session: Session) -> None:
         raise RuntimeError("analysis broke")
 
     assert asyncio.run(run_once(session, FakeSandbox(), analyze=broken)) is True
-    assert batch.status == "failed"
-    assert batch.error is not None and "analysis broke" in batch.error
+    assert batch.status == "done" and batch.error is None
+    assert [r.verdict for r in sub.runs] == ["OK", "OK"]
+    assert _grade(session, a, practice).prelim_score == 2.0
+
+
+def test_plan_nightly_leaves_run_now_alone(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    now_run = schedule_batch(session, practice.id, group.id, None)
+    when = now_run.scheduled_at
+    session.add(
+        GroupSettings(practice_id=practice.id, group_id=group.id, deadline=DEADLINE)
+    )
+    night = plan_nightly(session, practice.id, group.id)
+
+    assert night is not None and night is not now_run and night.nightly
+    assert now_run.scheduled_at == when and not now_run.nightly
+
+
+def test_plan_nightly_drops_run_when_deadline_removed(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    gs = GroupSettings(practice_id=practice.id, group_id=group.id, deadline=DEADLINE)
+    session.add(gs)
+    assert plan_nightly(session, practice.id, group.id) is not None
+    now_run = schedule_batch(session, practice.id, group.id, None)
+
+    gs.deadline = None
+    assert plan_nightly(session, practice.id, group.id) is None
+    session.flush()
+    assert session.scalars(select(BatchRun)).all() == [now_run]
+
+
+def test_requeue_interrupted(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    batch = schedule_batch(session, practice.id, group.id, None)
+    batch.status = "running"
+    done = schedule_batch(session, practice.id, group.id, None)
+    done.status = "done"
+    session.commit()
+
+    requeue_interrupted(session)
+
+    assert batch.status == "queued" and done.status == "done"
+
+
+def test_student_counted_in_primary_group_only(session: Session) -> None:
+    practice, first = _practice(session, (2.0,))
+    second = Group(course_id=first.course_id, moodle_group_id=2, name="G2")
+    session.add(second)
+    session.flush()
+    a = _student(session, first, 1)
+    session.add(Membership(user_id=a.id, group_id=second.id))
+    sub = _submit(session, a, practice.tasks[0], "OK OK", DEADLINE + timedelta(hours=1))
+    # only the second group has a deadline, and the student is late there
+    session.add(
+        GroupSettings(practice_id=practice.id, group_id=second.id, deadline=DEADLINE)
+    )
+    session.flush()
+
+    _run(session, FakeSandbox(), practice, second)
+    assert sub.status == "uploaded" and not sub.late
+    assert session.scalars(select(Grade)).all() == []
+
+    _run(session, FakeSandbox(), practice, first)
+    assert sub.status == "judged" and not sub.late

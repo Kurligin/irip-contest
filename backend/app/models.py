@@ -271,6 +271,7 @@ class BatchRun(Base):
     practice_id: Mapped[int] = mapped_column(ForeignKey("practices.id"))
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"))
     scheduled_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    nightly: Mapped[bool] = mapped_column(default=False)
     status: Mapped[str] = mapped_column(
         _choice("batch_status", "queued", "running", "done", "failed"),
         default="queued",

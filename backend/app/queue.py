@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -16,6 +16,7 @@ from app.judging.judge import judge_submission
 from app.models import (
     BatchRun,
     Grade,
+    Group,
     GroupSettings,
     Membership,
     Practice,
@@ -41,15 +42,10 @@ def next_run_at(deadline: datetime, run_hour: int, tz: str) -> datetime:
 def schedule_batch(
     session: Session, practice_id: int, group_id: int, at: datetime | None
 ) -> BatchRun:
-    """None — run now (always a new run); a time moves the queued run or adds one."""
+    """None — run now (always a new run); a time moves the queued night run
+    or adds one."""
     if at is not None:
-        queued = session.scalars(
-            select(BatchRun).where(
-                BatchRun.practice_id == practice_id,
-                BatchRun.group_id == group_id,
-                BatchRun.status == "queued",
-            )
-        ).first()
+        queued = _queued_nightly(session, practice_id, group_id)
         if queued is not None:
             queued.scheduled_at = at
             return queued
@@ -57,16 +53,35 @@ def schedule_batch(
         practice_id=practice_id,
         group_id=group_id,
         scheduled_at=at or datetime.now(UTC),
+        nightly=at is not None,
     )
     session.add(batch)
     session.flush()
     return batch
 
 
+def _queued_nightly(
+    session: Session, practice_id: int, group_id: int
+) -> BatchRun | None:
+    return session.scalars(
+        select(BatchRun)
+        .where(
+            BatchRun.practice_id == practice_id,
+            BatchRun.group_id == group_id,
+            BatchRun.status == "queued",
+            BatchRun.nightly,
+        )
+        .order_by(BatchRun.id)
+    ).first()
+
+
 def plan_nightly(session: Session, practice_id: int, group_id: int) -> BatchRun | None:
     """Queue the night run after the group deadline; call on every settings change."""
     gs = session.get(GroupSettings, (practice_id, group_id))
     if gs is None or gs.deadline is None:
+        queued = _queued_nightly(session, practice_id, group_id)
+        if queued is not None:
+            session.delete(queued)
         return None
     settings = get_settings()
     hour = settings.run_hour if gs.run_hour is None else gs.run_hour
@@ -83,8 +98,17 @@ async def process_batch(
     practice = session.get_one(Practice, batch.practice_id)
     gs = session.get(GroupSettings, (batch.practice_id, batch.group_id))
     deadline = gs.deadline if gs else None
+    # a student in several groups of the course belongs to the one with the
+    # smallest id, as in the student API
+    primary = (
+        select(Membership.user_id, func.min(Membership.group_id).label("group_id"))
+        .join(Group, Group.id == Membership.group_id)
+        .where(Group.course_id == practice.course_id)
+        .group_by(Membership.user_id)
+        .subquery()
+    )
     user_ids = session.scalars(
-        select(Membership.user_id).where(Membership.group_id == batch.group_id)
+        select(primary.c.user_id).where(primary.c.group_id == batch.group_id)
     ).all()
 
     counted: dict[tuple[int, int], Submission] = {}
@@ -129,10 +153,19 @@ async def process_batch(
             scores[sub.id] = score
 
     await asyncio.gather(*(judge(sub) for sub in to_judge))
+    errors = sum(sub.status == "error" for sub in to_judge)
+    if errors:
+        batch.error = f"ошибок песочницы: {errors}"
+        if errors == len(to_judge):
+            batch.status = "failed"
 
     if analyze is not None:
         for sub in to_judge:
-            await analyze(session, sub)
+            try:
+                await analyze(session, sub)
+            except Exception:
+                # the analysis is advisory: verdicts and scores still count
+                log.exception("analysis of submission %s failed", sub.id)
 
     for user_id in user_ids:
         grade = session.scalars(
@@ -145,11 +178,18 @@ async def process_batch(
             session.add(grade)
         if grade.locked_in_person:
             continue
-        task_scores = {
-            str(task.id): scores[sub.id]
-            for task in practice.tasks
-            if (sub := counted.get((user_id, task.id))) and sub.id in scores
-        }
+        old = grade.task_scores or {}
+        task_scores = {}
+        for task in practice.tasks:
+            sub = counted.get((user_id, task.id))
+            if sub is None:
+                continue
+            key = str(task.id)
+            if sub.id in scores:
+                task_scores[key] = scores[sub.id]
+            elif key in old:
+                # a sandbox failure must not wipe the score of the last good run
+                task_scores[key] = old[key]
         grade.task_scores = task_scores
         grade.prelim_score = (
             round(sum(task_scores.values()), 2) if task_scores else None
@@ -178,7 +218,8 @@ async def run_once(
 
     try:
         await process_batch(session, sandbox, batch, analyze)
-        batch.status = "done"
+        if batch.status != "failed":
+            batch.status = "done"
     except Exception as exc:
         log.exception("batch %s failed", batch.id)
         session.rollback()
@@ -189,11 +230,24 @@ async def run_once(
     return True
 
 
+def requeue_interrupted(session: Session) -> None:
+    """Runs left `running` by a killed worker go back to the queue; their
+    results were rolled back and judged submissions are skipped on rerun."""
+    session.execute(
+        update(BatchRun).where(BatchRun.status == "running").values(status="queued")
+    )
+    session.commit()
+
+
 async def _loop() -> None:
     sandbox = get_sandbox(get_settings())
+    requeued = False
     while True:
         try:
             with SessionLocal() as session:
+                if not requeued:
+                    requeue_interrupted(session)
+                    requeued = True
                 busy = await run_once(session, sandbox)
         except Exception:
             # e.g. the database is not up yet or tables are not created by app
