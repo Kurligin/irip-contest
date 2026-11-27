@@ -7,7 +7,7 @@ import respx
 from sqlalchemy.orm import Session
 
 from app.lti import keys
-from app.lti.ags import SCORE_SCOPE, publish_score
+from app.lti.ags import SCORE_SCOPE, TIMEOUT_S, access_token, publish_score
 from app.models import Course, Practice, User
 
 from .conftest import CLIENT_ID, ISSUER, LINEITEM
@@ -31,7 +31,7 @@ def test_publish_score_payload(session: Session) -> None:
             json={"access_token": "tok", "token_type": "Bearer", "expires_in": 3600}
         )
         scores_route = mock.post(SCORES).respond(204)
-        publish_score(practice, user, 7.5, 10, "2 of 3 tasks")
+        publish_score(practice, user, 7.5, 10, "2 of 3 tasks", token=access_token())
 
     form = {
         k: v[0]
@@ -59,10 +59,13 @@ def test_publish_score_payload(session: Session) -> None:
     assert body["activityProgress"] == "Completed"
     assert body["gradingProgress"] == "FullyGraded"
     assert body["timestamp"]
+    # a dead Moodle must not hold the publication for minutes
+    for call in (*token_route.calls, *scores_route.calls):
+        assert call.request.extensions["timeout"]["connect"] == TIMEOUT_S == 10
 
 
 def test_publish_score_without_lineitem_raises(session: Session) -> None:
     practice, user = _practice_and_user(session)
     practice.lineitem_url = None
     with pytest.raises(ValueError):
-        publish_score(practice, user, 1, 1, "")
+        publish_score(practice, user, 1, 1, "", token="tok")

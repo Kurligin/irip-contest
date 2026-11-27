@@ -385,10 +385,10 @@ def test_plan_nightly_drops_run_when_deadline_removed(session: Session) -> None:
 
 def test_requeue_interrupted(session: Session) -> None:
     practice, group = _practice(session, (2.0,))
-    batch = schedule_batch(session, practice.id, group.id, None)
-    batch.status = "running"
     done = schedule_batch(session, practice.id, group.id, None)
     done.status = "done"
+    batch = schedule_batch(session, practice.id, group.id, None)
+    batch.status = "running"
     session.commit()
 
     requeue_interrupted(session)

@@ -256,3 +256,30 @@ async def test_openai_errors_become_llm_unavailable() -> None:
     client._client.chat.completions.create = create  # type: ignore[method-assign]
     with pytest.raises(LLMUnavailable):
         await client.complete_code("s", "u", "python")
+
+
+@pytest.mark.anyio
+async def test_reference_with_sandbox_down_is_unavailable_at_once() -> None:
+    llm = FakeLLM(code_answers=("ref", "ref", "ref"))
+    down = RunResult("internal", "", "judge0 down", "", None, None, 0)
+    sandbox = FakeSandbox({"ref": {"1 2\n": down}})
+
+    with pytest.raises(SandboxUnavailable):
+        await generate_reference(llm, sandbox, make_task())
+    assert len(llm.prompts) == 1  # no more paid calls to the model
+
+
+@pytest.mark.anyio
+async def test_example_keeps_its_answer_and_is_checked_by_reference() -> None:
+    task = make_task(reference_lang="python", reference_source="ref")
+    tests = [
+        TestCase(position=0, kind="example", input="1 2\n", expected="3\n"),
+        TestCase(position=1, kind="example", input="2 2\n", expected="5\n"),
+    ]
+    sandbox = FakeSandbox({"ref": {"1 2\n": ok("3"), "2 2\n": ok("4\n")}})
+
+    filled = await fill_expected(sandbox, task, tests)
+
+    assert [t.expected for t in filled] == ["3\n", "5\n"]
+    assert [t.valid for t in filled] == [True, False]
+    assert filled[1].invalid_reason == "эталон не совпал с ответом из условия"

@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import models  # noqa: F401  registers tables on Base.metadata
-from app.api import me, student
+from app.api import me, student, teacher
 from app.config import get_settings
 from app.db import Base, engine
 from app.lti import keys, launch
@@ -34,6 +34,7 @@ app.add_middleware(
 app.include_router(launch.router)
 app.include_router(me.router)
 app.include_router(student.router)
+app.include_router(teacher.router)
 
 
 @app.get("/api/health")
