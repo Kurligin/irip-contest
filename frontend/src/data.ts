@@ -97,6 +97,19 @@ const AI = "Подозрение на использование ИИ: ";
 
 const hasFlags = (s: Student) => s.flags.some((f) => f.length > 0);
 
+/** «Подозрение на использование ИИ: сильное (скрытые символы, стиль)» → уровень и причины */
+export function parseAiFlag(
+  title: string,
+): { level: string; reasons: string[] } | null {
+  if (!title.startsWith(AI)) return null;
+  const [, level, reasons] = /^(\S+)(?: \((.+)\))?$/.exec(
+    title.slice(AI.length),
+  ) ?? [null, title.slice(AI.length), undefined];
+  return { level, reasons: reasons ? reasons.split(", ") : [] };
+}
+
+const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
+
 /** работа студента по задаче; null — не сдано */
 export function cellWork(student: Student, task: Task): Work | null {
   const score = student.scores[task.n - 1];
@@ -120,7 +133,7 @@ export function cellWork(student: Student, task: Task): Work | null {
     ((task.maxScore - testScore) / task.maxScore) * work.tests.length,
   );
   const late = titles.includes("После дедлайна");
-  const ai = titles.find((t) => t.startsWith(AI))?.slice(AI.length) ?? null;
+  const ai = titles.map(parseAiFlag).find((f) => f !== null) ?? null;
   return {
     studentId: student.id,
     task: task.n,
@@ -152,12 +165,10 @@ export function cellWork(student: Student, task: Task): Work | null {
       const m = SIMILAR.exec(t);
       return m ? [{ name: m[1], percent: Number(m[2]) }] : [];
     }),
+    // нарушения правил — свой флаг, в подозрение на ИИ не входят
     ai: {
-      level: ai,
-      reasons: banned.map((b) => ({
-        text: "Запрещённая конструкция",
-        ref: ref(b),
-      })),
+      level: ai?.level ?? null,
+      reasons: (ai?.reasons ?? []).map((r) => ({ text: capitalized(r) })),
     },
   };
 }
