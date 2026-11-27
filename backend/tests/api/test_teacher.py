@@ -323,7 +323,7 @@ def test_put_reference_invalidates_and_refills_generated(
 
 
 def ref_sandbox() -> FakeSandbox:
-    inputs = [t["input"] for t in items(*FULL)["tests"]]
+    inputs = [f"{i} {i}\n" for i in range(len(FULL))]  # killer: "0 0"
     outputs = {s: ok(f"{sum(map(int, s.split()))}\n") for s in [*inputs, "1 2\n"]}
     return FakeSandbox({REF: outputs})
 
@@ -377,7 +377,7 @@ def test_generate_tests_sandbox_unavailable_is_503(
 ) -> None:
     login(client, world.teacher)
     fakes.llm = FakeLLM(json_answers=(items(*FULL),))
-    inputs = [t["input"] for t in items(*FULL)["tests"]]
+    inputs = [f"{i} {i}\n" for i in range(len(FULL))]  # killer: "0 0"
     fakes.sandbox = FakeSandbox({REF: {s: internal() for s in [*inputs, "1 2\n"]}})
     r = client.post(f"/api/teacher/tasks/{world.task.id}/tests/generate")
     assert r.status_code == 503
@@ -643,17 +643,17 @@ def test_no_open_transaction_while_model_and_sandbox_work(
     fakes.llm = SpyLLM(session, json_answers=(items(*FULL),))
     fakes.sandbox = SpySandbox(session, ref_sandbox().programs)
     assert client.post(f"/api/teacher/tasks/{t}/tests/generate").status_code == 200
-    # tests, then 6 AI solutions in the background
-    assert fakes.llm.busy == [False] * 7 and fakes.sandbox.busy == [False]
+    # tests, then 6 AI solutions in the background; killer generator, reference
+    assert fakes.llm.busy == [False] * 7 and fakes.sandbox.busy == [False] * 2
 
     fakes.llm = SpyLLM(session, code_answers=(REF,))
     assert client.post(f"/api/teacher/tasks/{t}/reference/generate").status_code == 200
-    assert fakes.llm.busy == [False] and fakes.sandbox.busy == [False] * 3
+    assert fakes.llm.busy == [False] and fakes.sandbox.busy == [False] * 4
 
     r = client.put(
         f"/api/teacher/tasks/{t}/reference", json={"lang": "python", "source": REF}
     )
-    assert r.status_code == 200 and fakes.sandbox.busy == [False] * 4
+    assert r.status_code == 200 and fakes.sandbox.busy == [False] * 5
 
 
 def test_task_changed_while_reference_runs_is_409(
