@@ -1,0 +1,320 @@
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+
+from app.api.deps import current_user
+from app.db import get_session
+from app.judging.grade import pick_counted
+from app.judging.source import decode_source, lang_from_filename, notebook_to_script
+from app.models import (
+    CourseStudent,
+    CourseTeacher,
+    Grade,
+    Group,
+    GroupSettings,
+    Membership,
+    Practice,
+    Submission,
+    Task,
+    User,
+)
+
+router = APIRouter(prefix="/api")
+
+MAX_BYTES = 256 * 1024
+WAITING = "Ожидает проверки"
+JUDGED = "Проверено"
+NOT_COUNTED = "Не засчитывается: есть более поздняя отправка"
+NOT_COUNTED_LATE = "Не засчитывается: сдано после дедлайна"
+LANG_NAMES = {
+    "cpp": "C++",
+    "python": "Python",
+    "c": "C",
+    "go": "Go",
+    "rust": "Rust",
+    "java": "Java",
+}
+
+UserDep = Annotated[User, Depends(current_user)]
+SessionDep = Annotated[Session, Depends(get_session)]
+
+
+class Published(BaseModel):
+    score: float | None
+    comment: str | None
+
+
+class Progress(BaseModel):
+    solved: int
+    total: int
+
+
+class TaskItem(BaseModel):
+    id: int
+    position: int
+    title: str
+    max_score: float
+    starred: bool
+    solved: bool
+
+
+class PracticeOut(BaseModel):
+    id: int
+    title: str
+    tasks: list[TaskItem]
+    progress: Progress
+    published: Published | None
+
+
+class TaskOut(BaseModel):
+    id: int
+    practice_id: int
+    position: int
+    title: str
+    statement_md: str
+    examples: list[dict[str, str]]
+    time_limit_ms: int
+    memory_mb: int
+    max_score: float
+    starred: bool
+    languages: list[str]
+
+
+class Created(BaseModel):
+    id: int
+    created_at: datetime
+    status_text: str
+
+
+class HistoryItem(BaseModel):
+    id: int
+    created_at: datetime
+    lang: str
+    filename: str
+    late: bool
+    status_text: str
+    verdicts: list[str] | None
+
+
+class History(BaseModel):
+    score: float | None
+    submissions: list[HistoryItem]
+
+
+class Code(BaseModel):
+    lang: str
+    source: str
+
+
+@dataclass
+class Upload:
+    lang: str | None
+    source: str
+    filename: str
+
+
+def _too_large() -> HTTPException:
+    return HTTPException(413, "Файл больше 256 КБ")
+
+
+async def read_upload(request: Request) -> Upload:
+    """The solution from a multipart `file` field or a JSON `{lang, source}` body."""
+    if request.headers.get("content-type", "").startswith("multipart/form-data"):
+        # shortcut: Starlette spools the whole file to disk before we see it;
+        # cap the request body in the reverse proxy
+        form = await request.form(max_files=1, max_fields=5)
+        file = form.get("file")
+        if not isinstance(file, UploadFile):
+            raise HTTPException(422, "Приложите файл с решением")
+        data = await file.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise _too_large()
+        name = file.filename or ""
+        text = decode_source(data)
+        if name.lower().endswith(".ipynb"):
+            try:
+                # a big notebook takes a while: keep the event loop free
+                text = await run_in_threadpool(notebook_to_script, text)
+            except (ValueError, AttributeError, TypeError, RecursionError) as e:
+                raise HTTPException(422, "Не удалось прочитать ноутбук") from e
+        return Upload(lang_from_filename(name), text, name)
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > 4 * MAX_BYTES:  # JSON escaping can grow the source
+            raise _too_large()
+    try:
+        code = Code.model_validate_json(body)
+    except ValidationError as e:
+        raise HTTPException(422, "Ожидается JSON с полями lang и source") from e
+    if len(code.source.encode()) > MAX_BYTES:
+        raise _too_large()
+    # Postgres text cannot hold NUL, files drop it in decode_source too
+    return Upload(code.lang, code.source.replace("\x00", ""), "")
+
+
+def _open_practice(
+    user: User, practice_id: int, session: Session
+) -> tuple[Practice, Group | None]:
+    """The practice and the user's group in its course; 403 for strangers."""
+    practice = session.get(Practice, practice_id)
+    if practice is None:
+        raise HTTPException(404, "Практика не найдена")
+    group = session.scalars(
+        select(Group)
+        .join(Membership, Membership.group_id == Group.id)
+        .where(Membership.user_id == user.id, Group.course_id == practice.course_id)
+        .order_by(Group.id)
+    ).first()
+    if group is None and not (
+        session.get(CourseStudent, (user.id, practice.course_id))
+        or session.get(CourseTeacher, (user.id, practice.course_id))
+    ):
+        raise HTTPException(403, "Нет доступа к этой практике")
+    return practice, group
+
+
+def _open_task(user: User, task_id: int, session: Session) -> tuple[Task, Group | None]:
+    task = session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(404, "Задача не найдена")
+    _, group = _open_practice(user, task.practice_id, session)
+    return task, group
+
+
+def _published_grade(user: User, practice_id: int, session: Session) -> Grade | None:
+    grade = session.scalars(
+        select(Grade).where(Grade.user_id == user.id, Grade.practice_id == practice_id)
+    ).first()
+    return grade if grade is not None and grade.published_at is not None else None
+
+
+@router.get("/practices/{practice_id}")
+def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> PracticeOut:
+    practice, _ = _open_practice(user, practice_id, session)
+    grade = _published_grade(user, practice_id, session)
+    details: dict[str, Any] = grade.published_details if grade else {}
+    scores = {k: v["score"] for k, v in details.items() if v["score"] is not None}
+    tasks = [
+        TaskItem(
+            id=t.id,
+            position=t.position,
+            title=t.title,
+            max_score=t.max_score,
+            starred=t.starred,
+            solved=scores.get(str(t.id), 0) >= t.max_score,
+        )
+        for t in practice.tasks
+    ]
+    return PracticeOut(
+        id=practice.id,
+        title=practice.title,
+        tasks=tasks,
+        progress=Progress(solved=sum(t.solved for t in tasks), total=len(tasks)),
+        published=(
+            Published(score=grade.published_score, comment=grade.published_comment)
+            if grade
+            else None
+        ),
+    )
+
+
+@router.get("/tasks/{task_id}")
+def get_task(task_id: int, user: UserDep, session: SessionDep) -> TaskOut:
+    task, _ = _open_task(user, task_id, session)
+    return TaskOut(
+        id=task.id,
+        practice_id=task.practice_id,
+        position=task.position,
+        title=task.title,
+        statement_md=task.statement_md,
+        examples=list(task.examples),
+        time_limit_ms=task.time_limit_ms,
+        memory_mb=task.memory_mb,
+        max_score=task.max_score,
+        starred=task.starred,
+        languages=list(task.languages),
+    )
+
+
+@router.post("/tasks/{task_id}/submissions", status_code=201)
+def submit(
+    task_id: int,
+    user: UserDep,  # before upload: anonymous bodies are not read
+    upload: Annotated[Upload, Depends(read_upload)],
+    session: SessionDep,
+) -> Created:
+    task, group = _open_task(user, task_id, session)
+    allowed = ", ".join(LANG_NAMES.get(lang, lang) for lang in task.languages)
+    if upload.lang is None:
+        raise HTTPException(
+            422, f"Не удалось определить язык по расширению файла. Можно: {allowed}"
+        )
+    if upload.lang not in task.languages:
+        raise HTTPException(422, f"Этот язык не принимается в задаче. Можно: {allowed}")
+    if not upload.source.strip():
+        raise HTTPException(422, "Решение пустое")
+    settings = (
+        session.get(GroupSettings, (task.practice_id, group.id)) if group else None
+    )
+    now = datetime.now(UTC)
+    deadline = settings.deadline if settings else None
+    sub = Submission(
+        user_id=user.id,
+        task_id=task.id,
+        lang=upload.lang,
+        source=upload.source,
+        filename=upload.filename,
+        created_at=now,
+        late=deadline is not None and now > deadline,
+    )
+    session.add(sub)
+    session.commit()
+    return Created(id=sub.id, created_at=sub.created_at, status_text=WAITING)
+
+
+@router.get("/tasks/{task_id}/submissions")
+def history(task_id: int, user: UserDep, session: SessionDep) -> History:
+    task, group = _open_task(user, task_id, session)
+    grade = _published_grade(user, task.practice_id, session)
+    subs = session.scalars(
+        select(Submission)
+        .where(Submission.user_id == user.id, Submission.task_id == task.id)
+        .order_by(Submission.created_at.desc(), Submission.id.desc())
+    ).all()
+    # verdicts come from the publication snapshot only, never from later reruns
+    snap = grade.published_details.get(str(task.id), {}) if grade else {}
+    settings = (
+        session.get(GroupSettings, (task.practice_id, group.id)) if group else None
+    )
+    counted, _ = pick_counted(list(subs), settings.deadline if settings else None)
+    items = []
+    for s in subs:
+        verdicts = snap["verdicts"] if s.id == snap.get("submission_id") else None
+        if verdicts:
+            status = JUDGED
+        elif grade and counted and counted.created_at > s.created_at:
+            status = NOT_COUNTED
+        elif grade and counted and s.late and not counted.late:
+            status = NOT_COUNTED_LATE
+        else:
+            status = WAITING
+        items.append(
+            HistoryItem(
+                id=s.id,
+                created_at=s.created_at,
+                lang=s.lang,
+                filename=s.filename,
+                late=s.late,
+                status_text=status,
+                verdicts=verdicts,
+            )
+        )
+    return History(score=snap.get("score"), submissions=items)

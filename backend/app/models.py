@@ -98,6 +98,15 @@ class CourseTeacher(Base):
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), primary_key=True)
 
 
+class CourseStudent(Base):
+    """A student seen in a course by an LTI launch, with or without a group."""
+
+    __tablename__ = "course_students"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"), primary_key=True)
+
+
 class Group(Base):
     __tablename__ = "groups"
     __table_args__ = (UniqueConstraint("course_id", "moodle_group_id"),)
@@ -175,6 +184,7 @@ class TestCase(Base):
     input: Mapped[str] = mapped_column(Text, default="")
     expected: Mapped[str] = mapped_column(Text, default="")
     valid: Mapped[bool] = mapped_column(default=True)
+    invalid_reason: Mapped[str] = mapped_column(default="")  # e.g. "эталон: tle"
 
     task: Mapped[Task] = relationship(back_populates="tests")
 
@@ -259,6 +269,11 @@ class Grade(Base):
     final_comment: Mapped[str | None] = mapped_column(Text)
     locked_in_person: Mapped[bool] = mapped_column(default=False)
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # what the student sees: a snapshot taken by snapshot_for_publish
+    published_score: Mapped[float | None]
+    published_comment: Mapped[str | None] = mapped_column(Text)
+    # {task_id: {"score": float | None, "submission_id": int | None, "verdicts": [..]}}
+    published_details: Mapped[dict[str, Any]] = mapped_column(JSONDict, default=dict)
 
     user: Mapped[User] = relationship()
     practice: Mapped[Practice] = relationship()
@@ -271,6 +286,7 @@ class BatchRun(Base):
     practice_id: Mapped[int] = mapped_column(ForeignKey("practices.id"))
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id"))
     scheduled_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    nightly: Mapped[bool] = mapped_column(default=False)
     status: Mapped[str] = mapped_column(
         _choice("batch_status", "queued", "running", "done", "failed"),
         default="queued",

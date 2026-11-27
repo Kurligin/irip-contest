@@ -22,6 +22,10 @@ class RunResult:
     wall_ms: int
 
 
+class SandboxUnavailable(Exception):
+    """The sandbox failed (internal error, timeout): retry later."""
+
+
 class Sandbox(Protocol):
     name: str
 

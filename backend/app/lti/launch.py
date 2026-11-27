@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db import get_session
 from app.lti import keys
-from app.models import Course, CourseTeacher, Practice, User
+from app.models import Course, CourseStudent, CourseTeacher, Practice, User
 
 router = APIRouter(prefix="/lti")
 
@@ -199,6 +199,7 @@ def launch(
                 CourseTeacher.user_id == user.id, CourseTeacher.course_id == course.id
             )
         )
+        session.merge(CourseStudent(user_id=user.id, course_id=course.id))
     session.commit()
 
     # a new login never inherits anything from someone else's session

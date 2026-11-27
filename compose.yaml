@@ -101,7 +101,7 @@ services:
   app:
     build: .
     image: irip-contest:latest
-    environment:
+    environment: &app-env
       DATABASE_URL: postgresql+psycopg://app:${APP_DB_PASSWORD}@app-db:5432/app
       SECRET_KEY: ${SECRET_KEY:?set in .env}
       MOODLE_URL: ${MOODLE_URL}
@@ -121,6 +121,15 @@ services:
     volumes:
       - app-keys:/data
     depends_on: [app-db]
+    <<: *default-logging
+    restart: unless-stopped
+
+  # Night runs and "run now": polls the batch_runs table every 10 s; tables are created by app.
+  worker:
+    image: irip-contest:latest
+    command: ["python", "-m", "app.queue"]
+    environment: *app-env
+    depends_on: [app-db, app]
     <<: *default-logging
     restart: unless-stopped
 

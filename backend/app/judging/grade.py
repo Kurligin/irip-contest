@@ -1,7 +1,10 @@
-from datetime import datetime
+from datetime import UTC, datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from app.judging.compare import Verdict
-from app.models import Submission
+from app.models import Grade, Group, GroupSettings, Membership, Submission
 
 
 def task_score(verdicts: list[Verdict], max_score: float, scoring: str) -> float | None:
@@ -33,3 +36,45 @@ def pick_counted(
     if on_time:
         return on_time[-1], has_late
     return (ordered[-1] if ordered else None), has_late
+
+
+def primary_group_id(session: Session, user_id: int, course_id: int) -> int | None:
+    """A student in several groups of a course belongs to the smallest group id."""
+    return session.scalar(
+        select(func.min(Membership.group_id))
+        .join(Group, Group.id == Membership.group_id)
+        .where(Membership.user_id == user_id, Group.course_id == course_id)
+    )
+
+
+def snapshot_for_publish(session: Session, grade: Grade) -> None:
+    """Freeze what the student sees: the score, the comment, task scores and
+    verdicts of counted submissions. Later reruns and drafts do not leak."""
+    practice = grade.practice
+    group_id = primary_group_id(session, grade.user_id, practice.course_id)
+    gs = session.get(GroupSettings, (practice.id, group_id)) if group_id else None
+    deadline = gs.deadline if gs else None
+    details = {}
+    for task in practice.tasks:
+        subs = list(
+            session.scalars(
+                select(Submission).where(
+                    Submission.user_id == grade.user_id, Submission.task_id == task.id
+                )
+            )
+        )
+        sub, _ = pick_counted(subs, deadline)
+        runs = sorted(sub.runs, key=lambda r: r.test.position) if sub else []
+        details[str(task.id)] = {
+            "score": (grade.task_scores or {}).get(str(task.id)),
+            "submission_id": sub.id if sub else None,
+            "verdicts": [r.verdict for r in runs],
+        }
+    grade.published_score = (
+        grade.final_score if grade.final_score is not None else grade.prelim_score
+    )
+    grade.published_comment = (
+        grade.final_comment if grade.final_comment is not None else grade.prelim_comment
+    )
+    grade.published_details = details
+    grade.published_at = datetime.now(UTC)
