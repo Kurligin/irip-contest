@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from app.api.deps import current_user
@@ -136,8 +137,9 @@ async def read_upload(request: Request) -> Upload:
         text = decode_source(data)
         if name.lower().endswith(".ipynb"):
             try:
-                text = notebook_to_script(text)
-            except (ValueError, AttributeError, TypeError) as e:
+                # a big notebook takes a while: keep the event loop free
+                text = await run_in_threadpool(notebook_to_script, text)
+            except (ValueError, AttributeError, TypeError, RecursionError) as e:
                 raise HTTPException(422, "Не удалось прочитать ноутбук") from e
         return Upload(lang_from_filename(name), text, name)
     body = b""
@@ -151,7 +153,8 @@ async def read_upload(request: Request) -> Upload:
         raise HTTPException(422, "Ожидается JSON с полями lang и source") from e
     if len(code.source.encode()) > MAX_BYTES:
         raise _too_large()
-    return Upload(code.lang, code.source, "")
+    # Postgres text cannot hold NUL, files drop it in decode_source too
+    return Upload(code.lang, code.source.replace("\x00", ""), "")
 
 
 def _open_practice(
@@ -238,8 +241,8 @@ def get_task(task_id: int, user: UserDep, session: SessionDep) -> TaskOut:
 @router.post("/tasks/{task_id}/submissions", status_code=201)
 def submit(
     task_id: int,
+    user: UserDep,  # before upload: anonymous bodies are not read
     upload: Annotated[Upload, Depends(read_upload)],
-    user: UserDep,
     session: SessionDep,
 ) -> Created:
     task, group = _open_task(user, task_id, session)

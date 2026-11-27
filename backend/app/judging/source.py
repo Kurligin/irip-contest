@@ -1,4 +1,3 @@
-import io
 import json
 import tokenize
 from pathlib import PurePath
@@ -29,30 +28,43 @@ def decode_source(data: bytes) -> str:
     return text.replace("\x00", "")
 
 
-def _inside_statement(code: str) -> bool:
-    """True if the code ends in the middle of a logical line (open bracket,
-    backslash or an unterminated triple-quoted string)."""
-    try:
-        for _ in tokenize.generate_tokens(io.StringIO(code).readline):
-            pass
-    except tokenize.TokenError:
-        return True
-    except SyntaxError:  # e.g. bad dedent: not our business, the judge reports it
-        return False
-    return False
-
-
 def _strip_magics(text: str) -> str:
-    """Drop top-level %magic and !shell lines; indented ones become `pass`."""
+    """Drop top-level %magic and !shell lines; indented ones become `pass`.
+
+    One tokenizer pass: it reads lines lazily, so when it asks for the next line
+    the tokens seen so far tell whether a statement is still open (bracket,
+    backslash or a triple-quoted string): then the line is code and stays.
+    """
+    pending = iter(text.splitlines())
     kept: list[str] = []
-    for line in text.splitlines():
-        body = line.lstrip()
-        # tokenize only on candidate lines: they are rare, the check is quadratic
-        if body.startswith(("%", "!")) and not _inside_statement("\n".join(kept)):
-            if body != line:
-                kept.append(line[: len(line) - len(body)] + "pass")
-            continue
-        kept.append(line)
+    depth = 0
+    boundary = True
+
+    def readline() -> str:
+        for line in pending:
+            body = line.lstrip()
+            if body.startswith(("%", "!")) and boundary:
+                if body == line:
+                    continue
+                line = line[: len(line) - len(body)] + "pass"
+            kept.append(line)
+            return line + "\n"
+        return ""
+
+    try:
+        for tok in tokenize.generate_tokens(readline):
+            if tok.type == tokenize.OP and tok.string in ("(", "[", "{"):
+                depth += 1
+            elif tok.type == tokenize.OP and tok.string in (")", "]", "}"):
+                depth = max(depth - 1, 0)
+            boundary = tok.type == tokenize.NEWLINE or (
+                tok.type == tokenize.NL and depth == 0
+            )
+    except (tokenize.TokenError, SyntaxError):
+        # e.g. a bad dedent: not our business, the judge reports it
+        boundary = True
+        for _ in iter(readline, ""):
+            pass
     return "\n".join(kept)
 
 

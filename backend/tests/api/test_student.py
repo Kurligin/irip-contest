@@ -1,6 +1,7 @@
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from unittest import mock
 
 import pytest
 from fastapi import FastAPI, Request
@@ -338,3 +339,32 @@ def test_missing_ids_404(client: TestClient, world: World) -> None:
     login(client, world.student)
     assert client.get("/api/practices/999").status_code == 404
     assert client.get("/api/tasks/999").status_code == 404
+
+
+def test_anonymous_upload_is_not_parsed(client: TestClient, world: World) -> None:
+    nb = json.dumps({"cells": [{"cell_type": "code", "source": "%x\nprint(1)"}]})
+    with mock.patch.object(
+        student, "notebook_to_script", wraps=student.notebook_to_script
+    ) as spy:
+        status, _ = submit_file(client, world.task, "a.ipynb", nb.encode())
+    assert status == 401
+    assert spy.call_count == 0
+
+
+def test_json_source_drops_nul(
+    client: TestClient, session: Session, world: World
+) -> None:
+    login(client, world.student)
+    r = client.post(
+        f"/api/tasks/{world.task.id}/submissions",
+        json={"lang": "python", "source": "print(1)\u0000"},
+    )
+    assert r.status_code == 201
+    assert session.get(Submission, r.json()["id"]).source == "print(1)"  # type: ignore[union-attr]
+
+
+def test_deeply_nested_notebook_422(client: TestClient, world: World) -> None:
+    login(client, world.student)
+    status, body = submit_file(client, world.task, "a.ipynb", b"[" * 200_000)
+    assert status == 422
+    assert body["detail"] == "Не удалось прочитать ноутбук"

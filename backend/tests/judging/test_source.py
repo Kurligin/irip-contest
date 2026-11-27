@@ -1,4 +1,5 @@
 import json
+import time
 
 from app.judging.source import decode_source, lang_from_filename, notebook_to_script
 
@@ -95,3 +96,19 @@ def test_ipynb_nbformat3() -> None:
         ],
     }
     assert notebook_to_script(json.dumps(nb)) == "a=1"
+
+
+def test_ipynb_keeps_backslash_continuation() -> None:
+    assert notebook_to_script(_nb("x = 10 \\\n% 3\n%time")) == "x = 10 \\\n% 3"
+
+
+def test_ipynb_drops_magic_after_closed_bracket() -> None:
+    assert notebook_to_script(_nb("x = (1,\n2)\n%time\ny = 1")) == "x = (1,\n2)\ny = 1"
+
+
+def test_ipynb_large_cell_is_linear() -> None:
+    lines = ["a=1", "%x"] * 30_000  # ~200 KB
+    started = time.monotonic()
+    script = notebook_to_script(_nb("\n".join(lines)))
+    assert time.monotonic() - started < 1
+    assert script == "\n".join(["a=1"] * (len(lines) // 2))
