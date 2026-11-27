@@ -1,0 +1,5 @@
+n = int(input())
+a = list(map(int, input().split()))
+q = int(input())
+b = list(map(int, input().split()))
+print(*[a.count(x) for x in b])
