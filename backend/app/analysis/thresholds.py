@@ -9,3 +9,6 @@ AI_SIMILAR = 0.7
 STYLE_COMMENT_RATIO = 0.35
 STYLE_LONG_COMMENT_WORDS = 8
 STYLE_LONG_COMMENTS_MIN = 3
+# hidden characters copied from the task statement do not count: the text around one
+# (this many characters besides it, within the line) is found in the statement
+STATEMENT_WINDOW = 8
