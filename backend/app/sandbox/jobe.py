@@ -11,6 +11,7 @@ What differs from Judge0 and shows in the results:
 """
 
 import asyncio
+import logging
 import time
 from typing import Any
 
@@ -18,9 +19,19 @@ import httpx
 
 from app.sandbox.base import Limits, RunResult, RunStatus
 
+log = logging.getLogger(__name__)
+
 RUNS_PATH = "/jobe/index.php/restapi/runs"
+LANGUAGES_PATH = "/jobe/index.php/restapi/languages"
 # our language -> Jobe language_id; Jobe has no Go and no Rust
 LANGUAGES = {"c": "c", "cpp": "cpp", "python": "python3", "java": "java"}
+# labels as Judge0 has them: "Python (3.8.1)", "C++ (GCC 9.2.0)"
+VERSION_LABELS = {
+    "c": "C (GCC {})",
+    "cpp": "C++ (GCC {})",
+    "python": "Python ({})",
+    "java": "Java (OpenJDK {})",
+}
 OUTCOMES: dict[int, RunStatus] = {
     15: "ok",
     11: "ce",
@@ -91,6 +102,25 @@ class JobeSandbox:
 
     def languages(self) -> list[str]:
         return list(LANGUAGES)
+
+    async def versions(self) -> dict[str, str]:
+        """Language -> label with the version, as Judge0 names them:
+        "Python (3.14.4)". Jobe gives only the numbers; {} when it does not answer."""
+        ours = {jobe_id: lang for lang, jobe_id in LANGUAGES.items()}
+        try:
+            async with httpx.AsyncClient(base_url=self.base_url, timeout=10) as client:
+                response = await client.get(LANGUAGES_PATH)
+                response.raise_for_status()
+                reply = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("jobe: no language versions: %r", exc)
+            return {}
+        versions = {}
+        for item in reply if isinstance(reply, list) else []:
+            if isinstance(item, list) and len(item) == 2 and item[0] in ours:
+                lang = ours[item[0]]
+                versions[lang] = VERSION_LABELS[lang].format(item[1])
+        return versions
 
     async def run_many(
         self, lang: str, source: str, stdins: list[str], limits: Limits

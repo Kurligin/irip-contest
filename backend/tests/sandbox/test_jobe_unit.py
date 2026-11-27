@@ -255,3 +255,48 @@ def test_get_sandbox_jobe() -> None:
     sandbox = get_sandbox(Settings(sandbox="jobe", jobe_url=URL))
     assert isinstance(sandbox, JobeSandbox)
     assert sandbox.name == "jobe"
+
+
+LANGUAGES_URL = f"{URL}/jobe/index.php/restapi/languages"
+
+
+@respx.mock
+async def test_versions_from_jobe() -> None:
+    respx.get(LANGUAGES_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                ["c", "15.2.0"],
+                ["cpp", "15.2.0"],
+                ["java", "25.0.4.1"],
+                ["nodejs", "22.22.1"],
+                ["python3", "3.14.4"],
+            ],
+        )
+    )
+    assert await JobeSandbox(URL).versions() == {
+        "c": "C (GCC 15.2.0)",
+        "cpp": "C++ (GCC 15.2.0)",
+        "java": "Java (OpenJDK 25.0.4.1)",
+        "python": "Python (3.14.4)",
+    }
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(503),
+        httpx.Response(200, text="<html>"),
+        httpx.Response(200, json={}),
+    ],
+)
+@respx.mock
+async def test_versions_error_is_empty(response: httpx.Response) -> None:
+    respx.get(LANGUAGES_URL).mock(return_value=response)
+    assert await JobeSandbox(URL).versions() == {}
+
+
+@respx.mock
+async def test_versions_network_error_is_empty() -> None:
+    respx.get(LANGUAGES_URL).mock(side_effect=httpx.ConnectError("refused"))
+    assert await JobeSandbox(URL).versions() == {}
