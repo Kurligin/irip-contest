@@ -371,7 +371,7 @@ async def generate_tests(
     task_id, before, copy = task.id, _fingerprint(task), _detached(task)
     session.commit()
     with _services(session):
-        inputs = await generate_test_inputs(llm, copy)
+        inputs = await generate_test_inputs(llm, sandbox, copy)
         if not inputs:
             raise HTTPException(503, "Нейросеть не вернула тесты, попробуйте ещё раз")
         examples = [

@@ -6,6 +6,8 @@ from running the reference in the sandbox.
 """
 
 import asyncio
+import logging
+import re
 from collections import Counter
 from typing import Any
 
@@ -13,7 +15,9 @@ from app.judging.compare import outputs_match
 from app.llm import LLMClient
 from app.models import LANGS, AiSolution, Task, TestCase
 from app.sandbox.base import Limits, RunResult, Sandbox, SandboxUnavailable
-from app.sandbox.judge0 import MAX_CPU_S
+from app.sandbox.judge0 import MAX_CPU_S, MAX_FILE_KB
+
+log = logging.getLogger("app.judging.testgen")
 
 GEN_KINDS = ("killer", "easy", "medium", "edge")
 # minimum count of each kind in a generated set
@@ -31,8 +35,9 @@ TESTS_SCHEMA: dict[str, Any] = {
                     "label": {"type": "string"},
                     "kind": {"enum": list(GEN_KINDS)},
                     "input": {"type": "string"},
+                    "generator": {"type": "string"},
                 },
-                "required": ["label", "kind", "input"],
+                "required": ["label", "kind"],
             },
         }
     },
@@ -45,8 +50,16 @@ TESTS_SYSTEM = (
     "(максимальный размер по ограничениям условия, проверка эффективности), "
     "1 тест kind=easy, 3–4 теста kind=medium, не меньше 2 тестов kind=edge "
     "(граничные случаи по смыслу условия: пустой ввод, ноль, один элемент и т. п.). "
-    "label — короткое описание теста по-русски. input — ввод ровно в формате условия."
+    "label — короткое описание теста по-русски. Для easy, medium и edge поле input — "
+    "ввод ровно в формате условия. Для killer вместо input дай поле generator: "
+    "короткую программу на Python 3.8 (без match и без list[int] в аннотациях), "
+    "которая печатает в stdout ввод максимального размера по условию; случайные "
+    "данные — только с фиксированным seed, чтобы ввод был одинаковым "
+    "при каждом запуске."
 )
+# the generator prints the killer input; output is capped by the sandbox file limit
+GENERATOR_LIMITS = Limits(5000, 256, MAX_FILE_KB - 1)
+NUMBER = re.compile(r"[-+]?\d+(\.\d+)?")
 CODE_SYSTEM = (
     "Ты решаешь задачу олимпиадного программирования. Программа читает stdin и "
     "пишет stdout строго в формате условия, без лишнего вывода. "
@@ -70,15 +83,67 @@ def _task_prompt(task: Task, lang: str | None = None) -> str:
     return "\n\n".join(parts)
 
 
+def _inconsistent(text: str) -> bool:
+    """First line is a lone integer n, the rest are numbers and fewer than n.
+
+    A lone n with nothing after it (n-th term tasks) and non-numeric data are
+    left alone: no statement parsing, only this one cheap case."""
+    first, _, rest = text.lstrip().partition("\n")
+    tokens = rest.split()
+    return (
+        re.fullmatch(r"\d+", first.strip()) is not None
+        and bool(tokens)
+        and all(NUMBER.fullmatch(t) for t in tokens)
+        and len(tokens) < int(first)
+    )
+
+
+async def _killer_input(sandbox: Sandbox, generator: str) -> str | None:
+    """stdout of the generator, None when it failed or printed nothing."""
+    [result] = await sandbox.run_many("python", generator, [""], GENERATOR_LIMITS)
+    if result.status == "internal":
+        raise SandboxUnavailable("песочница недоступна, повторите позже")
+    if result.status != "ok" or not result.stdout.strip():
+        log.info("killer generator failed: %s", result.status)
+        return None
+    return result.stdout
+
+
+async def _accepted(sandbox: Sandbox, raw: Any) -> list[dict[str, str]]:
+    """Whitelisted {label, kind, input} items: an "expected" from the model is
+    dropped here, a killer gets its input from its generator."""
+    tests = []
+    for t in raw if isinstance(raw, list) else []:
+        if not isinstance(t, dict) or t.get("kind") not in GEN_KINDS:
+            continue
+        field = "generator" if t["kind"] == "killer" else "input"
+        if not isinstance(t.get(field), str):
+            continue
+        text = t[field]
+        if (
+            field == "generator"
+            and (text := await _killer_input(sandbox, text)) is None
+        ):
+            continue
+        if _inconsistent(text):
+            log.info("test dropped, fewer numbers than n: %s", text[:80])
+            continue
+        tests.append(
+            {"label": str(t.get("label", "")), "kind": t["kind"], "input": text}
+        )
+    return tests
+
+
 def _missing(tests: list[dict[str, str]]) -> dict[str, int]:
     have = Counter(t["kind"] for t in tests)
     return {k: n - have[k] for k, n in REQUIRED.items() if have[k] < n}
 
 
 async def generate_test_inputs(
-    llm: LLMClient, task: Task, attempts: int = 3
+    llm: LLMClient, sandbox: Sandbox, task: Task, attempts: int = 3
 ) -> list[dict[str, str]]:
-    """Items {label, kind, input}; asks again while a required kind is short.
+    """Items {label, kind, input}; asks again while a required kind is short
+    (a failed killer generator or an inconsistent test counts as short).
 
     After `attempts` the most complete set is returned: the teacher adds the rest.
     """
@@ -89,15 +154,7 @@ async def generate_test_inputs(
             answer = await llm.complete_json(TESTS_SYSTEM, prompt, TESTS_SCHEMA)
         except ValueError:  # not JSON: one more try
             continue
-        raw = answer.get("tests")
-        # whitelist the fields: an "expected" from the model is dropped here
-        tests = [
-            {"label": str(t.get("label", "")), "kind": t["kind"], "input": t["input"]}
-            for t in (raw if isinstance(raw, list) else [])
-            if isinstance(t, dict)
-            and t.get("kind") in GEN_KINDS
-            and isinstance(t.get("input"), str)
-        ]
+        tests = await _accepted(sandbox, answer.get("tests"))
         missing = _missing(tests)
         if sum(missing.values()) < sum(_missing(best).values()):
             best = tests

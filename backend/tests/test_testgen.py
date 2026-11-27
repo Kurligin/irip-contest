@@ -16,7 +16,9 @@ from app.judging.testgen import (
 from app.llm import LLMUnavailable, OpenAIClient
 from app.models import Task, TestCase
 from app.sandbox.base import Limits, RunResult, SandboxUnavailable
-from app.sandbox.judge0 import MAX_CPU_S
+from app.sandbox.judge0 import MAX_CPU_S, MAX_FILE_KB
+
+GEN = "killer generator"
 
 
 @pytest.fixture
@@ -42,12 +44,14 @@ class FakeLLM:
 
 
 class FakeSandbox:
-    """Runs a "program" given as a dict: stdin -> RunResult."""
+    """Runs a "program" given as a dict: stdin -> RunResult.
+
+    GEN, the killer generator of `items`, prints "0 0\n" unless overridden."""
 
     name = "fake"
 
     def __init__(self, programs: dict[str, dict[str, RunResult]]) -> None:
-        self.programs = programs
+        self.programs = {GEN: {"": ok("0 0\n")}, **programs}
         self.calls: list[tuple[str, str, list[str], Limits]] = []
 
     def languages(self) -> list[str]:
@@ -83,9 +87,15 @@ def make_task(**kw: Any) -> Task:
 
 
 def items(*kinds: str, **extra: str) -> dict:
+    """A killer comes as a generator (GEN), the rest as literal inputs."""
     return {
         "tests": [
-            {"label": f"{k} {i}", "kind": k, "input": f"{i} {i}\n", **extra}
+            {
+                "label": f"{k} {i}",
+                "kind": k,
+                **({"generator": GEN} if k == "killer" else {"input": f"{i} {i}\n"}),
+                **extra,
+            }
             for i, k in enumerate(kinds)
         ]
     }
@@ -99,7 +109,7 @@ async def test_inputs_have_required_kinds() -> None:
     no_edge = items("killer", "easy", "medium", "medium", "medium")
     llm = FakeLLM(json_answers=(no_edge, items(*FULL)))
 
-    tests = await generate_test_inputs(llm, make_task())
+    tests = await generate_test_inputs(llm, FakeSandbox({}), make_task())
 
     assert len(llm.prompts) == 2
     kinds = Counter(t["kind"] for t in tests)
@@ -139,7 +149,7 @@ async def test_expected_from_reference_not_from_llm() -> None:
     llm = FakeLLM(json_answers=(items(*FULL, expected="999"),))
     task = make_task(reference_lang="python", reference_source="ref")
 
-    inputs = await generate_test_inputs(llm, task)
+    inputs = await generate_test_inputs(llm, FakeSandbox({}), task)
     tests = [TestCase(position=i, **t) for i, t in enumerate(inputs)]
     sandbox = FakeSandbox({"ref": {t.input: ok(f"out {t.input}") for t in tests}})
     filled = await fill_expected(sandbox, task, tests)
@@ -195,7 +205,7 @@ async def test_reference_gets_three_times_the_time_limit() -> None:
 async def test_inputs_keep_the_best_attempt() -> None:
     llm = FakeLLM(json_answers=(items(*FULL[:-1]), items("easy"), items("edge")))
 
-    tests = await generate_test_inputs(llm, make_task())
+    tests = await generate_test_inputs(llm, FakeSandbox({}), make_task())
 
     assert len(tests) == len(FULL) - 1
 
@@ -283,3 +293,77 @@ async def test_example_keeps_its_answer_and_is_checked_by_reference() -> None:
     assert [t.expected for t in filled] == ["3\n", "5\n"]
     assert [t.valid for t in filled] == [True, False]
     assert filled[1].invalid_reason == "эталон не совпал с ответом из условия"
+
+
+BIG = "100000\n" + " ".join(["7"] * 100_000) + "\n"
+
+
+@pytest.mark.anyio
+async def test_killer_from_generator() -> None:
+    llm = FakeLLM(json_answers=(items(*FULL),))
+    sandbox = FakeSandbox({GEN: {"": ok(BIG)}})
+
+    tests = await generate_test_inputs(llm, sandbox, make_task())
+
+    killer = [t for t in tests if t["kind"] == "killer"]
+    assert killer == [{"label": "killer 0", "kind": "killer", "input": BIG}]
+    assert sandbox.calls == [("python", GEN, [""], Limits(5000, 256, MAX_FILE_KB - 1))]
+    assert len(llm.prompts) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "bad",
+    [
+        RunResult("re", "", "Traceback", "", 10, 1000, 20),
+        ok(""),
+        ok("5\n1 2\n"),  # fewer numbers than n
+    ],
+)
+async def test_killer_generator_fails_then_retry(bad: RunResult) -> None:
+    first = items(*FULL)
+    first["tests"][0]["generator"] = "bad"
+    llm = FakeLLM(json_answers=(first, items(*FULL)))
+    sandbox = FakeSandbox({"bad": {"": bad}})
+
+    tests = await generate_test_inputs(llm, sandbox, make_task())
+
+    assert len(llm.prompts) == 2 and "killer: ещё 1" in llm.prompts[1]
+    assert [t["input"] for t in tests if t["kind"] == "killer"] == ["0 0\n"]
+
+
+@pytest.mark.anyio
+async def test_killer_without_generator_is_dropped() -> None:
+    answer = items(*FULL)
+    answer["tests"][0] = {"label": "k", "kind": "killer", "input": "1 1\n"}
+    llm = FakeLLM(json_answers=(answer,) * 3)
+
+    tests = await generate_test_inputs(llm, FakeSandbox({}), make_task())
+
+    assert len(llm.prompts) == 3
+    assert not [t for t in tests if t["kind"] == "killer"]
+
+
+@pytest.mark.anyio
+async def test_killer_generator_with_sandbox_down_raises() -> None:
+    down = RunResult("internal", "", "", "", None, None, 0)
+    llm = FakeLLM(json_answers=(items(*FULL),))
+
+    with pytest.raises(SandboxUnavailable):
+        await generate_test_inputs(llm, FakeSandbox({GEN: {"": down}}), make_task())
+
+
+@pytest.mark.anyio
+async def test_inconsistent_n_dropped() -> None:
+    answer = items(*FULL)
+    extra = ["5\n1 2\n", "3\n1 2 3\n", "5\n", "2\nab\n", "0\n\n"]
+    answer["tests"] += [{"label": s, "kind": "medium", "input": s} for s in extra]
+    llm = FakeLLM(json_answers=(answer,))
+
+    tests = await generate_test_inputs(llm, FakeSandbox({}), make_task())
+
+    inputs = [t["input"] for t in tests]
+    assert "5\n1 2\n" not in inputs
+    # n numbers, a lone n, non-numeric data: not this check's business
+    assert all(s in inputs for s in extra[1:])
+    assert len(llm.prompts) == 1
