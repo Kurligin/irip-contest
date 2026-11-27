@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.judging.compare import verdict_for
@@ -43,3 +44,18 @@ async def judge_submission(
     session.add_all(runs)
     sub.status = "judged"
     return runs
+
+
+def invalidate_task_runs(session: Session, task_id: int) -> None:
+    """Forget the verdicts of a task so the next batch reruns its submissions;
+    call after editing its tests, the reference or the limits."""
+    subs = session.scalars(
+        select(Submission).where(Submission.task_id == task_id)
+    ).all()
+    for sub in subs:
+        for run in list(sub.runs):
+            session.delete(run)
+        sub.status = "uploaded"
+    session.flush()
+    for sub in subs:
+        session.expire(sub, ["runs"])

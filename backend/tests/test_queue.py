@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.judging.judge import invalidate_task_runs
 from app.models import (
     BatchRun,
     Course,
@@ -415,3 +416,24 @@ def test_student_counted_in_primary_group_only(session: Session) -> None:
 
     _run(session, FakeSandbox(), practice, first)
     assert sub.status == "judged" and not sub.late
+
+
+def test_invalidated_task_is_rerun(session: Session) -> None:
+    practice, group = _practice(session, (2.0,))
+    a = _student(session, group, 1)
+    (task,) = practice.tasks
+    sub = _submit(session, a, task, "WA WA")
+    _run(session, FakeSandbox(), practice, group)
+    assert [r.verdict for r in sub.runs] == ["WA", "WA"]
+
+    # the teacher fixes `expected` of the same tests
+    for test in task.tests:
+        test.expected = "0"
+    invalidate_task_runs(session, task.id)
+    assert sub.status == "uploaded" and sub.runs == []
+
+    again = FakeSandbox()
+    _run(session, again, practice, group)
+    assert again.calls == 1
+    assert [r.verdict for r in sub.runs] == ["OK", "OK"]
+    assert _grade(session, a, practice).prelim_score == 2.0
