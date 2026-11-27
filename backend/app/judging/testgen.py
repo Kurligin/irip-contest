@@ -137,6 +137,9 @@ async def generate_reference(
     for _ in range(attempts):
         source = await llm.complete_code(CODE_SYSTEM, prompt, lang)
         results = await sandbox.run_many(lang, source, stdins, _limits(task))
+        if any(r.status == "internal" for r in results):
+            # not the model's fault: asking it again only costs tokens
+            raise SandboxUnavailable("песочница недоступна, повторите позже")
         failures = [
             f"пример {i}: {f}"
             for i, (ex, r) in enumerate(zip(task.examples, results, strict=True), 1)
@@ -155,7 +158,10 @@ async def generate_reference(
 async def fill_expected(
     sandbox: Sandbox, task: Task, tests: list[TestCase]
 ) -> list[TestCase]:
-    """expected = output of the reference; a test it fails on becomes invalid."""
+    """expected = output of the reference; a test it fails on becomes invalid.
+
+    An example keeps the answer from the statement and is invalid when the
+    reference prints something else."""
     if not task.reference_source or not task.reference_lang:
         raise ReferenceGenerationError("у задачи нет эталона")
     # the reference may be slower than the solutions the limit is set for
@@ -171,8 +177,14 @@ async def fill_expected(
         raise SandboxUnavailable("песочница недоступна, повторите позже")
     for test, result in zip(tests, results, strict=True):
         test.valid = result.status == "ok"
-        test.expected = result.stdout if test.valid else ""
-        test.invalid_reason = "" if test.valid else f"эталон: {result.status.upper()}"
+        reason = "" if test.valid else f"эталон: {result.status.upper()}"
+        if test.kind == "example":
+            if test.valid and not outputs_match(test.expected, result.stdout):
+                test.valid = False
+                reason = "эталон не совпал с ответом из условия"
+        else:
+            test.expected = result.stdout if test.valid else ""
+        test.invalid_reason = reason
     return tests
 
 
