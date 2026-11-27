@@ -1,6 +1,8 @@
 <?php
 // Registers the contest service as a site-level LTI 1.3 external tool:
-// new window, accepts grades, tool public key via our JWKS URL. Idempotent:
+// new window, accepts grades, tool public key via our JWKS URL (or pasted as PEM when
+// TOOL_PUBLIC_KEY is set: Moodle blocks fetching private-network URLs and non-80/443 ports
+// by default, so a stand on 192.168.x.x:8000 needs the pasted key). Idempotent:
 // a second run updates the tool with the same launch URL and keeps its client_id.
 // Run inside the Moodle container (TOOL_URL = where Moodle and browsers reach the backend):
 //   docker compose exec -T -e TOOL_URL=http://192.168.1.50:8000 moodle php < moodle/register_lti.php
@@ -41,6 +43,12 @@ $config = (object) [
     // AGS: 1 = grade sync only (score, result and lineitem read scopes)
     'ltiservice_gradesynchronization' => 1,
 ];
+$publickey = trim((string) getenv('TOOL_PUBLIC_KEY'));
+if ($publickey !== '') {
+    $config->lti_keytype = LTI_RSA_KEY;
+    $config->lti_publickey = $publickey;
+    unset($config->lti_publickeyset);
+}
 
 // Find our tool by its launch URL, not by name: an admin may rename it in the UI.
 $found = $DB->get_records_select(
