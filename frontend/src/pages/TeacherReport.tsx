@@ -223,6 +223,22 @@ export function TeacherReport() {
                       {s.comment}
                     </td>
                   </tr>
+                  {onlyFlags && (
+                    // причины флагов текстом, а не только во всплывающей подсказке
+                    <tr className="flags-row">
+                      <td></td>
+                      <td colSpan={cols - 1} className="small">
+                        {s.flags.flatMap((fs, i) =>
+                          fs.map((f, j) => (
+                            <span className="flag-text" key={`${i}-${j}`}>
+                              <span className={`dot ${f.kind}`}></span>
+                              {`${tasks[i].n}. ${tasks[i].short}: ${f.title}`}
+                            </span>
+                          )),
+                        )}
+                      </td>
+                    </tr>
+                  )}
                   {editing === s.id && (
                     <EditRow
                       student={s}
