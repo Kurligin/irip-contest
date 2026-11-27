@@ -176,7 +176,7 @@ def launch(
     claims = _verify(
         params.get("id_token", ""), state, request.cookies.get(STATE_COOKIE + state, "")
     )
-    # claim names only, plus custom and group-like claims: no names or e-mails in the log
+    # claim names, custom and group-like claims only: no names or e-mails
     log.info(
         "lti launch claims: %s; custom=%s; groups=%s",
         sorted(claims),
