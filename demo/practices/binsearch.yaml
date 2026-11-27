@@ -1,0 +1,247 @@
+# Практика «АиСД: бинарный поиск» для демо. Во всех задачах требуемый метод —
+# половинное деление. Работы студентов: demo/works/binsearch/<slug>/.
+title: "Практика. АиСД: бинарный поиск"
+course: "Алгоритмы и структуры данных"
+section: "Поиск"
+
+tasks:
+  - slug: 1-find
+    title: "Поиск в отсортированном массиве"
+    starred: false
+    statement: |
+      Дан отсортированный по неубыванию массив из n целых чисел и q запросов. Для
+      каждого запроса x выведите номер первого вхождения x в массив или −1, если x
+      в массиве нет. Элементы нумеруются с единицы.
+
+      Решите задачу двоичным поиском (половинным делением). Модуль `bisect`
+      и функции `lower_bound`, `upper_bound`, `binary_search`, `equal_range`
+      использовать нельзя.
+
+      **Формат ввода**
+
+      В первой строке — число n (1 ≤ n ≤ 10⁵). Во второй строке — n целых чисел aᵢ
+      через пробел в порядке неубывания (|aᵢ| ≤ 10⁹). В третьей строке — число q
+      (1 ≤ q ≤ 10⁵). В четвёртой строке — q целых чисел x через пробел (|x| ≤ 10⁹).
+
+      **Формат вывода**
+
+      q чисел через пробел — ответы на запросы по порядку.
+    limits: {time_ms: 3000, memory_mb: 256}
+    max_score: 10
+    examples:
+      - input: "5\n1 3 5 7 9\n3\n3 4 9\n"
+        output: "2 -1 5\n"
+      - input: "1\n5\n2\n5 6\n"
+        output: "1 -1\n"
+    rules:
+      forbidden: ["call:lower_bound", "call:upper_bound", "call:binary_search", "call:equal_range"]
+      forbidden_libs: [bisect]
+      passed_topics: null
+      required_method: "половинное деление"
+    reference:
+      python: |
+        n = int(input())
+        a = list(map(int, input().split()))
+        q = int(input())
+        answers = []
+        for x in map(int, input().split()):
+            lo, hi = 0, n  # первый индекс с a[i] >= x лежит в [lo, hi]
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if a[mid] < x:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            answers.append(lo + 1 if lo < n and a[lo] == x else -1)
+        print(*answers)
+      cpp: |
+        #include <iostream>
+        #include <vector>
+
+        int main() {
+            std::ios::sync_with_stdio(false);
+            std::cin.tie(nullptr);
+            int n;
+            std::cin >> n;
+            std::vector<long long> a(n);
+            for (auto& x : a) {
+                std::cin >> x;
+            }
+            int q;
+            std::cin >> q;
+            for (int i = 0; i < q; ++i) {
+                long long x;
+                std::cin >> x;
+                int lo = 0, hi = n;  // первый индекс с a[i] >= x лежит в [lo, hi]
+                while (lo < hi) {
+                    int mid = (lo + hi) / 2;
+                    if (a[mid] < x) {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                std::cout << (lo < n && a[lo] == x ? lo + 1 : -1) << (i + 1 < q ? " " : "\n");
+            }
+            return 0;
+        }
+
+  - slug: 2-count
+    title: "Количество вхождений"
+    starred: false
+    statement: |
+      Дан отсортированный по неубыванию массив из n целых чисел и q запросов. Для
+      каждого запроса x выведите, сколько раз x встречается в массиве.
+
+      Решите задачу двоичным поиском (половинным делением): найдите левую и правую
+      границу отрезка равных элементов. Модуль `bisect` и функции `lower_bound`,
+      `upper_bound`, `binary_search`, `equal_range` использовать нельзя.
+
+      **Формат ввода**
+
+      В первой строке — число n (1 ≤ n ≤ 10⁵). Во второй строке — n целых чисел aᵢ
+      через пробел в порядке неубывания (|aᵢ| ≤ 10⁹). В третьей строке — число q
+      (1 ≤ q ≤ 10⁵). В четвёртой строке — q целых чисел x через пробел (|x| ≤ 10⁹).
+
+      **Формат вывода**
+
+      q чисел через пробел — ответы на запросы по порядку.
+    limits: {time_ms: 4000, memory_mb: 256}
+    max_score: 10
+    examples:
+      - input: "6\n1 2 2 2 5 7\n3\n2 5 3\n"
+        output: "3 1 0\n"
+      - input: "3\n-1 0 10\n2\n0 5\n"
+        output: "1 0\n"
+    rules:
+      forbidden: ["call:lower_bound", "call:upper_bound", "call:binary_search", "call:equal_range"]
+      forbidden_libs: [bisect]
+      passed_topics: null
+      required_method: "половинное деление"
+    reference:
+      python: |
+        def first_index(a, x, strict):
+            # первый индекс с a[i] > x (strict) или a[i] >= x
+            lo, hi = 0, len(a)
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if a[mid] < x or (strict and a[mid] == x):
+                    lo = mid + 1
+                else:
+                    hi = mid
+            return lo
+
+
+        n = int(input())
+        a = list(map(int, input().split()))
+        q = int(input())
+        answers = []
+        for x in map(int, input().split()):
+            answers.append(first_index(a, x, True) - first_index(a, x, False))
+        print(*answers)
+      cpp: |
+        #include <iostream>
+        #include <vector>
+
+        // первый индекс с a[i] > x (strict) или a[i] >= x
+        int first_index(const std::vector<long long>& a, long long x, bool strict) {
+            int lo = 0, hi = static_cast<int>(a.size());
+            while (lo < hi) {
+                int mid = (lo + hi) / 2;
+                if (a[mid] < x || (strict && a[mid] == x)) {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            return lo;
+        }
+
+        int main() {
+            std::ios::sync_with_stdio(false);
+            std::cin.tie(nullptr);
+            int n;
+            std::cin >> n;
+            std::vector<long long> a(n);
+            for (auto& x : a) {
+                std::cin >> x;
+            }
+            int q;
+            std::cin >> q;
+            for (int i = 0; i < q; ++i) {
+                long long x;
+                std::cin >> x;
+                std::cout << first_index(a, x, true) - first_index(a, x, false)
+                          << (i + 1 < q ? " " : "\n");
+            }
+            return 0;
+        }
+
+  - slug: 3-isqrt
+    title: "Целый квадратный корень"
+    starred: false
+    statement: |
+      Для каждого из q чисел n выведите целую часть квадратного корня: наибольшее
+      целое r ≥ 0, для которого r² ≤ n.
+
+      Решите задачу двоичным поиском по ответу (половинным делением). Функции
+      `sqrt`, `sqrtl` и `math.isqrt` использовать нельзя: на больших n вещественный
+      корень теряет точность.
+
+      **Формат ввода**
+
+      В первой строке — число q (1 ≤ q ≤ 10⁴). В каждой из следующих q строк — одно
+      целое число n (0 ≤ n ≤ 10¹⁸).
+
+      **Формат вывода**
+
+      q строк — ответы по порядку.
+    limits: {time_ms: 1000, memory_mb: 256}
+    max_score: 10
+    examples:
+      - input: "3\n10\n16\n0\n"
+        output: "3\n4\n0\n"
+      - input: "2\n1\n99\n"
+        output: "1\n9\n"
+    rules:
+      forbidden: ["call:sqrt", "call:sqrtl", "call:isqrt"]
+      forbidden_libs: []
+      passed_topics: null
+      required_method: "половинное деление"
+    reference:
+      python: |
+        q = int(input())
+        answers = []
+        for _ in range(q):
+            n = int(input())
+            lo, hi = 0, 10**9 + 1  # lo * lo <= n < hi * hi
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                if mid * mid <= n:
+                    lo = mid
+                else:
+                    hi = mid
+            answers.append(lo)
+        print("\n".join(map(str, answers)))
+      cpp: |
+        #include <iostream>
+
+        int main() {
+            int q;
+            std::cin >> q;
+            while (q--) {
+                unsigned long long n;
+                std::cin >> n;
+                unsigned long long lo = 0, hi = 1000000001ULL;  // lo * lo <= n < hi * hi
+                while (hi - lo > 1) {
+                    unsigned long long mid = lo + (hi - lo) / 2;
+                    if (mid * mid <= n) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                std::cout << lo << "\n";
+            }
+            return 0;
+        }
