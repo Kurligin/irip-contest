@@ -5,11 +5,21 @@ The level is a hint for the teacher, not a verdict. Hidden characters alone give
 strong suspicion: people do not type them in code.
 """
 
+import ast
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from app.analysis.thresholds import STATEMENT_WINDOW
+from pygments.token import Comment
+
+from app.analysis.similarity import _lexer
+from app.analysis.thresholds import (
+    STATEMENT_WINDOW,
+    STYLE_COMMENT_RATIO,
+    STYLE_LONG_COMMENT_WORDS,
+    STYLE_LONG_COMMENTS_MIN,
+)
 
 Level = Literal["none", "weak", "strong"]
 
@@ -99,11 +109,91 @@ def _hidden_chars(source: str, statement: str) -> Reason | None:
     )
 
 
+COMMENT_MARKS = re.compile(r"^[\s/*#!<]+|[\s/*]+$")
+
+
+def _comments(lang: str, source: str) -> tuple[list[int], int]:
+    """Lines with a comment (a block takes all its lines) and how many comment lines
+    are long. Preprocessor lines (#include) are code, not comments."""
+    lines: list[int] = []
+    long = 0
+    for index, token, value in _lexer(lang, source).get_tokens_unprocessed(source):
+        if token not in Comment or token in Comment.Preproc:
+            continue
+        first = _line_of(source, index)
+        for offset, part in enumerate(value.split("\n")):
+            if not part.strip():
+                continue
+            lines.append(first + offset)
+            if len(COMMENT_MARKS.sub("", part).split()) >= STYLE_LONG_COMMENT_WORDS:
+                long += 1
+    return sorted(set(lines)), long
+
+
+def _python_tree(lang: str, source: str) -> ast.AST | None:
+    if lang != "python":
+        return None
+    try:
+        return ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+
+
+def _docstrings_and_annotations(tree: ast.AST) -> tuple[list[int], list[int]]:
+    docs: list[int] = []
+    notes: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(
+            node, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+        ) and ast.get_docstring(node, clean=False):
+            first = node.body[0]
+            docs += range(first.lineno, (first.end_lineno or first.lineno) + 1)
+        if isinstance(node, ast.arg) and node.annotation:
+            notes.append(node.annotation.lineno)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.returns:
+            notes.append(node.returns.lineno)
+        if isinstance(node, ast.AnnAssign):
+            notes.append(node.lineno)
+    return docs, notes
+
+
+def _style(lang: str, source: str, tree: ast.AST | None) -> Reason | None:
+    """Comments, docstrings and type annotations go together, so they are one sign."""
+    parts: list[str] = []
+    lines: set[int] = set()
+    comment_lines, long = _comments(lang, source)
+    filled = sum(1 for line in source.splitlines() if line.strip())
+    if (
+        filled
+        and len(comment_lines) / filled >= STYLE_COMMENT_RATIO
+        and long >= STYLE_LONG_COMMENTS_MIN
+    ):
+        parts.append("развёрнутые комментарии")
+        lines.update(comment_lines)
+    if tree is not None:
+        docs, notes = _docstrings_and_annotations(tree)
+        if docs:
+            parts.append("докстринги")
+            lines.update(docs)
+        if notes:
+            parts.append("аннотации типов")
+            lines.update(notes)
+    if not parts:
+        return None
+    return Reason("style", "Стиль: " + ", ".join(parts), tuple(sorted(lines)))
+
+
 def detect_ai(
     lang: str, source: str, ai_solutions: Sequence[str] = (), statement: str = ""
 ) -> AiResult:
     """Suspicion of a neural network in one work. `statement` is the task statement
     with its examples: hidden characters copied from it do not count."""
+    tree = _python_tree(lang, source)
     hidden = _hidden_chars(source, statement)
-    reasons = [hidden] if hidden else []
-    return AiResult("strong" if hidden else "none", reasons)
+    soft = [r for r in [_style(lang, source, tree)] if r]
+    reasons = [hidden, *soft] if hidden else soft
+    if hidden or len(soft) >= 2:
+        level: Level = "strong"
+    else:
+        level = "weak" if soft else "none"
+    return AiResult(level, reasons)

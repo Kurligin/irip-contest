@@ -84,3 +84,99 @@ def test_reason_json_labels(lines: tuple[int, ...], label: str) -> None:
 
 def test_reason_json_without_lines() -> None:
     assert Reason("ai_match", "t").as_json() == {"text": "t"}
+
+
+# --- style: comments, docstrings, annotations ------------------------------
+
+LONG_COMMENTS = (
+    "# Считываем количество элементов массива из первой строки ввода программы\n"
+    "n = int(input())\n"
+    "# Считываем сами элементы массива и преобразуем их в целые числа сразу\n"
+    "a = list(map(int, input().split()))\n"
+    "# Выводим итоговую сумму всех элементов массива в стандартный поток вывода\n"
+    "print(sum(a))\n"
+)
+
+
+def test_long_comments_are_weak() -> None:
+    result = detect_ai("python", LONG_COMMENTS)
+    assert result.level == "weak"
+    [reason] = result.reasons
+    assert reason.kind == "style"
+    assert reason.text == "Стиль: развёрнутые комментарии"
+    assert reason.lines == (1, 3, 5)
+
+
+def test_short_comments_are_none() -> None:
+    source = "# ввод\nn = int(input())\n# сумма\ns = 0\n# вывод\nprint(s)\n"
+    assert detect_ai("python", source) == NONE
+
+
+def test_cpp_doxygen_is_style() -> None:
+    source = (
+        "#include <iostream>\n"
+        "/**\n"
+        " * Находит сумму всех элементов массива и возвращает результат вызывающему.\n"
+        " * Используется простой линейный проход по массиву без лишней памяти.\n"
+        " */\n"
+        "int main() {\n"
+        "    long long s = 0, x;\n"
+        "    // Читаем числа до конца ввода и сразу добавляем каждое из них к сумме\n"
+        "    while (std::cin >> x) s += x;\n"
+        "    std::cout << s;\n"
+        "}\n"
+    )
+    result = detect_ai("cpp", source)
+    assert result.level == "weak"
+    assert kinds(result) == ["style"]
+
+
+DOCSTRING = (
+    "def total(a):\n"
+    '    """Возвращает сумму."""\n'
+    "    return sum(a)\n"
+    "\n\n"
+    "print(total(list(map(int, input().split()))))\n"
+)
+
+
+def test_docstring_alone_is_weak() -> None:
+    result = detect_ai("python", DOCSTRING)
+    assert result.level == "weak"
+    assert result.reasons[0].text == "Стиль: докстринги"
+    assert result.reasons[0].lines == (2,)
+
+
+def test_annotations_alone_is_weak() -> None:
+    source = "def f(a: int) -> int:\n    return a\n\n\nprint(f(1))\n"
+    result = detect_ai("python", source)
+    assert result.level == "weak"
+    assert result.reasons[0].text == "Стиль: аннотации типов"
+
+
+def test_style_counts_once() -> None:
+    source = (
+        "def total(a: list) -> int:\n"
+        '    """Возвращает сумму."""\n'
+        "    # Складываем все элементы массива встроенной функцией и возвращаем итог\n"
+        "    return sum(a)\n"
+        "\n\n" + LONG_COMMENTS
+    )
+    result = detect_ai("python", source)
+    assert result.level == "weak"
+    [reason] = result.reasons
+    assert reason.text == "Стиль: развёрнутые комментарии, докстринги, аннотации типов"
+
+
+def test_syntax_error_keeps_text_signals() -> None:
+    source = (
+        "# Считываем количество элементов массива из первой строки ввода программы\n"
+        "n = int(input(\n"
+        "# Считываем сами элементы массива и преобразуем их в целые числа сразу\n"
+        "x\u00a0= 1\n"
+        "# Выводим итоговую сумму всех элементов массива в стандартный поток вывода\n"
+        "print(n\n"
+    )
+    result = detect_ai("python", source)
+    assert result.level == "strong"
+    assert kinds(result) == ["hidden_chars", "style"]
