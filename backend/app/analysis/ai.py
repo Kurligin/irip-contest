@@ -40,6 +40,7 @@ HIDDEN = {
 TYPOGRAPHY = {"\u00a0", "\u202f", "\u00ad"}
 RUSSIAN_NEXT = re.compile("[А-Яа-яЁё—–]")
 TYPOGRAPHY_TEXT = "Типографика в русском тексте: неразрывные пробелы, как ставит Word"
+NAMED_ARGS_TEXT = "Аргументы своих функций переданы по именам"
 MAX_LINES_IN_LABEL = 5
 
 
@@ -220,6 +221,36 @@ def _style(lang: str, source: str, tree: ast.AST | None) -> Reason | None:
     return Reason("style", "Стиль: " + ", ".join(parts), tuple(sorted(lines)))
 
 
+def _named_args(tree: ast.AST | None) -> Reason | None:
+    """Calls of the file's own functions with every argument by name, in the order of
+    the parameters: count(numbers=a, target=s). Library calls are left alone, their
+    signatures are unknown and print(..., sep=" ") is ordinary code."""
+    if tree is None:
+        return None
+    params = {
+        node.name: [a.arg for a in node.args.posonlyargs + node.args.args]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+    lines = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+            continue
+        names = [k.arg for k in node.keywords]
+        own = params.get(node.func.id)
+        if (
+            own is not None
+            and not node.args
+            and len(names) >= 2
+            and None not in names
+            and names == own[: len(names)]
+        ):
+            lines.add(node.lineno)
+    if not lines:
+        return None
+    return Reason("named_args", NAMED_ARGS_TEXT, tuple(sorted(lines)))
+
+
 def detect_ai(
     lang: str, source: str, ai_solutions: Sequence[str] = (), statement: str = ""
 ) -> AiResult:
@@ -227,7 +258,8 @@ def detect_ai(
     with its examples: hidden characters copied from it do not count."""
     tree = _python_tree(lang, source)
     hidden, typography = _invisible(lang, source, statement)
-    soft = [r for r in [typography, _style(lang, source, tree)] if r]
+    found = [typography, _style(lang, source, tree), _named_args(tree)]
+    soft = [r for r in found if r]
     reasons = [hidden, *soft] if hidden else soft
     if hidden or len(soft) >= 2:
         level: Level = "strong"

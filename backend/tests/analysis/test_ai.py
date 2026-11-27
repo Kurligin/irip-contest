@@ -227,3 +227,37 @@ def test_typography_and_style_are_strong() -> None:
     result = detect_ai("python", source)
     assert result.level == "strong"
     assert kinds(result) == ["typography", "style"]
+
+
+# --- own functions called by argument names --------------------------------
+
+COUNT = "def count(numbers, target):\n    return numbers.count(target)\n\n\n"
+
+
+def test_own_function_called_by_names_is_weak() -> None:
+    source = COUNT + "a = [1, 2]\ns = 1\nprint(count(numbers=a, target=s))\n"
+    result = detect_ai("python", source)
+    assert result.level == "weak"
+    [reason] = result.reasons
+    assert reason.kind == "named_args"
+    assert reason.lines == (7,)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'print(*a, sep=" ")',
+        "print(sorted(a, key=abs))",
+        "print(count(a, s))",
+        "print(count(a, target=s))",
+        "print(count(target=s, numbers=a))",
+    ],
+)
+def test_other_calls_are_fine(call: str) -> None:
+    source = COUNT + f"a = [1, 2]\ns = 1\n{call}\n"
+    assert detect_ai("python", source) == NONE
+
+
+def test_single_keyword_is_fine() -> None:
+    source = "def f(x):\n    return x\n\n\nprint(f(x=1))\n"
+    assert detect_ai("python", source) == NONE
