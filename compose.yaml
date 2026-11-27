@@ -108,6 +108,9 @@ services:
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
       JUDGE0_URL: ${JUDGE0_URL:-}
       JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://openrouter.ai/api/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-openai/gpt-5-mini}
       # empty until register_lti.php has run; filled in .env afterwards
       LTI_ISSUER: ${LTI_ISSUER:-}
       LTI_CLIENT_ID: ${LTI_CLIENT_ID:-}
