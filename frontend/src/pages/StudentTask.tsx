@@ -1,41 +1,84 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
-import { getStudentTask, submitSolution } from "../data";
-import type { Submission } from "../demo/types";
-import { courseCrumbs, SdoLayout } from "../SdoLayout";
+import {
+  deadlineText,
+  errorText,
+  getStudentTask,
+  LANG_LABELS,
+  langOfFile,
+  sentWhen,
+  shortWhen,
+  submitSolution,
+  WAITING,
+  type HistoryItem,
+} from "../api/student";
+import { SdoLayout } from "../SdoLayout";
 import { useLoad } from "../useLoad";
+import { LoadFailed, practiceCrumbs } from "./StudentLesson";
 
-const LANGUAGES = ["Python 3", "C++ 17"];
+/** 1000 → «1 секунда», 2000 → «2 секунды», 500 → «0,5 секунды» */
+function seconds(ms: number) {
+  const s = ms / 1000;
+  const word = !Number.isInteger(s)
+    ? "секунды"
+    : s % 10 === 1 && s % 100 !== 11
+      ? "секунда"
+      : [2, 3, 4].includes(s % 10) && ![12, 13, 14].includes(s % 100)
+        ? "секунды"
+        : "секунд";
+  return `${s.toLocaleString("ru-RU")} ${word}`;
+}
 
 export function StudentTask() {
   const { id = "", n: nParam = "1" } = useParams();
   const n = Number(nParam);
   const data = useLoad(() => getStudentTask(id, n), [id, n]);
-  const [history, setHistory] = useState<Submission[]>([]);
-  const [language, setLanguage] = useState(LANGUAGES[0]);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [language, setLanguage] = useState("");
   const [code, setCode] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [justSent, setJustSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!data) return;
-    setHistory(data.submissions);
-    setCode(data.code);
+    if (!data || "error" in data || !data.task || !data.history) return;
+    setHistory(data.history.submissions);
+    setLanguage(data.task.languages[0] ?? "");
+    setCode("");
     setFile(null);
+    setJustSent(false);
+    setError(null);
   }, [data]);
 
-  if (!data) return null;
-  const { practice, tasks, task } = data;
   const home = `/practice/${id}`;
+  if (!data) return null;
+  if ("error" in data) return <LoadFailed error={data.error} home={home} />;
+  const { practice, task } = data;
   if (!task) return <p>Задача не найдена</p>;
 
-  const prev = tasks.find((t) => t.n === n - 1);
-  const next = tasks.find((t) => t.n === n + 1);
+  const tasks = practice.tasks;
+  const prev = tasks.find((t) => t.position === n - 1);
+  const next = tasks.find((t) => t.position === n + 1);
   const last = history[0];
+  const score = data.history?.score ?? null;
+
+  function pick(chosen: File | null) {
+    setFile(chosen);
+    const lang = chosen && langOfFile(chosen.name);
+    if (lang) setLanguage(lang);
+  }
 
   async function send(e: FormEvent) {
     e.preventDefault();
-    const sent = await submitSolution(id, n, language, file ?? code);
-    setHistory((h) => [sent, ...h]);
+    if (!task) return;
+    try {
+      const sent = await submitSolution(task.id, language, file ?? code);
+      setHistory((h) => [sent, ...h]);
+      setJustSent(true);
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
   }
 
   return (
@@ -43,7 +86,7 @@ export function StudentTask() {
       title={task.title}
       practiceTo={home}
       crumbs={[
-        ...courseCrumbs(practice),
+        ...practiceCrumbs(practice.course),
         { label: practice.title, to: home },
         { label: `Задача ${n}` },
       ]}
@@ -55,14 +98,25 @@ export function StudentTask() {
         <h1>
           Задача {n}. {task.title}
         </h1>
-        <span className="chip">Макс. балл: {task.maxScore}</span>
-        <span className="chip">Дедлайн: {practice.deadlineShort}</span>
+        <span className="chip">Макс. балл: {task.max_score}</span>
+        {practice.deadline && (
+          <span className="chip">
+            Дедлайн: {deadlineText(practice.deadline)}
+          </span>
+        )}
       </div>
-      {last && last.score === null && (
+      {last && last.status_text === WAITING && (
         <div className="banner">
           <span className="i">i</span>
           <div>
-            <b>Решение отправлено</b> {last.sent} · ожидает проверки
+            {justSent ? (
+              <b>Загружено, будет проверено</b>
+            ) : (
+              <>
+                <b>Решение отправлено</b> {sentWhen(last.created_at)} · ожидает
+                проверки
+              </>
+            )}
           </div>
         </div>
       )}
@@ -72,16 +126,15 @@ export function StudentTask() {
             <tbody>
               <tr>
                 <th>Ограничение времени</th>
-                <td>{task.timeLimit} секунда</td>
+                <td>{seconds(task.time_limit_ms)}</td>
               </tr>
               <tr>
                 <th>Ограничение памяти</th>
-                <td>{task.memoryLimit} МБ</td>
+                <td>{task.memory_mb} МБ</td>
               </tr>
             </tbody>
           </table>
-          <p>{task.statement}</p>
-          <p className="muted">{task.inputFormat}</p>
+          <p style={{ whiteSpace: "pre-wrap" }}>{task.statement_md}</p>
           {task.examples.map((ex, i) => (
             <div key={i}>
               <h3>Пример {i + 1}</h3>
@@ -104,8 +157,10 @@ export function StudentTask() {
               onChange={(e) => setLanguage(e.target.value)}
               aria-label="Язык"
             >
-              {LANGUAGES.map((l) => (
-                <option key={l}>{l}</option>
+              {task.languages.map((l) => (
+                <option key={l} value={l}>
+                  {LANG_LABELS[l] ?? l}
+                </option>
               ))}
             </select>
             <span className="spacer"></span>
@@ -113,15 +168,25 @@ export function StudentTask() {
               📎 {file ? file.name : "Загрузить решение"}
               <input
                 type="file"
-                accept=".cpp,.py,.ipynb"
+                accept=".cpp,.cc,.cxx,.py,.ipynb"
                 hidden
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => pick(e.target.files?.[0] ?? null)}
+                aria-label="Файл решения"
               />
             </label>
             <button className="btn lg" type="submit">
               Отправить
             </button>
           </div>
+          {error && (
+            <p
+              className="small"
+              role="alert"
+              style={{ color: "var(--danger)" }}
+            >
+              {error}
+            </p>
+          )}
           <textarea
             className="code"
             rows={9}
@@ -138,21 +203,31 @@ export function StudentTask() {
                 <th>Язык</th>
                 <th>Результат</th>
               </tr>
-              {history.map((s) => (
-                <tr key={s.n}>
-                  <td>{s.n}</td>
-                  <td className="num nowrap">{s.when}</td>
-                  <td>{s.language}</td>
+              {history.map((s, i) => (
+                <tr key={s.id}>
+                  <td>{history.length - i}</td>
+                  <td className="num nowrap">{shortWhen(s.created_at)}</td>
+                  <td>{LANG_LABELS[s.lang] ?? s.lang}</td>
                   <td>
-                    {s.score === null ? (
-                      <span className="chip info">Ожидает проверки</span>
-                    ) : (
+                    {s.verdicts ? (
                       <>
                         <b>
-                          {s.score} / {task.maxScore}
+                          {score ?? "—"} / {task.max_score}
                         </b>
-                        {s.note && <div className="small">{s.note}</div>}
+                        <div className="small">
+                          Пройдено тестов:{" "}
+                          {s.verdicts.filter((v) => v === "OK").length} из{" "}
+                          {s.verdicts.length}
+                        </div>
                       </>
+                    ) : (
+                      <span
+                        className={
+                          s.status_text === WAITING ? "chip info" : "chip"
+                        }
+                      >
+                        {s.status_text}
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -163,15 +238,15 @@ export function StudentTask() {
       </div>
       <div className="activity-nav">
         {prev ? (
-          <Link to={`${home}/task/${prev.n}`}>
-            ◄ Задача {prev.n}. {prev.title}
+          <Link to={`${home}/task/${prev.position}`}>
+            ◄ Задача {prev.position}. {prev.title}
           </Link>
         ) : (
           <span />
         )}
         {next && (
-          <Link to={`${home}/task/${next.n}`}>
-            Задача {next.n}. {next.title} ►
+          <Link to={`${home}/task/${next.position}`}>
+            Задача {next.position}. {next.title} ►
           </Link>
         )}
       </div>
