@@ -539,8 +539,10 @@ async def sync_practice_groups(
     try:
         count = await sync_groups(session, practice.course)
     except (MoodleError, httpx.HTTPError) as e:
-        log.warning("group sync failed: %s", e)
-        raise HTTPException(503, "Moodle недоступен, повторите позже") from e
+        log.warning("group sync failed: %r", e)
+        raise HTTPException(
+            503, "Не удалось получить группы из СДО, повторите позже"
+        ) from e
     return {"groups": count}
 
 
@@ -855,7 +857,9 @@ def publish(practice: PracticeDep, group: GroupDep, session: SessionDep) -> Publ
         token = access_token()
     except (httpx.HTTPError, KeyError, ValueError, OSError, jwt.PyJWTError) as e:
         log.warning("gradebook token: %r", e)
-        raise HTTPException(503, "Moodle недоступен, повторите позже") from e
+        raise HTTPException(
+            503, "СДО не выдало доступ к журналу оценок, сообщите администратору"
+        ) from e
     out = PublishOut()
     for grade in grades:
         if grade.locked_in_person:

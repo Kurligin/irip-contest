@@ -367,3 +367,18 @@ async def test_inconsistent_n_dropped() -> None:
     # n numbers, a lone n, non-numeric data: not this check's business
     assert all(s in inputs for s in extra[1:])
     assert len(llm.prompts) == 1
+
+
+@pytest.mark.anyio
+async def test_duplicates_of_examples_and_each_other_dropped() -> None:
+    answer = items(*FULL)
+    dups = ["1  2\n", "7 7\n", " 7 7 "]  # example "1 2\n" up to spaces; "7 7" twice
+    answer["tests"] += [{"label": s, "kind": "medium", "input": s} for s in dups]
+    llm = FakeLLM(json_answers=(answer,))
+
+    tests = await generate_test_inputs(llm, FakeSandbox({}), make_task())
+
+    keys = [" ".join(t["input"].split()) for t in tests]
+    assert "1 2" not in keys
+    assert keys.count("7 7") == 1
+    assert len(keys) == len(FULL) + 1

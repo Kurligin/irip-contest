@@ -1,4 +1,3 @@
-import logging
 import secrets
 import time
 from typing import Annotated, Any
@@ -15,8 +14,6 @@ from app.config import get_settings
 from app.db import get_session
 from app.lti import keys
 from app.models import Course, CourseStudent, CourseTeacher, Practice, User
-
-log = logging.getLogger("uvicorn.error")
 
 router = APIRouter(prefix="/lti")
 
@@ -176,13 +173,6 @@ def launch(
     state = params.get("state", "")
     claims = _verify(
         params.get("id_token", ""), state, request.cookies.get(STATE_COOKIE + state, "")
-    )
-    # claim names, custom and group-like claims only: no names or e-mails
-    log.info(
-        "lti launch claims: %s; custom=%s; groups=%s",
-        sorted(claims),
-        claims.get(CLAIM + "custom"),
-        {k: v for k, v in claims.items() if "group" in k.lower()},
     )
     teacher = any(INSTRUCTOR in role for role in claims.get(CLAIM + "roles", []))
     context = claims[CLAIM + "context"]

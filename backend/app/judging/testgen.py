@@ -109,9 +109,11 @@ async def _killer_input(sandbox: Sandbox, generator: str) -> str | None:
     return result.stdout
 
 
-async def _accepted(sandbox: Sandbox, raw: Any) -> list[dict[str, str]]:
+async def _accepted(sandbox: Sandbox, raw: Any, task: Task) -> list[dict[str, str]]:
     """Whitelisted {label, kind, input} items: an "expected" from the model is
-    dropped here, a killer gets its input from its generator."""
+    dropped here, a killer gets its input from its generator; repeats of a statement
+    example or of an earlier test (up to whitespace) are dropped."""
+    seen = {" ".join(ex["input"].split()) for ex in task.examples}
     tests = []
     for t in raw if isinstance(raw, list) else []:
         if not isinstance(t, dict) or t.get("kind") not in GEN_KINDS:
@@ -128,6 +130,10 @@ async def _accepted(sandbox: Sandbox, raw: Any) -> list[dict[str, str]]:
         if _inconsistent(text):
             log.info("test dropped, fewer numbers than n: %s", text[:80])
             continue
+        if (key := " ".join(text.split())) in seen:
+            log.info("test dropped, repeats an example or a test: %s", text[:80])
+            continue
+        seen.add(key)
         tests.append(
             {"label": str(t.get("label", "")), "kind": t["kind"], "input": text}
         )
@@ -154,7 +160,7 @@ async def generate_test_inputs(
             answer = await llm.complete_json(TESTS_SYSTEM, prompt, TESTS_SCHEMA)
         except ValueError:  # not JSON: one more try
             continue
-        tests = await _accepted(sandbox, answer.get("tests"))
+        tests = await _accepted(sandbox, answer.get("tests"), task)
         missing = _missing(tests)
         if sum(missing.values()) < sum(_missing(best).values()):
             best = tests
