@@ -12,7 +12,6 @@ import {
   hasFlags,
   lastRun,
   publish,
-  runNow,
   saveGrade,
   type PublishApi,
   type ReportStudent,
@@ -190,13 +189,6 @@ export function TeacherReport() {
         {run && (
           <span className={RUN[run.status][0]}>{RUN[run.status][1]}</span>
         )}
-        <button
-          className="btn secondary"
-          disabled={!gid || busy}
-          onClick={() => act(runNow(id, gid!).then(setRun))}
-        >
-          ▶ Запустить сейчас
-        </button>
         {error && <span className="bad-text">{error}</span>}
         {sent && (
           <span className="chip ok">

@@ -265,27 +265,27 @@ describe("отчёт на живом API", () => {
     ).toBeTruthy();
   });
 
-  it("«Запустить сейчас» ставит прогон и показывает статус", async () => {
-    routes["POST /api/teacher/practices/1/groups/5/run"] = {
-      status: 201,
-      body: {
-        id: 7,
-        group_id: 5,
-        scheduled_at: "2026-11-28T10:00:00Z",
-        nightly: false,
-        status: "queued",
-        started_at: null,
-        finished_at: null,
-        error: null,
-      },
+  it("идущий прогон группы виден в отчёте, кнопки запуска в отчёте нет", async () => {
+    routes["GET /api/teacher/practices/1/runs"] = {
+      status: 200,
+      body: [
+        {
+          id: 7,
+          group_id: 5,
+          scheduled_at: "2026-11-28T10:00:00Z",
+          nightly: false,
+          status: "queued",
+          started_at: null,
+          finished_at: null,
+          error: null,
+        },
+      ],
     };
     renderAt("/teacher/practice/1/report");
-    const button = await screen.findByRole("button", {
-      name: "▶ Запустить сейчас",
-    });
-    await userEvent.click(button);
     expect(await screen.findByText("В очереди")).toBeTruthy();
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      screen.queryByRole("button", { name: "▶ Запустить сейчас" }),
+    ).toBeNull();
   });
 
   it("без сессии — «Откройте практику из курса в СДО»", async () => {

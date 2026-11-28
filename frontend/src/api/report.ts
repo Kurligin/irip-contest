@@ -218,9 +218,6 @@ export async function getReport(id: string, groupId?: number) {
   return loadGroup(id, p, groups, group);
 }
 
-export const runNow = (id: string, groupId: number) =>
-  api.post<RunApi>(`${BASE}/practices/${id}/groups/${groupId}/run`);
-
 /** последний прогон группы или null */
 export async function lastRun(id: string, groupId: number) {
   const runs = await api.get<RunApi[]>(`${BASE}/practices/${id}/runs`);

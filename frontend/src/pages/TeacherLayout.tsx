@@ -11,7 +11,7 @@ const TABS = [
 ] as const;
 
 type Props = {
-  practice: Practice;
+  practice: Pick<Practice, "title" | "course" | "section">;
   id: string;
   /** вкладка, подсвеченная вручную (страница работы — внутри «Отчёта») */
   active?: (typeof TABS)[number][0];
@@ -34,7 +34,7 @@ export function TeacherLayout({
       title={practice.title}
       practiceTo={report}
       crumbs={[
-        ...courseCrumbs(practice),
+        ...courseCrumbs(practice).filter((c) => c.label),
         tail.length
           ? { label: practice.title, to: report }
           : { label: practice.title },
@@ -66,13 +66,14 @@ export function TaskStrip({
   current,
   name,
   onSelect,
-  canAdd,
+  onAdd,
 }: {
   count: number;
   current: number;
   name: string;
   onSelect: (n: number) => void;
-  canAdd?: boolean;
+  /** «+» — добавить задачу */
+  onAdd?: () => void;
 }) {
   const go = (n: number) => (e: MouseEvent) => {
     e.preventDefault();
@@ -96,12 +97,32 @@ export function TaskStrip({
       <a href="#" title="Следующая" onClick={go(current + 1)}>
         ►
       </a>
-      {canAdd && (
-        <a href="#" title="Добавить задачу" onClick={(e) => e.preventDefault()}>
+      {onAdd && (
+        <a
+          href="#"
+          title="Добавить задачу"
+          onClick={(e) => {
+            e.preventDefault();
+            onAdd();
+          }}
+        >
           +
         </a>
       )}
       <span className="name">{name}</span>
     </div>
+  );
+}
+
+/** Страница, которую не удалось загрузить: текст ошибки в каркасе СДО. */
+export function LoadError({ text }: { text: string }) {
+  return (
+    <SdoLayout
+      title="Практика"
+      practiceTo="#"
+      crumbs={[{ label: "Домашняя страница" }]}
+    >
+      <p className="bad-text">{text}</p>
+    </SdoLayout>
   );
 }

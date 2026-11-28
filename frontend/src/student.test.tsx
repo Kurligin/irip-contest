@@ -270,11 +270,14 @@ describe("задача студента на API", () => {
   it("до публикации вердикты и баллы не рендерятся", async () => {
     renderAt("/practice/7/task/2");
     await screen.findByText("Задача 2. Максимум");
+    // история грузится отдельным запросом: ждём её, потом проверяем отсутствие
+    expect(
+      (await screen.findAllByText("Ожидает проверки")).length,
+    ).toBeGreaterThan(0);
     expect(screen.queryByText(/Пройдено тестов/)).toBeNull();
     expect(
       screen.queryByText("/ 10", { exact: false, selector: "b" }),
     ).toBeNull();
-    expect(screen.getAllByText("Ожидает проверки").length).toBeGreaterThan(0);
   });
 
   it("после публикации — балл и тесты из снимка", async () => {
