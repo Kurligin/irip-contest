@@ -32,7 +32,10 @@ $config = (object) [
     'lti_initiatelogin' => $toolurl . '/lti/login',
     'lti_redirectionuris' => $toolurl . '/lti/launch',
     'lti_coursevisible' => LTI_COURSEVISIBLE_ACTIVITYCHOOSER,
-    'lti_launchcontainer' => LTI_LAUNCH_CONTAINER_WINDOW,
+    // inside the Moodle page, without side blocks; works while Moodle and the tool are
+    // same-site (one host). On another domain an iframe needs third-party cookies
+    // (Safari blocks them): then use LTI_LAUNCH_CONTAINER_WINDOW.
+    'lti_launchcontainer' => LTI_LAUNCH_CONTAINER_EMBED_NO_BLOCKS,
     'lti_contentitem' => 0,
     'lti_customparameters' => '',
     'lti_forcessl' => 0,
