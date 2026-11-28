@@ -21,6 +21,7 @@ from app.config import get_settings
 from app.db import SessionLocal, get_session
 from app.judging.grade import (
     effective_task_score,
+    only_examples,
     pick_counted,
     primary_groups,
     snapshot_for_publish,
@@ -655,6 +656,7 @@ class TaskResult(BaseModel):
     ai_level: str | None
     findings: list[Any]
     similar_to: list[Any]
+    only_examples: bool  # all examples pass, every hidden test fails
 
 
 class ReportRow(BaseModel):
@@ -678,7 +680,11 @@ class Report(BaseModel):
 
 
 def _flagged(r: TaskResult) -> bool:
-    return (r.ai_level or "none") != "none" or bool(r.findings or r.similar_to)
+    return (
+        (r.ai_level or "none") != "none"
+        or bool(r.findings or r.similar_to)
+        or r.only_examples
+    )
 
 
 def _task_result(
@@ -705,6 +711,9 @@ def _task_result(
         ai_level=analysis.ai_level if analysis else None,
         findings=list(analysis.findings) if analysis else [],
         similar_to=list(analysis.similar_to) if analysis else [],
+        only_examples=only_examples(
+            [(r.test.kind, r.verdict) for r in runs if r.test.valid]
+        ),
     )
 
 

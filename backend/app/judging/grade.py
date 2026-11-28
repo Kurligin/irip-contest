@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy import Subquery, func, select
@@ -5,6 +6,9 @@ from sqlalchemy.orm import Session
 
 from app.judging.compare import Verdict
 from app.models import Grade, Group, GroupSettings, Membership, Submission
+
+# fewer hidden tests than this say too little to mark "passes only the examples"
+ONLY_EXAMPLES_MIN_HIDDEN = 3
 
 
 def task_score(verdicts: list[Verdict], max_score: float, scoring: str) -> float | None:
@@ -19,6 +23,20 @@ def task_score(verdicts: list[Verdict], max_score: float, scoring: str) -> float
     if scoring == "all_or_nothing":
         return round(max_score, 2) if passed == len(verdicts) else 0.0
     return round(max_score * passed / len(verdicts), 2)
+
+
+def only_examples(results: Sequence[tuple[str, str]]) -> bool:
+    """(test kind, verdict) of the valid tests: every example of the statement passed
+    and no hidden test did, with at least ONLY_EXAMPLES_MIN_HIDDEN of them. That is
+    what printing the expected answers gives."""
+    examples = [verdict for kind, verdict in results if kind == "example"]
+    hidden = [verdict for kind, verdict in results if kind != "example"]
+    return (
+        bool(examples)
+        and all(v == "OK" for v in examples)
+        and len(hidden) >= ONLY_EXAMPLES_MIN_HIDDEN
+        and "OK" not in hidden
+    )
 
 
 def pick_counted(

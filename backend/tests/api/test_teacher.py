@@ -490,6 +490,7 @@ def test_report_filter_flagged(
         "ai_level": "strong",
         "findings": None,
         "similar_to": [],
+        "only_examples": False,
     }
     absent = full["rows"][2]["tasks"][0]
     assert absent["submission_id"] is None and absent["total"] == 0
@@ -497,6 +498,29 @@ def test_report_filter_flagged(
     flagged = client.get(url, params={"flagged": "true"}).json()
     assert [r["user"]["name"] for r in flagged["rows"]] == ["Орлова"]
     assert flagged["summary"] == full["summary"]
+
+
+def test_report_marks_only_examples(
+    client: TestClient, world: World, session: Session
+) -> None:
+    # printing the answers passes the examples and fails every hidden test
+    hidden = [
+        TestCase(task_id=world.task.id, position=p, kind="edge", label=f"t{p}")
+        for p in (4, 5, 6)
+    ]
+    session.add_all(hidden)
+    session.flush()
+    session.add_all(
+        TestRun(submission_id=world.sub.id, test_id=t.id, verdict="WA") for t in hidden
+    )
+    session.commit()
+    login(client, world.teacher)
+    url = f"/api/teacher/practices/{world.practice.id}/groups/{world.group.id}/report"
+    report = client.get(url).json()
+    tasks = {r["user"]["name"]: r["tasks"][0] for r in report["rows"]}
+    assert tasks["Орлова"]["only_examples"] is True
+    assert tasks["Петров"]["only_examples"] is False
+    assert report["summary"] == {"works": 2, "flagged": 1}
 
 
 def test_submission_detail(client: TestClient, world: World) -> None:
