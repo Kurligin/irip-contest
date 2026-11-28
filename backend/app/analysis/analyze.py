@@ -137,9 +137,7 @@ def _strictness(session: Session, sub: Submission) -> str:
     """From the settings of the student's primary group for this practice."""
     practice = sub.task.practice
     group_id = primary_group_id(session, sub.user_id, practice.course_id)
-    settings = (
-        session.get(GroupSettings, (practice.id, group_id)) if group_id else None
-    )
+    settings = session.get(GroupSettings, (practice.id, group_id)) if group_id else None
     return settings.strictness if settings else "normal"
 
 

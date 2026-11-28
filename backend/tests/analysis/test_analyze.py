@@ -255,9 +255,7 @@ def test_other_languages_are_not_analyzed(session: Session, world: World) -> Non
     assert analysis.reasons == []
 
 
-def test_earlier_work_learns_about_a_later_copy(
-    session: Session, world: World
-) -> None:
+def test_earlier_work_learns_about_a_later_copy(session: Session, world: World) -> None:
     first = submit(session, world.s3, world.task, COPY, minutes=-30)
     assert analyze_submission(session, first).similar_to == []
     later = submit(session, world.s1, world.task, MERGE)
@@ -273,7 +271,9 @@ def test_resubmission_drops_the_old_pair(session: Session, world: World) -> None
     analyze_submission(session, theirs)
     assert len(session.get(Analysis, theirs.id).similar_to) == 1
     # s1 sends a different solution: s3's work is no longer similar to s1's latest
-    analyze_submission(session, submit(session, world.s1, world.task, BINSEARCH, minutes=5))
+    analyze_submission(
+        session, submit(session, world.s1, world.task, BINSEARCH, minutes=5)
+    )
     assert session.get(Analysis, theirs.id).similar_to == []
 
 
