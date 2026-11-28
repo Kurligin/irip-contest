@@ -62,11 +62,15 @@ class TaskItem(BaseModel):
     max_score: float
     starred: bool
     solved: bool
+    submitted: bool
+    score: float | None  # published only
 
 
 class PracticeOut(BaseModel):
     id: int
     title: str
+    course: str
+    deadline: datetime | None
     tasks: list[TaskItem]
     progress: Progress
     published: Published | None
@@ -193,8 +197,17 @@ def _published_grade(user: User, practice_id: int, session: Session) -> Grade | 
 
 @router.get("/practices/{practice_id}")
 def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> PracticeOut:
-    practice, _ = _open_practice(user, practice_id, session)
+    practice, group = _open_practice(user, practice_id, session)
     grade = _published_grade(user, practice_id, session)
+    settings = session.get(GroupSettings, (practice_id, group.id)) if group else None
+    submitted = set(
+        session.scalars(
+            select(Submission.task_id).where(
+                Submission.user_id == user.id,
+                Submission.task_id.in_([t.id for t in practice.tasks]),
+            )
+        )
+    )
     details: dict[str, Any] = grade.published_details if grade else {}
     scores = {k: v["score"] for k, v in details.items() if v["score"] is not None}
     tasks = [
@@ -205,12 +218,16 @@ def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> Practi
             max_score=t.max_score,
             starred=t.starred,
             solved=scores.get(str(t.id), 0) >= t.max_score,
+            submitted=t.id in submitted,
+            score=scores.get(str(t.id)),
         )
         for t in practice.tasks
     ]
     return PracticeOut(
         id=practice.id,
         title=practice.title,
+        course=practice.course.title,
+        deadline=settings.deadline if settings else None,
         tasks=tasks,
         progress=Progress(solved=sum(t.solved for t in tasks), total=len(tasks)),
         published=(

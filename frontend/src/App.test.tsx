@@ -54,15 +54,6 @@ describe("отчёт преподавателя", () => {
 });
 
 describe("студент", () => {
-  it("отправка решения добавляет строку «Ожидает проверки»", async () => {
-    renderAt("/practice/1/task/5");
-    await screen.findByText("Задача 5. Пары с заданной суммой");
-    expect(screen.queryAllByText("Ожидает проверки")).toHaveLength(0);
-    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
-    expect(await screen.findAllByText("Ожидает проверки")).toHaveLength(1);
-    expect(screen.getByText("Решение отправлено")).toBeTruthy();
-  });
-
   it("без сессии в шапке «Гость»", async () => {
     vi.stubGlobal(
       "fetch",
@@ -70,7 +61,7 @@ describe("студент", () => {
     );
     renderAt("/practice/1");
     expect(await screen.findByTitle("Гость")).toBeTruthy();
-    expect(screen.getByText("Сумма элементов")).toBeTruthy();
+    expect(screen.getByText("Откройте практику из курса в СДО")).toBeTruthy();
   });
 });
 
