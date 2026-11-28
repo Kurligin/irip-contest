@@ -1,4 +1,4 @@
-/* Каркас СДО МИРЭА для макетов. Только переменные из ../tokens.css. */
+/* Стили сервиса в цветах СДО МИРЭА. Только переменные из ./tokens.css. */
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 body {
@@ -17,47 +17,10 @@ code { color: var(--code); }
 .small { font-size: 13px; }
 .num { font-variant-numeric: tabular-nums; }
 
-/* Шапка */
-.navbar {
-  position: fixed; inset: 0 0 auto 0; height: var(--navbar-h); z-index: 10;
-  display: flex; align-items: center; gap: 36px; padding: 0 16px;
-  background: var(--primary); color: var(--bg);
-}
-.navbar a { color: var(--bg); }
-.brand { display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 700; white-space: nowrap; }
-.crest { width: 41px; height: 45px; object-fit: contain; }
-.menu { display: flex; gap: 16px; }
-.menu a { font-size: 15px; }
-.nav-right { margin-left: auto; display: flex; align-items: center; gap: 18px; }
-.bell { position: relative; font-size: 18px; line-height: 1; }
-.bell .count {
-  position: absolute; top: -8px; right: -10px; min-width: 16px; padding: 0 3px;
-  border-radius: 8px; background: var(--danger); color: var(--bg); font-size: 10px; text-align: center;
-}
-.avatar {
-  width: 35px; height: 35px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--bg-soft); color: var(--fg); font-size: 14px;
-}
-
-/* Раскладка: ящик курса + содержимое */
-.page { display: flex; padding-top: var(--navbar-h); min-height: 100vh; }
-.drawer {
-  position: fixed; top: var(--navbar-h); bottom: 0; left: 0; width: var(--drawer-w);
-  overflow-y: auto; background: var(--bg-soft); padding: 0 10px 24px;
-}
-.drawer-head {
-  display: flex; justify-content: space-between; align-items: center;
-  height: 58px; padding: 0 10px; font-size: 18px; color: var(--fg);
-}
-.drawer-section { display: flex; gap: 6px; padding: 8px 10px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.drawer-section::before { content: "⌄"; color: var(--fg-muted); }
-.drawer-item {
-  display: block; padding: 8px 10px 8px 32px; border-radius: var(--radius); color: var(--fg);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.drawer-item:hover { background: var(--bg-band); text-decoration: none; }
-.drawer-item.active { background: var(--primary); color: var(--bg); }
-.content { margin-left: var(--drawer-w); flex: 1; padding: 28px 40px 48px; max-width: calc(var(--drawer-w) + 1240px); }
+/* Страница */
+.content { padding: 24px 32px 48px; max-width: 1240px; margin: 0 auto; }
+/* во фрейме Moodle: свои поля у Moodle уже есть */
+.content.embedded { padding: 4px 2px 24px; max-width: none; }
 
 /* Крошки, вкладки, «назад» */
 .crumbs { margin-bottom: 10px; }

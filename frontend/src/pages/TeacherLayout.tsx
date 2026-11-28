@@ -1,7 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import type { Practice } from "../demo/types";
-import { courseCrumbs, SdoLayout, type Crumb } from "../SdoLayout";
+import { Layout, type Crumb } from "../Layout";
 
 const TABS = [
   ["task", "Задание"],
@@ -30,18 +30,11 @@ export function TeacherLayout({
   const root = `/teacher/practice/${id}`;
   const report = `${root}/report`;
   return (
-    <SdoLayout
+    <Layout
       title={practice.title}
-      practiceTo={report}
-      crumbs={[
-        ...courseCrumbs(practice).filter((c) => c.label),
-        tail.length
-          ? { label: practice.title, to: report }
-          : { label: practice.title },
-        ...tail,
-      ]}
+      heading={practice.title}
+      crumbs={tail.length ? [{ label: "Отчёт", to: report }, ...tail] : []}
     >
-      <h1>{practice.title}</h1>
       <nav className="tabs">
         {TABS.map(([path, label]) => (
           <NavLink
@@ -56,7 +49,7 @@ export function TeacherLayout({
         ))}
       </nav>
       {children}
-    </SdoLayout>
+    </Layout>
   );
 }
 
@@ -117,12 +110,8 @@ export function TaskStrip({
 /** Страница, которую не удалось загрузить: текст ошибки в каркасе СДО. */
 export function LoadError({ text }: { text: string }) {
   return (
-    <SdoLayout
-      title="Практика"
-      practiceTo="#"
-      crumbs={[{ label: "Домашняя страница" }]}
-    >
+    <Layout title="Практика">
       <p className="bad-text">{text}</p>
-    </SdoLayout>
+    </Layout>
   );
 }

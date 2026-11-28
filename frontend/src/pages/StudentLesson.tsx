@@ -6,7 +6,7 @@ import {
   type Failed,
   type TaskItem,
 } from "../api/student";
-import { SdoLayout, type Crumb } from "../SdoLayout";
+import { Layout } from "../Layout";
 import { useLoad } from "../useLoad";
 
 /** балл задачи — только опубликованный (score из API), до публикации его нет */
@@ -21,21 +21,12 @@ function StatusChip({ task }: { task: TaskItem }) {
   return <span className="chip">Не начато</span>;
 }
 
-export const practiceCrumbs = (course: string): Crumb[] => [
-  { label: "Домашняя страница" },
-  { label: course },
-];
-
 /** 401/403 — «Откройте практику из курса в СДО», остальное — текст ошибки */
-export function LoadFailed({ error, home }: Failed & { home: string }) {
+export function LoadFailed({ error }: Failed & { home: string }) {
   return (
-    <SdoLayout
-      title="Практика"
-      practiceTo={home}
-      crumbs={[{ label: "Домашняя страница" }]}
-    >
+    <Layout title="Практика">
       <p className="muted">{error}</p>
-    </SdoLayout>
+    </Layout>
   );
 }
 
@@ -52,12 +43,7 @@ export function StudentLesson() {
     : 0;
 
   return (
-    <SdoLayout
-      title={data.title}
-      practiceTo={home}
-      crumbs={[...practiceCrumbs(data.course), { label: data.title }]}
-    >
-      <h1>{data.title}</h1>
+    <Layout title={data.title} heading={data.title}>
       <div className="cols-side">
         <section>
           {tasks.map((t) => (
@@ -140,6 +126,6 @@ export function StudentLesson() {
         </select>
         <a href="#">🎁 Дополнительные материалы ►</a>
       </div>
-    </SdoLayout>
+    </Layout>
   );
 }

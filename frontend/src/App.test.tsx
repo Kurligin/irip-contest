@@ -24,13 +24,28 @@ beforeEach(() => {
 });
 
 describe("студент", () => {
-  it("без сессии в шапке «Гость»", async () => {
+  it("без сессии — «Откройте практику из курса в СДО»", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("", { status: 401 })),
     );
     renderAt("/practice/1");
-    expect(await screen.findByTitle("Гость")).toBeTruthy();
-    expect(screen.getByText("Откройте практику из курса в СДО")).toBeTruthy();
+    expect(
+      await screen.findByText("Откройте практику из курса в СДО"),
+    ).toBeTruthy();
+  });
+});
+
+describe("во фрейме Moodle", () => {
+  it("заголовок практики не дублируется: его показывает Moodle", async () => {
+    vi.spyOn(window, "top", "get").mockReturnValue({} as Window);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 401 })),
+    );
+    renderAt("/practice/1");
+    await screen.findByText("Откройте практику из курса в СДО");
+    expect(document.querySelector("main.content.embedded")).toBeTruthy();
+    vi.restoreAllMocks();
   });
 });

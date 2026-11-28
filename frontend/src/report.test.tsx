@@ -182,7 +182,6 @@ describe("отчёт на живом API", () => {
     const summary = screen.getByTestId("summary").textContent;
     expect(summary).toContain("3 работ");
     expect(summary).toContain("1 с флагами");
-    expect((await screen.findByTitle("Орлова Полина")).textContent).toBe("ОП");
     await userEvent.click(screen.getByLabelText("только с флагами"));
     const rows = screen.getAllByTestId("student-row");
     expect(rows).toHaveLength(1);
@@ -371,18 +370,19 @@ describe("ревью R14", () => {
     };
   };
 
-  it("крошки отчёта и работы — курс из API, не из демо", async () => {
+  it("без своей копии шапки СДО: её рисует Moodle", async () => {
     renderAt("/teacher/practice/1/report");
     await screen.findAllByTestId("student-row");
-    expect(screen.getAllByText("Информатика (демо)").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Дистанционное обучение РТУ МИРЭА")).toBeNull();
     expect(screen.queryByText(/Алгоритмы и структуры данных/)).toBeNull();
   });
 
-  it("крошки работы — курс из API", async () => {
+  it("с экрана работы — путь назад в отчёт", async () => {
     renderAt("/teacher/practice/1/student/1/task/2?group=5");
     await heading();
-    expect(screen.getAllByText("Информатика (демо)").length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Алгоритмы и структуры данных/)).toBeNull();
+    expect(
+      screen.getAllByRole("link", { name: "Отчёт" }).length,
+    ).toBeGreaterThan(0);
   });
 
   it("ручной балл задачи — в ячейке отчёта с ✎ и в поле работы", async () => {

@@ -24,8 +24,6 @@
   --fs-h2: 22px;             /* «Состояние ответа», 700 */
 
   --radius: 8px;             /* карточки, кнопки, поля */
-  --navbar-h: 61px;
-  --drawer-w: 285px;
   --btn-pad: 6px 12px;
   --input-h: 36px;
 }

@@ -122,12 +122,11 @@ beforeEach(() => {
 });
 
 describe("урок студента на API", () => {
-  it("показывает «решено / всего» и шапку из ответа", async () => {
+  it("показывает «решено / всего» из ответа", async () => {
     renderAt("/practice/7");
     const total = await screen.findByText("/ 3");
     expect(total.parentElement?.textContent).toBe("1 / 3");
     expect(screen.getByText("33%")).toBeTruthy();
-    expect(screen.getByText("Алгоритмы и структуры данных")).toBeTruthy();
     expect(screen.getByText("✓ Решено")).toBeTruthy(); // балла до публикации нет
     expect(screen.getByText("Ожидает проверки")).toBeTruthy();
     expect(screen.getByText("Не начато")).toBeTruthy();

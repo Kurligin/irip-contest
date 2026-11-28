@@ -13,9 +13,9 @@ import {
   WAITING,
   type HistoryItem,
 } from "../api/student";
-import { SdoLayout } from "../SdoLayout";
+import { Layout } from "../Layout";
 import { useLoad } from "../useLoad";
-import { LoadFailed, practiceCrumbs } from "./StudentLesson";
+import { LoadFailed } from "./StudentLesson";
 
 /** 1000 → «1 секунда», 2000 → «2 секунды», 500 → «0,5 секунды» */
 function seconds(ms: number) {
@@ -87,15 +87,7 @@ export function StudentTask() {
   }
 
   return (
-    <SdoLayout
-      title={task.title}
-      practiceTo={home}
-      crumbs={[
-        ...practiceCrumbs(practice.course),
-        { label: practice.title, to: home },
-        { label: `Задача ${n}` },
-      ]}
-    >
+    <Layout title={task.title}>
       <Link className="back" to={home}>
         ← К уроку «{practice.title.replace(/^🧩 /, "")}»
       </Link>
@@ -256,6 +248,6 @@ export function StudentTask() {
           </Link>
         )}
       </div>
-    </SdoLayout>
+    </Layout>
   );
 }
