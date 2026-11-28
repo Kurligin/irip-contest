@@ -657,6 +657,8 @@ class TaskResult(BaseModel):
     findings: list[Any]
     similar_to: list[Any]
     only_examples: bool  # all examples pass, every hidden test fails
+    reasons: list[Any]  # AI signs, each {text, ref?}: a list, not a joined string
+    supported: bool | None  # False: the language is not analysed; None: no analysis
 
 
 class ReportRow(BaseModel):
@@ -714,6 +716,8 @@ def _task_result(
         only_examples=only_examples(
             [(r.test.kind, r.verdict) for r in runs if r.test.valid]
         ),
+        reasons=list(analysis.reasons) if analysis else [],
+        supported=analysis.supported if analysis else None,
     )
 
 
@@ -809,6 +813,7 @@ class SubmissionOut(BaseModel):
     findings: list[Any]
     reasons: list[Any]
     similar_to: list[Any]
+    supported: bool | None  # False: the language is not analysed; None: no analysis
 
 
 @router.get("/submissions/{submission_id}")
@@ -848,6 +853,7 @@ def get_submission(
         findings=list(analysis.findings) if analysis else [],
         reasons=list(analysis.reasons) if analysis else [],
         similar_to=list(analysis.similar_to) if analysis else [],
+        supported=analysis.supported if analysis else None,
     )
 
 

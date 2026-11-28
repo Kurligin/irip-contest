@@ -163,7 +163,8 @@ def test_batch_writes_prelim_scores(session: Session) -> None:
     assert ga.prelim_score == 3.5
     assert gb.task_scores == {str(t1.id): 0.0, str(t2.id): 3.0}
     assert gb.prelim_score == 3.0
-    assert ga.prelim_comment == ""
+    assert ga.prelim_comment == "Засчитано всё, кроме 2 (тесты 1 из 2)."
+    assert gb.prelim_comment == "Засчитано всё, кроме 1 (тесты 0 из 2)."
     assert {s.status for s in session.scalars(select(Submission))} == {"judged"}
     verdicts = [r.verdict for r in session.scalars(select(TestRun))]
     assert sorted(verdicts) == ["OK"] * 5 + ["WA"] * 3
@@ -437,3 +438,104 @@ def test_invalidated_task_is_rerun(session: Session) -> None:
     assert again.calls == 1
     assert [r.verdict for r in sub.runs] == ["OK", "OK"]
     assert _grade(session, a, practice).prelim_score == 2.0
+
+
+def test_worker_loop_passes_the_analyzer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import contextlib
+
+    from app import queue
+    from app.analysis.analyze import Analyzer
+
+    seen = []
+
+    async def first_poll(session: object, sandbox: object, analyze: object = None):
+        seen.append(analyze)
+        raise asyncio.CancelledError  # stop the endless loop after one poll
+
+    monkeypatch.setattr(queue, "run_once", first_poll)
+    monkeypatch.setattr(queue, "requeue_interrupted", lambda session: None)
+    monkeypatch.setattr(queue, "SessionLocal", lambda: contextlib.nullcontext())
+    monkeypatch.setattr(queue, "get_sandbox", lambda settings: FakeSandbox())
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(queue._loop())
+    assert isinstance(seen[0], Analyzer)
+
+
+def test_batch_with_the_analyzer_writes_analyses(session: Session) -> None:
+    from app.analysis.analyze import Analyzer
+    from app.models import Analysis
+
+    practice, group = _practice(session, (5.0,))
+    task = practice.tasks[0]
+    users = [_student(session, group, n) for n in (1, 2)]
+    subs = [_submit(session, user, task, "OK OK") for user in users]
+    batch = schedule_batch(session, practice.id, group.id, None)
+    asyncio.run(process_batch(session, FakeSandbox(), batch, Analyzer()))
+    session.flush()
+    analyses = [session.get(Analysis, sub.id) for sub in subs]
+    assert all(a is not None for a in analyses)
+    # the two identical works find each other
+    assert [a.similar_to[0]["submission_id"] for a in analyses] == [
+        subs[1].id,
+        subs[0].id,
+    ]
+
+
+def test_db_error_in_one_analysis_keeps_the_batch(session: Session) -> None:
+    from app.analysis.analyze import Analyzer
+    from app.models import Analysis
+
+    practice, group = _practice(session, (5.0,))
+    task = practice.tasks[0]
+    users = [_student(session, group, n) for n in (1, 2)]
+    subs = [_submit(session, user, task, "OK OK") for user in users]
+    good = Analyzer()
+
+    async def analyze(session: Session, sub: Submission) -> None:
+        if sub.id == subs[0].id:
+            # a row of a missing submission: the flush fails on the foreign key
+            session.add(Analysis(submission_id=10**6))
+            session.flush()
+        await good(session, sub)
+
+    batch = schedule_batch(session, practice.id, group.id, None)
+    batch.scheduled_at = datetime.now(UTC) - timedelta(minutes=1)
+    session.commit()
+    assert asyncio.run(run_once(session, FakeSandbox(), analyze))
+    assert batch.status == "done"
+    assert all(_grade(session, u, practice).task_scores for u in users)
+    assert session.get(Analysis, subs[0].id) is None
+    assert session.get(Analysis, subs[1].id) is not None
+
+
+def test_failed_batch_is_marked_failed_not_left_running(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import queue
+    from app.models import Analysis
+
+    practice, group = _practice(session, (5.0,))
+
+    async def broken(session: Session, *args: object) -> None:
+        session.add(Analysis(submission_id=10**6))
+        session.flush()
+
+    monkeypatch.setattr(queue, "process_batch", broken)
+    batch = schedule_batch(session, practice.id, group.id, None)
+    batch.scheduled_at = datetime.now(UTC) - timedelta(minutes=1)
+    session.commit()
+    assert asyncio.run(run_once(session, FakeSandbox()))
+    assert batch.status == "failed"
+    assert "IntegrityError" in batch.error
+
+
+def test_draft_comment_names_tasks_not_counted(session: Session) -> None:
+    practice, group = _practice(session, (5.0, 5.0, 5.0))
+    first, second, third = practice.tasks
+    user = _student(session, group, 1)
+    _submit(session, user, first, "OK OK")
+    _submit(session, user, second, "OK WA")
+    _run(session, FakeSandbox(), practice, group)
+    assert _grade(session, user, practice).prelim_comment == (
+        "Засчитано всё, кроме 2 (тесты 1 из 2), 3 (не сдана)."
+    )

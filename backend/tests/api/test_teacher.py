@@ -491,6 +491,8 @@ def test_report_filter_flagged(
         "findings": None,
         "similar_to": [],
         "only_examples": False,
+        "reasons": [],
+        "supported": True,
     }
     absent = full["rows"][2]["tasks"][0]
     assert absent["submission_id"] is None and absent["total"] == 0
@@ -521,6 +523,25 @@ def test_report_marks_only_examples(
     assert tasks["Орлова"]["only_examples"] is True
     assert tasks["Петров"]["only_examples"] is False
     assert report["summary"] == {"works": 2, "flagged": 1}
+
+
+def test_report_gives_reasons_as_a_list_and_support(
+    client: TestClient, world: World, session: Session
+) -> None:
+    # a list, so the screen does not cut "Стиль: докстринги, аннотации типов" at commas
+    reasons = [{"text": "Стиль: докстринги, аннотации типов"}]
+    session.add(Analysis(submission_id=world.sub.id, ai_level="none", reasons=reasons))
+    session.add(Analysis(submission_id=world.other_sub.id, supported=False))
+    session.commit()
+    login(client, world.teacher)
+    url = f"/api/teacher/practices/{world.practice.id}/groups/{world.group.id}/report"
+    tasks = {r["user"]["name"]: r["tasks"][0] for r in client.get(url).json()["rows"]}
+    assert tasks["Орлова"]["reasons"] == reasons
+    assert tasks["Орлова"]["supported"] is True
+    assert tasks["Петров"]["supported"] is False
+    assert tasks["Яковлев"]["supported"] is None  # nothing sent, nothing analysed
+    detail = client.get(f"/api/teacher/submissions/{world.other_sub.id}").json()
+    assert detail["supported"] is False
 
 
 def test_submission_detail(client: TestClient, world: World) -> None:
