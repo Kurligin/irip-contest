@@ -1,31 +1,62 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import {
   Link,
   useNavigate,
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { getReport } from "../data";
-import type { Student } from "../demo/types";
+import {
+  currentTotal,
+  errorText,
+  getReport,
+  hasFlags,
+  lastRun,
+  publish,
+  runNow,
+  saveGrade,
+  type PublishApi,
+  type ReportStudent,
+  type RunApi,
+} from "../api/report";
 import { useLoad } from "../useLoad";
 import { TeacherLayout } from "./TeacherLayout";
 import { workPath } from "./TeacherWork";
 
-const flagged = (s: Student) => s.flags.some((f) => f.length > 0);
-const sum = (s: Student) => s.scores.reduce<number>((a, b) => a + (b ?? 0), 0);
+const RUN: Record<RunApi["status"], [string, string]> = {
+  queued: ["chip warn", "В очереди"],
+  running: ["chip warn", "Идёт проверка"],
+  done: ["chip ok", "Проверено"],
+  failed: ["chip bad", "Прогон не удался"],
+};
 
 type EditProps = {
-  student: Student;
+  student: ReportStudent;
+  id: string;
   max: number;
   colSpan: number;
-  onSave: (total: number, comment: string, locked: boolean) => void;
+  onSaved: (edit: Partial<ReportStudent>) => void;
   onCancel: () => void;
 };
 
-function EditRow({ student, max, colSpan, onSave, onCancel }: EditProps) {
-  const [total, setTotal] = useState(String(student.total ?? sum(student)));
+function EditRow({ student, id, max, colSpan, onSaved, onCancel }: EditProps) {
+  const [total, setTotal] = useState(String(currentTotal(student)));
   const [comment, setComment] = useState(student.comment);
   const [locked, setLocked] = useState(student.locked);
+  const [error, setError] = useState("");
+  const save = () => {
+    const score = Math.min(max, Math.max(0, Number(total) || 0));
+    // выставленное очно не перезаписываем баллом отсюда
+    const body = { final_comment: comment, locked_in_person: locked };
+    saveGrade(student.id, id, locked ? body : { ...body, final_score: score })
+      .then((g) =>
+        onSaved({
+          total: g.final_score ?? undefined,
+          comment: g.final_comment ?? "",
+          locked: g.locked_in_person,
+        }),
+      )
+      .catch((e) => setError(errorText(e)));
+  };
   return (
     <tr className="edit-row">
       <td colSpan={colSpan}>
@@ -37,6 +68,7 @@ function EditRow({ student, max, colSpan, onSave, onCancel }: EditProps) {
               min={0}
               max={max}
               value={total}
+              disabled={locked}
               onChange={(e) => setTotal(e.target.value)}
             />{" "}
             <span className="muted">/ {max}</span>
@@ -59,21 +91,13 @@ function EditRow({ student, max, colSpan, onSave, onCancel }: EditProps) {
               />{" "}
               Выставлено очно
             </label>
-            <button
-              className="btn"
-              onClick={() =>
-                onSave(
-                  Math.min(max, Math.max(0, Number(total) || 0)),
-                  comment,
-                  locked,
-                )
-              }
-            >
+            <button className="btn" onClick={save}>
               Сохранить
             </button>
             <button className="btn secondary" onClick={onCancel}>
               Отмена
             </button>
+            {error && <span className="bad-text">{error}</span>}
           </div>
         </div>
       </td>
@@ -84,43 +108,109 @@ function EditRow({ student, max, colSpan, onSave, onCancel }: EditProps) {
 export function TeacherReport() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const data = useLoad(() => getReport(id), [id]);
-  const [edits, setEdits] = useState<Record<number, Partial<Student>>>({});
-  const [query] = useSearchParams();
+  const [query, setQuery] = useSearchParams();
+  const groupId = Number(query.get("group")) || undefined;
+  const [reload, setReload] = useState(0);
+  const data = useLoad(
+    () => getReport(id, groupId).catch(errorText),
+    [id, groupId, reload],
+  );
+  const [edits, setEdits] = useState<Record<number, Partial<ReportStudent>>>(
+    {},
+  );
   const [onlyFlags, setOnlyFlags] = useState(query.get("flagged") === "1");
   const [editing, setEditing] = useState<number | null>(null);
-  if (!data) return null;
+  const [run, setRun] = useState<RunApi | null>(null);
+  const [sent, setSent] = useState<PublishApi | null>(null);
+  const [error, setError] = useState("");
+  const gid = typeof data === "object" ? data?.group?.group_id : undefined;
 
-  const { practice, tasks } = data;
+  useEffect(() => {
+    setRun(null);
+    if (gid) lastRun(id, gid).then(setRun, () => undefined);
+  }, [id, gid]);
+
+  const busy = run?.status === "queued" || run?.status === "running";
+  useEffect(() => {
+    if (!busy || !gid) return;
+    // shortcut: опрос раз в 5 с, пока прогон идёт; потом — свежий отчёт
+    const timer = setTimeout(
+      () =>
+        lastRun(id, gid).then(
+          (r) => {
+            setRun(r);
+            if (r?.status === "done") setReload((n) => n + 1);
+          },
+          () => undefined,
+        ),
+      5000,
+    );
+    return () => clearTimeout(timer);
+  }, [id, gid, run, busy]);
+
+  if (data === null) return null;
+  if (typeof data === "string") return <p className="muted">{data}</p>;
+
+  const { practice, tasks, summary } = data;
   const students = data.students.map((s) => ({ ...s, ...edits[s.id] }));
   const max = tasks.reduce((a, t) => a + t.maxScore, 0);
-  const works = students.reduce(
-    (a, s) => a + s.scores.filter((x) => x !== null).length,
-    0,
-  );
-  const flags = students.filter(flagged).length;
-  const locked = students.filter((s) => s.locked).length;
-  const workUrl = (s: Student, n: number) => workPath(id, s.id, n, onlyFlags);
-  const shown = onlyFlags ? students.filter(flagged) : students;
+  const workUrl = (s: ReportStudent, n: number) =>
+    workPath(id, s.id, n, onlyFlags, gid);
+  const shown = onlyFlags ? students.filter(hasFlags) : students;
   const cols = tasks.length + 3;
+  const act = (call: Promise<void>) => {
+    setError("");
+    call.catch((e) => setError(errorText(e)));
+  };
 
   return (
     <TeacherLayout practice={practice} id={id}>
       <div className="row" style={{ marginBottom: 10 }}>
-        <select style={{ width: 170 }} aria-label="Группа">
-          <option>ИКБО-01-26</option>
-          <option>ИКБО-02-26</option>
-          <option>ИКБО-03-26</option>
+        <select
+          style={{ width: 170 }}
+          aria-label="Группа"
+          value={gid ?? ""}
+          onChange={(e) => {
+            query.set("group", e.target.value);
+            setQuery(query);
+            setSent(null);
+          }}
+        >
+          {data.groups.map((g) => (
+            <option value={g.group_id} key={g.group_id}>
+              {g.name}
+            </option>
+          ))}
         </select>
-        <span style={{ fontSize: 17 }}>
-          <b>{students.length} студентов</b> · {works} работ ·{" "}
-          <b style={{ color: "var(--danger)" }}>{flags} с флагами</b>
+        <span style={{ fontSize: 17 }} data-testid="summary">
+          <b>{students.length} студентов</b> · {summary.works} работ ·{" "}
+          <b style={{ color: "var(--danger)" }}>{summary.flagged} с флагами</b>
         </span>
         <span className="spacer"></span>
-        <span className="chip ok">
-          Отправлено: {students.length - locked}, пропущено очных: {locked}
-        </span>
-        <button className="btn lg">Выставить в журнал</button>
+        {run && (
+          <span className={RUN[run.status][0]}>{RUN[run.status][1]}</span>
+        )}
+        <button
+          className="btn secondary"
+          disabled={!gid || busy}
+          onClick={() => act(runNow(id, gid!).then(setRun))}
+        >
+          ▶ Запустить сейчас
+        </button>
+        {error && <span className="bad-text">{error}</span>}
+        {sent && (
+          <span className="chip ok">
+            Отправлено: {sent.sent}, пропущено очных: {sent.skipped_locked}
+            {sent.failed > 0 && `, не отправлено: ${sent.failed}`}
+          </span>
+        )}
+        <button
+          className="btn lg"
+          disabled={!gid}
+          onClick={() => act(publish(id, gid!).then(setSent))}
+        >
+          Выставить в журнал
+        </button>
       </div>
       <div className="row small muted" style={{ marginBottom: 10, gap: 18 }}>
         <label className="check" style={{ fontSize: 15, color: "var(--fg)" }}>
@@ -172,7 +262,7 @@ export function TeacherReport() {
                   >
                     <td className="nowrap">{s.name}</td>
                     {s.scores.map((score, i) =>
-                      score === null ? (
+                      s.submissions[i] === null ? (
                         <td className="cell muted" key={i}>
                           —
                         </td>
@@ -186,7 +276,7 @@ export function TeacherReport() {
                           }
                           onClick={() => navigate(workUrl(s, i + 1))}
                         >
-                          <Link to={workUrl(s, i + 1)}>{score}</Link>
+                          <Link to={workUrl(s, i + 1)}>{score ?? "…"}</Link>
                           {s.flags[i].map((f, j) => (
                             <span
                               className={`dot ${f.kind}`}
@@ -203,7 +293,7 @@ export function TeacherReport() {
                       onClick={open}
                       data-testid="total"
                     >
-                      <b>{s.total ?? sum(s)}</b>{" "}
+                      <b>{currentTotal(s)}</b>{" "}
                       <span className="muted">/ {max}</span>
                       {s.locked && " 🔒"}
                       {s.total !== undefined && (
@@ -242,14 +332,12 @@ export function TeacherReport() {
                   {editing === s.id && (
                     <EditRow
                       student={s}
+                      id={id}
                       max={max}
                       colSpan={cols}
                       onCancel={() => setEditing(null)}
-                      onSave={(total, comment, isLocked) => {
-                        setEdits({
-                          ...edits,
-                          [s.id]: { total, comment, locked: isLocked },
-                        });
+                      onSaved={(edit) => {
+                        setEdits({ ...edits, [s.id]: edit });
                         setEditing(null);
                       }}
                     />
