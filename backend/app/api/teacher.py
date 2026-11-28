@@ -19,7 +19,12 @@ from app.analysis.constructs import CATALOG
 from app.api.deps import current_user, require_teacher
 from app.config import get_settings
 from app.db import SessionLocal, get_session
-from app.judging.grade import pick_counted, primary_groups, snapshot_for_publish
+from app.judging.grade import (
+    effective_task_score,
+    pick_counted,
+    primary_groups,
+    snapshot_for_publish,
+)
 from app.judging.judge import invalidate_task_runs
 from app.judging.testgen import (
     GEN_KINDS,
@@ -644,7 +649,8 @@ class TaskResult(BaseModel):
     passed: int
     total: int
     failed_labels: list[str]
-    score: float | None
+    score: float | None  # by the run
+    manual_score: float | None  # set by the teacher, wins over score
     late: bool
     ai_level: str | None
     findings: list[Any]
@@ -691,6 +697,9 @@ def _task_result(
         total=len(runs),
         failed_labels=[r.test.label for r in runs if r.verdict != "OK"],
         score=(grade.task_scores or {}).get(str(task.id)) if grade else None,
+        manual_score=(
+            (grade.manual_task_scores or {}).get(str(task.id)) if grade else None
+        ),
         # by the current deadline: sub.late is only rewritten by a run
         late=sub is not None and deadline is not None and sub.created_at > deadline,
         ai_level=analysis.ai_level if analysis else None,
@@ -838,6 +847,8 @@ def get_submission(
 
 class GradeIn(BaseModel):
     final_score: float | None = Field(None, ge=0)
+    # {task_id: score}; null drops the teacher's score of the task
+    task_scores: dict[int, float | None] = {}
     final_comment: str | None = None
     locked_in_person: bool = False
 
@@ -851,6 +862,7 @@ class GradeOut(BaseModel):
     prelim_comment: str | None
     final_score: float | None
     final_comment: str | None
+    manual_task_scores: dict[str, float]
     locked_in_person: bool
     published_at: datetime | None
 
@@ -873,11 +885,33 @@ def put_grade(
     total = sum(t.max_score for t in practice.tasks)
     if body.final_score is not None and body.final_score > total:
         raise HTTPException(422, f"Балл больше максимума практики ({total:g})")
+    tasks = {t.id: t for t in practice.tasks}
+    for task_id, score in body.task_scores.items():
+        if task_id not in tasks:
+            raise HTTPException(422, "Задача не из этой практики")
+        top = tasks[task_id].max_score
+        if score is not None and not 0 <= score <= top:
+            raise HTTPException(422, f"Балл задачи вне диапазона 0–{top:g}")
     grade = session.scalars(
         select(Grade).where(Grade.user_id == user_id, Grade.practice_id == practice.id)
     ).first() or Grade(user_id=user_id, practice_id=practice.id)
-    for key, value in body.model_dump(exclude_unset=True).items():
+    sent = body.model_dump(exclude_unset=True, exclude={"task_scores"})
+    for key, value in sent.items():
         setattr(grade, key, value)
+    manual = dict(grade.manual_task_scores or {})
+    for task_id, score in body.task_scores.items():
+        if score is None:
+            manual.pop(str(task_id), None)
+        else:
+            manual[str(task_id)] = score
+    grade.manual_task_scores = manual
+    # the total follows the tasks unless the teacher typed it in this request
+    if sent.get("final_score") is None and (body.task_scores or "final_score" in sent):
+        grade.final_score = (
+            round(sum(effective_task_score(grade, t) or 0.0 for t in tasks), 2)
+            if manual
+            else None
+        )
     session.add(grade)
     session.commit()
     return GradeOut.model_validate(grade)
