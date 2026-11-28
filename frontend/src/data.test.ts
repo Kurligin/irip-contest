@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cellWork, parseAiFlag } from "./data";
-import { students } from "./demo/students";
-import { tasks } from "./demo/practice";
+import { parseAiFlag } from "./data";
 
 describe("флаг подозрения на ИИ", () => {
   it("уровень и причины в скобках", () => {
@@ -21,16 +19,5 @@ describe("флаг подозрения на ИИ", () => {
 
   it("другой флаг — не ИИ", () => {
     expect(parseAiFlag("Нарушено правило: heapq")).toBeNull();
-  });
-
-  it("причины работы берутся из флага, а не из нарушенных правил", () => {
-    const nikitin = students.find((s) => s.name === "Никитин Павел")!;
-    const work = cellWork(nikitin, tasks[4])!;
-    expect(work.ai).toEqual({
-      level: "сильное",
-      reasons: [{ text: "Скрытые символы" }],
-    });
-    const rules = cellWork(nikitin, tasks[3])!;
-    expect(rules.ai).toEqual({ level: null, reasons: [] });
   });
 });

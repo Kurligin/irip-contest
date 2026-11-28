@@ -187,6 +187,7 @@ def endpoints(w: World) -> list[tuple[str, str]]:
         ("PUT", f"/api/teacher/tasks/{t}"),
         ("DELETE", f"/api/teacher/tasks/{t}"),
         ("GET", f"/api/teacher/tasks/{t}/tests"),
+        ("GET", f"/api/teacher/tests/{w.task.tests[0].id}"),
         ("PUT", f"/api/teacher/tasks/{t}/tests"),
         ("POST", f"/api/teacher/tasks/{t}/tests/generate"),
         ("POST", f"/api/teacher/tasks/{t}/reference/generate"),
@@ -484,6 +485,7 @@ def test_report_filter_flagged(
         "total": 2,
         "failed_labels": ["свой"],
         "score": 2.5,
+        "manual_score": None,
         "late": False,
         "ai_level": "strong",
         "findings": None,
@@ -881,3 +883,151 @@ def test_run_now_twice_returns_the_same_run(client: TestClient, world: World) ->
     url = f"/api/teacher/practices/{world.practice.id}/groups/{world.group.id}/run"
     first = client.post(url).json()["id"]
     assert client.post(url).json()["id"] == first
+
+
+def test_practice_has_course_and_rule_catalog(client: TestClient, world: World) -> None:
+    login(client, world.teacher)
+    body = client.get(f"/api/teacher/practices/{world.practice.id}").json()
+    assert body["course"] == "Алгоритмы"
+    assert body["rule_catalog"]["recursion"] == "рекурсия"
+
+
+def test_long_test_is_truncated_in_list_and_full_by_id(
+    client: TestClient, world: World, session: Session
+) -> None:
+    killer = "1" * 5000
+    world.task.tests[2].input = killer
+    session.commit()
+    login(client, world.teacher)
+    tests = client.get(f"/api/teacher/tasks/{world.task.id}/tests").json()
+    short, long = tests[0], tests[2]
+    assert short["truncated"] is False and short["input"] == "1 2\n"
+    assert long["truncated"] is True and long["input"] == killer[: teacher.PREVIEW]
+    assert long["input_size"] == 5000 and long["expected_size"] == 1
+    full = client.get(f"/api/teacher/tests/{long['id']}").json()
+    assert full["input"] == killer and full["expected"] == "4"
+
+
+def test_put_tests_by_id_keeps_text_left_out(
+    client: TestClient, world: World, session: Session
+) -> None:
+    killer = "1" * 5000
+    world.task.tests[2].input = killer
+    session.commit()
+    login(client, world.teacher)
+    url = f"/api/teacher/tasks/{world.task.id}/tests"
+    old = client.get(url).json()[2]
+    body = [
+        {"id": old["id"], "label": "свой", "kind": "custom"},
+        {"label": "новый", "kind": "custom", "input": "7 7\n", "expected": "14"},
+    ]
+    r = client.put(url, json=body)
+    assert r.status_code == 200
+    assert [t["position"] for t in r.json()] == [1, 2]
+    saved = session.scalars(
+        select(TestCase).where(TestCase.task_id == world.task.id)
+    ).all()
+    assert [(t.input, t.expected) for t in saved] == [
+        (killer, "4"),
+        ("7 7\n", "14"),
+    ]
+    r = client.put(url, json=[{"id": 10**6, "label": "x", "kind": "custom"}])
+    assert r.status_code == 404
+
+
+# --- manual task scores (R14 #1-2) -------------------------------------------
+
+
+def second_task(session: Session, world: World) -> Task:
+    task = Task(
+        practice=world.practice,
+        position=2,
+        title="Разность",
+        statement_md="",
+        max_score=10.0,
+    )
+    session.add(task)
+    session.commit()
+    session.refresh(world.practice)
+    return task
+
+
+def put_task_scores(
+    client: TestClient, world: World, scores: dict[int, float | None]
+) -> Any:
+    url = f"/api/teacher/grades/{world.student.id}/{world.practice.id}"
+    return client.put(url, json={"task_scores": {str(k): v for k, v in scores.items()}})
+
+
+def test_task_score_edited_twice_uses_the_last(
+    client: TestClient, world: World, session: Session
+) -> None:
+    t2 = second_task(session, world)
+    t1 = world.task.id
+    add_grade(
+        session,
+        world.student,
+        world.practice,
+        task_scores={str(t1): 5.0, str(t2.id): 10.0},
+        prelim_score=15.0,
+    )
+    login(client, world.teacher)
+    assert put_task_scores(client, world, {t1: 2}).json()["final_score"] == 12
+    r = put_task_scores(client, world, {t1: 3.5})
+    assert r.status_code == 200
+    assert r.json()["final_score"] == 13.5
+    assert r.json()["manual_task_scores"] == {str(t1): 3.5}
+    # both tasks edited, then one edit removed
+    assert put_task_scores(client, world, {t2.id: 7}).json()["final_score"] == 10.5
+    r = put_task_scores(client, world, {t1: None})
+    assert r.json()["manual_task_scores"] == {str(t2.id): 7}
+    assert r.json()["final_score"] == 12
+    # all edits removed: back to the preliminary score
+    assert put_task_scores(client, world, {t2.id: None}).json()["final_score"] is None
+
+
+def test_task_score_out_of_range_is_422(
+    client: TestClient, world: World, session: Session
+) -> None:
+    login(client, world.teacher)
+    assert put_task_scores(client, world, {world.task.id: 5.5}).status_code == 422
+    assert put_task_scores(client, world, {world.task.id: -1}).status_code == 422
+    assert put_task_scores(client, world, {999: 1}).status_code == 422
+    assert session.scalars(select(Grade)).first() is None
+
+
+def test_explicit_final_score_wins_over_task_sum(
+    client: TestClient, world: World, session: Session
+) -> None:
+    add_grade(session, world.student, world.practice, prelim_score=5.0)
+    login(client, world.teacher)
+    url = f"/api/teacher/grades/{world.student.id}/{world.practice.id}"
+    body = {"task_scores": {str(world.task.id): 2}, "final_score": 4}
+    assert client.put(url, json=body).json()["final_score"] == 4
+    # an emptied total falls back to the task sum, not to the run score
+    assert client.put(url, json={"final_score": None}).json()["final_score"] == 2
+
+
+def test_report_and_snapshot_show_manual_task_score(
+    client: TestClient, world: World, session: Session
+) -> None:
+    grade = add_grade(
+        session,
+        world.student,
+        world.practice,
+        task_scores={str(world.task.id): 5.0},
+        prelim_score=5.0,
+    )
+    login(client, world.teacher)
+    put_task_scores(client, world, {world.task.id: 3})
+    url = f"/api/teacher/practices/{world.practice.id}/groups/{world.group.id}/report"
+    row = next(
+        r for r in client.get(url).json()["rows"] if r["user"]["id"] == world.student.id
+    )
+    assert (row["tasks"][0]["score"], row["tasks"][0]["manual_score"]) == (5.0, 3)
+    with mock.patch.object(teacher, "publish_score") as sent:
+        assert publish(client, world).json()["sent"] == 1
+    assert sent.call_args.args[2] == 3
+    session.refresh(grade)
+    assert grade.published_score == 3
+    assert grade.published_details[str(world.task.id)]["score"] == 3

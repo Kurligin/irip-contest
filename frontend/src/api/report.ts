@@ -1,0 +1,392 @@
+// Отчёт преподавателя и работа студента: запросы к /api/teacher и перевод ответов в форму экранов.
+import type { CodeLine, Flag, Ref, Student, Task, Work } from "../demo/types";
+import { ApiError, api } from "./http";
+
+const BASE = "/api/teacher";
+
+// --- ответы API (backend/app/api/teacher.py) --------------------------------
+
+type TaskApi = {
+  id: number;
+  position: number;
+  title: string;
+  statement_md: string;
+  examples: { input: string; output: string }[];
+  time_limit_ms: number;
+  memory_mb: number;
+  max_score: number;
+  starred: boolean;
+  rules: Record<string, unknown>;
+};
+type PracticeApi = {
+  id: number;
+  title: string;
+  course: string;
+  tasks: TaskApi[];
+};
+export type GroupApi = { group_id: number; name: string };
+/** analysis/rules.py Finding; анализ пока не в main — поля проверяются */
+type Finding = { kind?: string; text?: string; line?: number };
+type TaskResult = {
+  task_id: number;
+  submission_id: number | null;
+  passed: number;
+  total: number;
+  /** балл прогона */
+  score: number | null;
+  /** балл, выставленный преподавателем, — главнее балла прогона */
+  manual_score: number | null;
+  late: boolean;
+  ai_level: string | null;
+  findings: unknown[];
+  similar_to: unknown[];
+};
+type ReportRow = {
+  user: { id: number; name: string };
+  tasks: TaskResult[];
+  prelim_score: number | null;
+  final_score: number | null;
+  comment: string | null;
+  locked_in_person: boolean;
+};
+type ReportApi = {
+  summary: { works: number; flagged: number };
+  rows: ReportRow[];
+};
+export type RunApi = {
+  id: number;
+  group_id: number;
+  status: "queued" | "running" | "done" | "failed";
+  error: string | null;
+};
+export type PublishApi = {
+  sent: number;
+  skipped_locked: number;
+  skipped_overridden: number;
+  failed: number;
+};
+type SubmissionApi = {
+  id: number;
+  user: { id: number; name: string };
+  task_id: number;
+  lang: string;
+  source: string;
+  created_at: string;
+  late: boolean;
+  tests: {
+    label: string;
+    position: number;
+    verdict: string | null;
+    time_ms: number | null;
+    memory_kb: number | null;
+  }[];
+  ai_level: string | null;
+  findings: unknown[];
+  reasons: unknown[];
+  similar_to: unknown[];
+};
+export type GradeBody = {
+  /** null — итог снова считается по задачам */
+  final_score?: number | null;
+  /** id задачи → ручной балл, null — снять ручной балл */
+  task_scores?: Record<number, number | null>;
+  final_comment: string;
+  locked_in_person: boolean;
+};
+export type GradeApi = {
+  final_score: number | null;
+  final_comment: string | null;
+  locked_in_person: boolean;
+};
+
+// --- форма экранов ----------------------------------------------------------
+
+/** строка отчёта: демо-форма Student + отправки и предварительный итог */
+export type ReportStudent = Student & {
+  /** id засчитанной отправки по каждой задаче, null — не сдано */
+  submissions: (number | null)[];
+  /** баллы прогона по задачам; в scores — ручной балл, если выставлен */
+  runScores: (number | null)[];
+  /** балл задачи правлен вручную */
+  manual: boolean[];
+  prelim: number | null;
+};
+
+export const NO_ACCESS = "Откройте практику из курса в СДО";
+
+export function errorText(e: unknown): string {
+  if (e instanceof ApiError)
+    return e.status === 401 || e.status === 403 ? NO_ACCESS : e.message;
+  return "Нет связи с сервером";
+}
+
+const AI_LEVEL: Record<string, string> = { strong: "сильное", weak: "слабое" };
+
+const findings = (list: unknown[]) =>
+  list.filter((f): f is Finding => typeof (f as Finding)?.text === "string");
+
+function flagsOf(r: TaskResult): Flag[] {
+  const flags: Flag[] = findings(r.findings).map((f) => ({
+    kind: f.kind === "formatting" ? "warn" : "bad",
+    title: f.text!,
+  }));
+  const level = AI_LEVEL[r.ai_level ?? ""];
+  if (level)
+    flags.push({
+      kind: r.ai_level === "strong" ? "bad" : "warn",
+      title: `Подозрение на использование ИИ: ${level}`,
+    });
+  // shortcut: форма similar_to не определена (анализ в PR соавтора) — пока без имён и процентов
+  if (r.similar_to.length)
+    flags.push({ kind: "warn", title: "Похожа на другие работы группы" });
+  if (r.late) flags.push({ kind: "late", title: "После дедлайна" });
+  return flags;
+}
+
+/** как на бэкенде (_flagged): опоздание само по себе — не флаг */
+export const hasFlags = (s: Student) =>
+  s.flags.some((fs) => fs.some((f) => f.kind !== "late"));
+
+export const sum = (s: Student) =>
+  s.scores.reduce<number>((a, b) => a + (b ?? 0), 0);
+
+export const round2 = (x: number) => Math.round(x * 100) / 100;
+
+/** итог строки: ручной, иначе предварительный, иначе сумма по задачам */
+export const currentTotal = (s: ReportStudent) =>
+  round2(s.total ?? s.prelim ?? sum(s));
+
+/** балл из поля: пусто → null, запятая как точка; вне 0…max — текст ошибки */
+export function parseScore(text: string, max: number): number | null | string {
+  const t = text.trim().replace(",", ".");
+  if (!t) return null;
+  const v = Number(t);
+  if (!Number.isFinite(v) || v < 0 || v > max)
+    return `Балл должен быть от 0 до ${max}`;
+  return round2(v);
+}
+
+const toStudent = (r: ReportRow): ReportStudent => ({
+  id: r.user.id,
+  name: r.user.name,
+  scores: r.tasks.map((t) => t.manual_score ?? t.score),
+  runScores: r.tasks.map((t) => t.score),
+  manual: r.tasks.map((t) => t.manual_score !== null),
+  submissions: r.tasks.map((t) => t.submission_id),
+  flags: r.tasks.map(flagsOf),
+  locked: r.locked_in_person,
+  comment: r.comment ?? "",
+  total: r.final_score ?? undefined,
+  prelim: r.prelim_score,
+});
+
+const toTask = (t: TaskApi, i: number): Task => ({
+  n: i + 1,
+  title: t.title,
+  short: t.title,
+  star: t.starred,
+  maxScore: t.max_score,
+  timeLimit: t.time_limit_ms / 1000,
+  memoryLimit: t.memory_mb,
+  statement: t.statement_md,
+  inputFormat: "",
+  examples: t.examples,
+  forbidden: (t.rules.forbidden as string[] | undefined) ?? [],
+  method: (t.rules.required_method as string | undefined) ?? "",
+});
+
+/** раздела курса API не отдаёт — крошка раздела пустая */
+const toPractice = (p: PracticeApi, group: string) => ({
+  id: p.id,
+  title: p.title,
+  course: p.course,
+  section: "",
+  group,
+});
+
+async function loadPractice(id: string) {
+  const [p, groups] = await Promise.all([
+    api.get<PracticeApi>(`${BASE}/practices/${id}`),
+    api.get<GroupApi[]>(`${BASE}/practices/${id}/groups`),
+  ]);
+  return { p, groups };
+}
+
+async function loadGroup(
+  id: string,
+  p: PracticeApi,
+  groups: GroupApi[],
+  group: GroupApi | undefined,
+) {
+  const report = group
+    ? await api.get<ReportApi>(
+        `${BASE}/practices/${id}/groups/${group.group_id}/report`,
+      )
+    : { summary: { works: 0, flagged: 0 }, rows: [] };
+  return {
+    practice: toPractice(p, group?.name ?? ""),
+    tasks: p.tasks.map(toTask),
+    groups,
+    group,
+    summary: report.summary,
+    students: report.rows.map(toStudent),
+  };
+}
+
+/** отчёт по группе; без groupId — первая группа практики */
+export async function getReport(id: string, groupId?: number) {
+  const { p, groups } = await loadPractice(id);
+  const group = groups.find((g) => g.group_id === groupId) ?? groups[0];
+  return loadGroup(id, p, groups, group);
+}
+
+/** последний прогон группы или null */
+export async function lastRun(id: string, groupId: number) {
+  const runs = await api.get<RunApi[]>(`${BASE}/practices/${id}/runs`);
+  return runs.find((r) => r.group_id === groupId) ?? null;
+}
+
+export const publish = (id: string, groupId: number) =>
+  api.post<PublishApi>(`${BASE}/practices/${id}/groups/${groupId}/publish`);
+
+export const saveGrade = (uid: number, practiceId: string, body: GradeBody) =>
+  api.put<GradeApi>(`${BASE}/grades/${uid}/${practiceId}`, body);
+
+// --- работа студента --------------------------------------------------------
+
+const ru = (options: Intl.DateTimeFormatOptions, at: Date) =>
+  new Intl.DateTimeFormat("ru-RU", options).format(at);
+const seconds = (ms: number) => `${(ms / 1000).toLocaleString("ru-RU")} с`;
+const megabytes = (kb: number) => `${Math.round(kb / 1024)} МБ`;
+const LANG: Record<string, string> = { python: "Python 3", cpp: "C++" };
+const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
+const lineRef = (line: unknown): Ref | undefined =>
+  typeof line === "number" ? { line, label: `строка ${line}` } : undefined;
+
+function toWork(
+  sub: SubmissionApi,
+  task: Task,
+  score: number,
+  testScore: number,
+): Work {
+  const at = new Date(sub.created_at);
+  const found = findings(sub.findings);
+  const runs = sub.tests.filter((t) => t.verdict !== null);
+  const maxOf = (k: "time_ms" | "memory_kb") =>
+    Math.max(0, ...runs.map((t) => t[k] ?? 0));
+  const code: CodeLine[] = sub.source.split("\n").map((text, i) => {
+    const f = found.find((x) => x.line === i + 1);
+    if (!f) return { text };
+    return { text, hl: f.kind === "formatting" ? "warn" : "bad", note: f.text };
+  });
+  const reasons = sub.reasons.filter(
+    (r): r is { text: string; line?: number } =>
+      typeof (r as { text?: unknown })?.text === "string",
+  );
+  return {
+    studentId: sub.user.id,
+    task: task.n,
+    header: `Отправка · ${ru({ day: "numeric", month: "short" }, at)}, ${ru({ hour: "2-digit", minute: "2-digit" }, at)}${sub.late ? " · после дедлайна" : ""}`,
+    language: LANG[sub.lang] ?? sub.lang,
+    code,
+    score,
+    testScore,
+    comment: "",
+    tests: runs.map((t) => ({
+      name: t.label || `Тест ${t.position}`,
+      time: t.time_ms === null ? "—" : seconds(t.time_ms),
+      memory: t.memory_kb === null ? "—" : megabytes(t.memory_kb),
+      ok: t.verdict === "OK",
+    })),
+    maxTime: `${seconds(maxOf("time_ms"))} из ${task.timeLimit} с`,
+    maxMemory: `${megabytes(maxOf("memory_kb"))} из ${task.memoryLimit} МБ`,
+    rules: found.map((f) => ({
+      before: f.text!,
+      code: "",
+      after: "",
+      ref: lineRef(f.line),
+    })),
+    similar: [],
+    ai: {
+      level: AI_LEVEL[sub.ai_level ?? ""] ?? null,
+      reasons: reasons.map((r) => ({
+        text: capitalized(r.text),
+        ref: lineRef(r.line),
+      })),
+    },
+  };
+}
+
+const initials = (name: string) => {
+  const [last, first] = name.split(" ");
+  return first ? `${last} ${first[0]}.` : last;
+};
+
+/** работа студента по задаче и соседи по порядку отчёта (с фильтром флагов — только среди них) */
+export async function getWork(
+  id: string,
+  uid: number,
+  n: number,
+  flaggedOnly: boolean,
+  groupId?: number,
+) {
+  const { p, groups } = await loadPractice(id);
+  const tried = groups.filter((g) => !groupId || g.group_id === groupId);
+  for (const group of tried) {
+    const data = await loadGroup(id, p, groups, group);
+    const student = data.students.find((s) => s.id === uid);
+    const task = data.tasks.find((t) => t.n === n);
+    if (!student) continue;
+    if (!task) return undefined;
+    const sid = student.submissions[n - 1];
+    const sub = sid
+      ? await api.get<SubmissionApi>(`${BASE}/submissions/${sid}`)
+      : null;
+    const order = flaggedOnly ? data.students.filter(hasFlags) : data.students;
+    const at = order.indexOf(student);
+    const cells = data.students.flatMap((s) =>
+      data.tasks.map((t) => ({
+        s,
+        n: t.n,
+        flagged: s.flags[t.n - 1].some((f) => f.kind !== "late"),
+      })),
+    );
+    const here = cells.findIndex((c) => c.s === student && c.n === n);
+    const next = cells.slice(here + 1).find((c) => c.flagged);
+    return {
+      ...data,
+      group: group.group_id,
+      student,
+      task,
+      taskId: p.tasks[n - 1].id,
+      work:
+        sub &&
+        toWork(
+          sub,
+          task,
+          student.scores[n - 1] ?? 0,
+          student.runScores[n - 1] ?? 0,
+        ),
+      prev: at > 0 ? order[at - 1] : undefined,
+      next: at >= 0 ? order[at + 1] : undefined,
+      nextFlagged: next && {
+        uid: next.s.id,
+        n: next.n,
+        label: initials(next.s.name),
+      },
+    };
+  }
+  return undefined;
+}
+
+/** старый адрес work/:sid: студент и номер задачи по отправке */
+export async function locateSubmission(id: string, sid: string) {
+  const [p, sub] = await Promise.all([
+    api.get<PracticeApi>(`${BASE}/practices/${id}`),
+    api.get<SubmissionApi>(`${BASE}/submissions/${sid}`),
+  ]);
+  return {
+    uid: sub.user.id,
+    n: p.tasks.findIndex((t) => t.id === sub.task_id) + 1,
+  };
+}

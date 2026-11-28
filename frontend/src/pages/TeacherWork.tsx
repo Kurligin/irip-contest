@@ -1,5 +1,13 @@
+import { useState, type ReactNode } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
-import { getWork } from "../data";
+import {
+  errorText,
+  getWork,
+  locateSubmission,
+  parseScore,
+  saveGrade,
+  type ReportStudent,
+} from "../api/report";
 import type { Ref } from "../demo/types";
 import { useLoad } from "../useLoad";
 import { TeacherLayout } from "./TeacherLayout";
@@ -9,32 +17,134 @@ const LineRef = ({ to }: { to: Ref }) => (
 );
 
 /** адрес работы студента по задаче; flagged — открыто из отчёта с фильтром «только с флагами» */
-export const workPath = (
+export function workPath(
   id: string,
   uid: number,
   n: number,
   flagged: boolean,
-) =>
-  `/teacher/practice/${id}/student/${uid}/task/${n}${flagged ? "?flagged=1" : ""}`;
+  group?: number,
+) {
+  const query = new URLSearchParams();
+  if (flagged) query.set("flagged", "1");
+  if (group) query.set("group", String(group));
+  const tail = query.size ? `?${query}` : "";
+  return `/teacher/practice/${id}/student/${uid}/task/${n}${tail}`;
+}
 
-/** старый адрес work/:sid */
+/** адрес work/:sid — по id отправки */
 export function WorkRedirect() {
   const { id = "", sid = "" } = useParams();
-  return <Navigate to={workPath(id, Number(sid), 1, false)} replace />;
+  const at = useLoad(
+    () => locateSubmission(id, sid).catch(errorText),
+    [id, sid],
+  );
+  if (at === null) return null;
+  if (typeof at === "string") return <p className="muted">{at}</p>;
+  return <Navigate to={workPath(id, at.uid, at.n, false)} replace />;
+}
+
+type GradeProps = {
+  id: string;
+  student: ReportStudent;
+  taskId: number;
+  taskScore: number;
+  maxScore: number;
+  testScore: number;
+  children?: ReactNode;
+};
+
+/** ручной балл задачи хранит сервер и сам пересчитывает итог; комментарий — на всю практику */
+function GradeForm({
+  id,
+  student,
+  taskId,
+  taskScore,
+  maxScore,
+  testScore,
+  children,
+}: GradeProps) {
+  const [score, setScore] = useState(String(taskScore));
+  const [comment, setComment] = useState(student.comment);
+  const [locked, setLocked] = useState(student.locked);
+  const [status, setStatus] = useState("");
+  const save = () => {
+    // пустое поле — снять ручной балл, вернуть балл по тестам
+    const value = parseScore(score, maxScore);
+    if (typeof value === "string") return setStatus(value);
+    // выставленное очно не перезаписываем баллом отсюда
+    const body = { final_comment: comment, locked_in_person: locked };
+    setStatus("");
+    saveGrade(
+      student.id,
+      id,
+      locked ? body : { ...body, task_scores: { [taskId]: value } },
+    )
+      .then(() => setStatus("Сохранено"))
+      .catch((e) => setStatus(errorText(e)));
+  };
+  return (
+    <>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <input
+          type="text"
+          inputMode="decimal"
+          aria-label="Балл задачи"
+          value={score}
+          disabled={locked}
+          onChange={(e) => setScore(e.target.value)}
+          style={{ width: 90 }}
+        />
+        <span className="muted">
+          из {maxScore} · по тестам: {testScore}
+        </span>
+      </div>
+      <label className="field">
+        <span>Комментарий студенту</span>
+        <textarea
+          rows={3}
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+        />
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={locked}
+          onChange={(e) => setLocked(e.target.checked)}
+        />
+        🔒 Выставлено очно
+      </label>
+      <div className="row" style={{ marginTop: 14 }}>
+        <button className="btn lg" onClick={save}>
+          Сохранить
+        </button>
+        {status && <span className="small">{status}</span>}
+        {children}
+      </div>
+    </>
+  );
 }
 
 export function TeacherWork() {
   const { id = "", uid = "", n = "" } = useParams();
-  const flagged = useSearchParams()[0].get("flagged") === "1";
+  const [query] = useSearchParams();
+  const flagged = query.get("flagged") === "1";
+  const groupId = Number(query.get("group")) || undefined;
   const data = useLoad(
-    () => getWork(id, Number(uid), Number(n), flagged),
-    [id, uid, n, flagged],
+    () =>
+      getWork(id, Number(uid), Number(n), flagged, groupId).catch(errorText),
+    [id, uid, n, flagged, groupId],
   );
-  if (!data) return null;
+  if (data === null) return null;
+  if (typeof data === "string") return <p className="muted">{data}</p>;
+  if (data === undefined) return <p className="muted">Работа не найдена</p>;
   const { practice, tasks, work, student, task, prev, next, nextFlagged } =
     data;
-  const report = `/teacher/practice/${id}/report${flagged ? "?flagged=1" : ""}`;
-  const to = (uid: number, n: number) => workPath(id, uid, n, flagged);
+  const to = (uid: number, n: number) =>
+    workPath(id, uid, n, flagged, data.group);
+  const back = new URLSearchParams({ group: String(data.group) });
+  if (flagged) back.set("flagged", "1");
+  const report = `/teacher/practice/${id}/report?${back}`;
 
   return (
     <TeacherLayout
@@ -52,13 +162,16 @@ export function TeacherWork() {
             const score = student.scores[t.n - 1];
             const label = (
               <>
-                {t.n}. {t.short} <b>{score ?? "—"}</b>
+                {t.n}. {t.short}{" "}
+                <b>
+                  {student.submissions[t.n - 1] === null ? "—" : (score ?? "…")}
+                </b>
                 {student.flags[t.n - 1].map((f, j) => (
                   <span className={`dot ${f.kind}`} title={f.title} key={j} />
                 ))}
               </>
             );
-            return score === null ? (
+            return student.submissions[t.n - 1] === null ? (
               <span className="off" data-testid="task-tab" key={t.n}>
                 {label}
               </span>
@@ -110,32 +223,20 @@ export function TeacherWork() {
             </div>
             <div className="card">
               <h3>Оценка</h3>
-              <div className="row" style={{ marginBottom: 12 }}>
-                <input
-                  type="number"
-                  defaultValue={work.score}
-                  style={{ width: 90 }}
-                />
-                <span className="muted">
-                  из {task.maxScore} · по тестам: {work.testScore}
-                </span>
-              </div>
-              <label className="field">
-                <span>Комментарий студенту</span>
-                <textarea rows={3} defaultValue={work.comment} />
-              </label>
-              <label className="check">
-                <input type="checkbox" defaultChecked={student.locked} />
-                🔒 Выставлено очно
-              </label>
-              <div className="row" style={{ marginTop: 14 }}>
-                <button className="btn lg">Сохранить</button>
+              <GradeForm
+                id={id}
+                student={student}
+                taskId={data.taskId}
+                taskScore={work.score}
+                maxScore={task.maxScore}
+                testScore={work.testScore}
+              >
                 {nextFlagged && (
                   <Link to={to(nextFlagged.uid, nextFlagged.n)}>
                     Следующая с флагом: {nextFlagged.label} →
                   </Link>
                 )}
-              </div>
+              </GradeForm>
             </div>
           </section>
           <section>

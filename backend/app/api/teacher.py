@@ -15,10 +15,16 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import delete, inspect, select
 from sqlalchemy.orm import Session
 
+from app.analysis.constructs import CATALOG
 from app.api.deps import current_user, require_teacher
 from app.config import get_settings
 from app.db import SessionLocal, get_session
-from app.judging.grade import pick_counted, primary_groups, snapshot_for_publish
+from app.judging.grade import (
+    effective_task_score,
+    pick_counted,
+    primary_groups,
+    snapshot_for_publish,
+)
 from app.judging.judge import invalidate_task_runs
 from app.judging.testgen import (
     GEN_KINDS,
@@ -218,12 +224,17 @@ class PracticeIn(BaseModel):
 class PracticeOut(BaseModel):
     id: int
     title: str
+    course: str
     tasks: list[TaskOut]
+    # construct ids for rules["forbidden"] and rules["passed_topics"]
+    rule_catalog: dict[str, str] = CATALOG
 
 
 def _practice_out(practice: Practice) -> PracticeOut:
     tasks = [TaskOut.model_validate(t) for t in practice.tasks]
-    return PracticeOut(id=practice.id, title=practice.title, tasks=tasks)
+    return PracticeOut(
+        id=practice.id, title=practice.title, course=practice.course.title, tasks=tasks
+    )
 
 
 def _apply_task(task: Task, body: TaskIn) -> None:
@@ -292,44 +303,91 @@ def delete_task(task: TaskDep, session: SessionDep) -> Response:
 # --- tests and reference ----------------------------------------------------
 
 
-class TestIn(BaseModel):
+class TestBase(BaseModel):
     __test__ = False  # not a pytest class
 
     label: str = ""
     kind: TestKind
-    input: str = ""
-    expected: str = ""
     valid: bool = True
     invalid_reason: str = ""
 
 
-class TestOut(TestIn):
+class TestIn(TestBase):
+    # an existing test of the task: input/expected left out keep its text
+    id: int | None = None
+    input: str | None = None
+    expected: str | None = None
+
+
+class TestOut(TestBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     position: int
+    input: str = ""
+    expected: str = ""
 
 
-def _tests_out(session: Session, task: Task) -> list[TestOut]:
+PREVIEW = 2000  # a killer input is up to ~4 MB; the full text is GET /tests/{id}
+
+
+class TestPreview(TestOut):
+    truncated: bool
+    input_size: int
+    expected_size: int
+
+
+def _preview(test: TestCase) -> TestPreview:
+    full = TestOut.model_validate(test)
+    return TestPreview(
+        **full.model_dump(exclude={"input", "expected"}),
+        input=test.input[:PREVIEW],
+        expected=test.expected[:PREVIEW],
+        truncated=max(len(test.input), len(test.expected)) > PREVIEW,
+        input_size=len(test.input),
+        expected_size=len(test.expected),
+    )
+
+
+def _tests_out(session: Session, task: Task) -> list[TestPreview]:
     session.expire(task, ["tests"])
-    return [TestOut.model_validate(t) for t in task.tests]
+    return [_preview(t) for t in task.tests]
 
 
 @router.get("/tasks/{task_id}/tests")
-def get_tests(task: TaskDep, session: SessionDep) -> list[TestOut]:
+def get_tests(task: TaskDep, session: SessionDep) -> list[TestPreview]:
     return _tests_out(session, task)
 
 
+@router.get("/tests/{test_id}")
+def get_test(test_id: int, user: UserDep, session: SessionDep) -> TestOut:
+    test = session.get(TestCase, test_id)
+    if test is None:
+        raise HTTPException(404, "Тест не найден")
+    teacher_task(test.task_id, user, session)
+    return TestOut.model_validate(test)
+
+
 @router.put("/tasks/{task_id}/tests")
-def put_tests(task: TaskDep, body: list[TestIn], session: SessionDep) -> list[TestOut]:
+def put_tests(
+    task: TaskDep, body: list[TestIn], session: SessionDep
+) -> list[TestPreview]:
     """Replace the whole set; the expected of every test given here is trusted."""
     _no_running_batch(session, task.practice_id)
+    old = {t.id: t for t in task.tests}
+    rows = []
+    for i, t in enumerate(body, 1):
+        prev = old.get(t.id) if t.id is not None else None
+        if t.id is not None and prev is None:
+            raise HTTPException(404, "Тест не найден")
+        data = t.model_dump(exclude={"id"})
+        for key in ("input", "expected"):
+            if data[key] is None:
+                data[key] = getattr(prev, key) if prev else ""
+        rows.append(TestCase(task_id=task.id, position=i, **data))
     invalidate_task_runs(session, task.id)
     session.execute(delete(TestCase).where(TestCase.task_id == task.id))
-    session.add_all(
-        TestCase(task_id=task.id, position=i, **t.model_dump())
-        for i, t in enumerate(body, 1)
-    )
+    session.add_all(rows)
     session.commit()
     return _tests_out(session, task)
 
@@ -362,7 +420,7 @@ async def generate_tests(
     sandbox: SandboxDep,
     session: SessionDep,
     background: BackgroundTasks,
-) -> list[TestOut]:
+) -> list[TestPreview]:
     """Examples of the statement first, then custom tests (kept), then a new
     generated set; expected comes from the saved reference."""
     if not task.reference_source:
@@ -591,7 +649,8 @@ class TaskResult(BaseModel):
     passed: int
     total: int
     failed_labels: list[str]
-    score: float | None
+    score: float | None  # by the run
+    manual_score: float | None  # set by the teacher, wins over score
     late: bool
     ai_level: str | None
     findings: list[Any]
@@ -638,6 +697,9 @@ def _task_result(
         total=len(runs),
         failed_labels=[r.test.label for r in runs if r.verdict != "OK"],
         score=(grade.task_scores or {}).get(str(task.id)) if grade else None,
+        manual_score=(
+            (grade.manual_task_scores or {}).get(str(task.id)) if grade else None
+        ),
         # by the current deadline: sub.late is only rewritten by a run
         late=sub is not None and deadline is not None and sub.created_at > deadline,
         ai_level=analysis.ai_level if analysis else None,
@@ -785,6 +847,8 @@ def get_submission(
 
 class GradeIn(BaseModel):
     final_score: float | None = Field(None, ge=0)
+    # {task_id: score}; null drops the teacher's score of the task
+    task_scores: dict[int, float | None] = {}
     final_comment: str | None = None
     locked_in_person: bool = False
 
@@ -798,6 +862,7 @@ class GradeOut(BaseModel):
     prelim_comment: str | None
     final_score: float | None
     final_comment: str | None
+    manual_task_scores: dict[str, float]
     locked_in_person: bool
     published_at: datetime | None
 
@@ -820,11 +885,33 @@ def put_grade(
     total = sum(t.max_score for t in practice.tasks)
     if body.final_score is not None and body.final_score > total:
         raise HTTPException(422, f"Балл больше максимума практики ({total:g})")
+    tasks = {t.id: t for t in practice.tasks}
+    for task_id, score in body.task_scores.items():
+        if task_id not in tasks:
+            raise HTTPException(422, "Задача не из этой практики")
+        top = tasks[task_id].max_score
+        if score is not None and not 0 <= score <= top:
+            raise HTTPException(422, f"Балл задачи вне диапазона 0–{top:g}")
     grade = session.scalars(
         select(Grade).where(Grade.user_id == user_id, Grade.practice_id == practice.id)
     ).first() or Grade(user_id=user_id, practice_id=practice.id)
-    for key, value in body.model_dump(exclude_unset=True).items():
+    sent = body.model_dump(exclude_unset=True, exclude={"task_scores"})
+    for key, value in sent.items():
         setattr(grade, key, value)
+    manual = dict(grade.manual_task_scores or {})
+    for task_id, score in body.task_scores.items():
+        if score is None:
+            manual.pop(str(task_id), None)
+        else:
+            manual[str(task_id)] = score
+    grade.manual_task_scores = manual
+    # the total follows the tasks unless the teacher typed it in this request
+    if sent.get("final_score") is None and (body.task_scores or "final_score" in sent):
+        grade.final_score = (
+            round(sum(effective_task_score(grade, t) or 0.0 for t in tasks), 2)
+            if manual
+            else None
+        )
     session.add(grade)
     session.commit()
     return GradeOut.model_validate(grade)

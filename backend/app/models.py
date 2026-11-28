@@ -263,6 +263,8 @@ class Grade(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     practice_id: Mapped[int] = mapped_column(ForeignKey("practices.id"))
     task_scores: Mapped[dict[str, float]] = mapped_column(JSONDict, default=dict)
+    # {task_id: score} set by the teacher; wins over task_scores of the run
+    manual_task_scores: Mapped[dict[str, float]] = mapped_column(JSONDict, default=dict)
     prelim_score: Mapped[float | None]
     prelim_comment: Mapped[str | None] = mapped_column(Text)
     final_score: Mapped[float | None]

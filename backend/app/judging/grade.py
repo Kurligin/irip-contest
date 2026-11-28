@@ -58,6 +58,13 @@ def primary_group_id(session: Session, user_id: int, course_id: int) -> int | No
     )
 
 
+def effective_task_score(grade: Grade, task_id: int) -> float | None:
+    """The teacher's score of the task, else the run's."""
+    key = str(task_id)
+    manual = grade.manual_task_scores or {}
+    return manual[key] if key in manual else (grade.task_scores or {}).get(key)
+
+
 def snapshot_for_publish(session: Session, grade: Grade) -> None:
     """Freeze what the student sees: the score, the comment, task scores and
     verdicts of counted submissions. Later reruns and drafts do not leak."""
@@ -77,7 +84,7 @@ def snapshot_for_publish(session: Session, grade: Grade) -> None:
         sub, _ = pick_counted(subs, deadline)
         runs = sorted(sub.runs, key=lambda r: r.test.position) if sub else []
         details[str(task.id)] = {
-            "score": (grade.task_scores or {}).get(str(task.id)),
+            "score": effective_task_score(grade, task.id),
             "submission_id": sub.id if sub else None,
             "verdicts": [r.verdict for r in runs],
         }
