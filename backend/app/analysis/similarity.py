@@ -4,6 +4,7 @@ Tokens come from the pygments lexer of the language; names become N, literals L.
 Fingerprints are winnowed hashes of token k-grams, as in MOSS.
 """
 
+from collections import Counter
 from hashlib import blake2b
 from itertools import combinations
 
@@ -13,7 +14,7 @@ from pygments.lexers.special import TextLexer
 from pygments.token import Comment, Literal, Name
 from pygments.util import ClassNotFound
 
-from app.analysis.thresholds import K, W
+from app.analysis.thresholds import COMMON_MIN_WORKS, COMMON_SHARE, K, W
 
 # preprocessor lines (#include <vector>) are code, the rest of Comment is not
 _KEPT_COMMENTS = (Comment.Preproc, Comment.PreprocFile)
@@ -93,3 +94,12 @@ def find_similar(
     for peers in found.values():
         peers.sort(key=lambda peer: (-peer[1], peer[0]))
     return found
+
+
+def common_prints(prints: list[frozenset[int]]) -> frozenset[int]:
+    """Fingerprints most works of a task share (as MOSS takes away the template):
+    reading input, printing the answer. Empty when there are too few works."""
+    if len(prints) < COMMON_MIN_WORKS:
+        return frozenset()
+    counts = Counter(h for fp in prints for h in fp)
+    return frozenset(h for h, c in counts.items() if c >= COMMON_SHARE * len(prints))

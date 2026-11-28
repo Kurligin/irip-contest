@@ -100,9 +100,10 @@ LONG_COMMENTS = (
 )
 
 
-def test_long_comments_are_weak() -> None:
+def test_style_alone_raises_no_flag() -> None:
+    # careful students comment too: one soft sign is listed, the flag stays down
     result = detect_ai("python", LONG_COMMENTS)
-    assert result.level == "weak"
+    assert result.level == "none"
     [reason] = result.reasons
     assert reason.kind == "style"
     assert reason.text == "Стиль: развёрнутые комментарии"
@@ -129,7 +130,7 @@ def test_cpp_doxygen_is_style() -> None:
         "}\n"
     )
     result = detect_ai("cpp", source)
-    assert result.level == "weak"
+    assert result.level == "none"
     assert kinds(result) == ["style"]
 
 
@@ -142,17 +143,17 @@ DOCSTRING = (
 )
 
 
-def test_docstring_alone_is_weak() -> None:
+def test_docstring_alone() -> None:
     result = detect_ai("python", DOCSTRING)
-    assert result.level == "weak"
+    assert result.level == "none"
     assert result.reasons[0].text == "Стиль: докстринги"
     assert result.reasons[0].lines == (2,)
 
 
-def test_annotations_alone_is_weak() -> None:
+def test_annotations_alone() -> None:
     source = "def f(a: int) -> int:\n    return a\n\n\nprint(f(1))\n"
     result = detect_ai("python", source)
-    assert result.level == "weak"
+    assert result.level == "none"
     assert result.reasons[0].text == "Стиль: аннотации типов"
 
 
@@ -165,9 +166,12 @@ def test_style_counts_once() -> None:
         "\n\n" + LONG_COMMENTS
     )
     result = detect_ai("python", source)
-    assert result.level == "weak"
     [reason] = result.reasons
     assert reason.text == "Стиль: развёрнутые комментарии, докстринги, аннотации типов"
+
+
+def test_soft_strictness_leaves_style_out() -> None:
+    assert detect_ai("python", LONG_COMMENTS + DOCSTRING, style=False) == NONE
 
 
 def test_syntax_error_keeps_text_signals() -> None:
@@ -184,84 +188,93 @@ def test_syntax_error_keeps_text_signals() -> None:
     assert kinds(result) == ["hidden_chars", "style"]
 
 
-# --- typography in Russian text (as Word puts it) --------------------------
+# --- hidden characters in comments and strings: a soft sign ------------------
 
 
-def test_word_typography_in_comment_is_weak() -> None:
+def test_nbsp_in_comment_is_soft() -> None:
     result = detect_ai("python", "# сумма\u00a0в массиве\nprint(1)\n")
-    assert result.level == "weak"
+    assert result.level == "none"
     [reason] = result.reasons
-    assert reason.kind == "typography"
+    assert reason.kind == "hidden_text"
+    assert reason.text == (
+        "Скрытые символы в комментариях и строках: неразрывный пробел (U+00A0)"
+    )
     assert reason.lines == (1,)
 
 
-def test_number_and_unit_in_string_is_typography() -> None:
-    result = detect_ai("python", 'print("12\u00a0см")\n')
-    assert result.level == "weak"
-    assert kinds(result) == ["typography"]
+def test_nbsp_in_string_is_soft() -> None:
+    assert kinds(detect_ai("python", 'print("12\u00a0см")\n')) == ["hidden_text"]
 
 
-def test_dash_in_comment_is_typography() -> None:
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# решение в\u00a0Python",
+        "# до\u00a010\u00a0000",
+        "# n\u00a0≤ 10^5",
+        "# O(n\u00a0log n)",
+        "# сумма\u200bв массиве",
+    ],
+)
+def test_any_hidden_character_in_a_comment_is_soft(comment: str) -> None:
+    result = detect_ai("python", comment + "\nprint(1)\n")
+    assert result.level == "none"
+    assert kinds(result) == ["hidden_text"]
+
+
+def test_cpp_comment_is_soft() -> None:
     result = detect_ai("cpp", "// размер\u00a0— n\nint main() {}\n")
-    assert kinds(result) == ["typography"]
+    assert kinds(result) == ["hidden_text"]
 
 
 def test_nbsp_in_code_stays_strong() -> None:
     result = detect_ai("python", "x\u00a0= 1\n")
     assert result.level == "strong"
     assert kinds(result) == ["hidden_chars"]
+    assert result.reasons[0].text.startswith("Скрытые символы в коде: ")
 
 
-def test_nbsp_in_latin_comment_stays_strong() -> None:
-    result = detect_ai("python", "# O(n\u00a0log n)\nprint(1)\n")
-    assert result.level == "strong"
-    assert kinds(result) == ["hidden_chars"]
-
-
-def test_zero_width_in_russian_text_stays_strong() -> None:
-    result = detect_ai("python", "# сумма\u200bв массиве\nprint(1)\n")
-    assert result.level == "strong"
-    assert kinds(result) == ["hidden_chars"]
-
-
-def test_typography_and_style_are_strong() -> None:
+def test_hidden_text_and_style_are_weak() -> None:
     source = LONG_COMMENTS.replace("массива из", "массива\u00a0из")
     result = detect_ai("python", source)
-    assert result.level == "strong"
-    assert kinds(result) == ["typography", "style"]
-
-
-# --- own functions called by argument names --------------------------------
-
-COUNT = "def count(numbers, target):\n    return numbers.count(target)\n\n\n"
-
-
-def test_own_function_called_by_names_is_weak() -> None:
-    source = COUNT + "a = [1, 2]\ns = 1\nprint(count(numbers=a, target=s))\n"
-    result = detect_ai("python", source)
     assert result.level == "weak"
+    assert kinds(result) == ["hidden_text", "style"]
+
+
+@pytest.mark.parametrize("lang", ["go", "java", "rust", "c"])
+def test_other_languages_are_not_analyzed(lang: str) -> None:
+    assert detect_ai(lang, "x\u00a0:= 1 // Считываем количество элементов\n") == NONE
+
+
+# --- a library call's first argument by name ---------------------------------
+
+
+def test_library_first_argument_by_name() -> None:
+    source = "import pandas as pd\nrows = [1]\nframe = pd.DataFrame(data=rows)\n"
+    result = detect_ai("python", source)
+    assert result.level == "none"
     [reason] = result.reasons
     assert reason.kind == "named_args"
-    assert reason.lines == (7,)
+    assert reason.lines == (3,)
 
 
 @pytest.mark.parametrize(
     "call",
     [
+        "count(numbers=a, target=s)",
+        "search(arr=a, target=s)",
         'print(*a, sep=" ")',
-        "print(sorted(a, key=abs))",
-        "print(count(a, s))",
-        "print(count(a, target=s))",
-        "print(count(target=s, numbers=a))",
+        "sorted(a, key=abs)",
+        'pd.DataFrame(a, columns=["x"])',
     ],
 )
 def test_other_calls_are_fine(call: str) -> None:
-    source = COUNT + f"a = [1, 2]\ns = 1\n{call}\n"
-    assert detect_ai("python", source) == NONE
-
-
-def test_single_keyword_is_fine() -> None:
-    source = "def f(x):\n    return x\n\n\nprint(f(x=1))\n"
+    source = (
+        "import pandas as pd\n"
+        "def count(numbers, target):\n    return numbers.count(target)\n"
+        "def search(arr, target):\n    return arr.index(target)\n"
+        f"a = [1, 2]\ns = 1\nprint({call})\n"
+    )
     assert detect_ai("python", source) == NONE
 
 
@@ -292,6 +305,39 @@ a = list(map(int, input().split()))
 print(*merge_sort(a))
 """
 
+# how a neural network tends to write it: a separate merge, main(), a guard for n = 0
+STYLED = """def merge(left_part, right_part):
+    merged = []
+    li = ri = 0
+    while li < len(left_part) and ri < len(right_part):
+        if left_part[li] <= right_part[ri]:
+            merged.append(left_part[li])
+            li += 1
+        else:
+            merged.append(right_part[ri])
+            ri += 1
+    merged.extend(left_part[li:])
+    merged.extend(right_part[ri:])
+    return merged
+
+
+def merge_sort(values):
+    if len(values) <= 1:
+        return values
+    middle = len(values) // 2
+    return merge(merge_sort(values[:middle]), merge_sort(values[middle:]))
+
+
+def main():
+    count = int(input())
+    values = list(map(int, input().split())) if count > 0 else []
+    print(*merge_sort(values))
+
+
+if __name__ == "__main__":
+    main()
+"""
+
 BINSEARCH = """def first(a, x):
     lo, hi = 0, len(a)
     while lo < hi:
@@ -313,21 +359,28 @@ print(*[first(a, x) for x in xs])
 """
 
 SUM = "print(sum(map(int, input().split())))\n"
+# the reference of the task: what an honest standard solution looks like
+BASE = fingerprint("python", MERGE)
 
 
 def test_fixture_lengths_straddle_the_threshold() -> None:
-    assert len(fingerprint("python", MERGE)) >= AI_MIN_FINGERPRINTS
-    assert len(fingerprint("python", BINSEARCH)) >= AI_MIN_FINGERPRINTS
+    for source in (MERGE, STYLED, BINSEARCH):
+        assert len(fingerprint("python", source)) >= AI_MIN_FINGERPRINTS
     assert len(fingerprint("python", SUM)) < AI_MIN_FINGERPRINTS
 
 
-def test_long_match_is_weak() -> None:
-    result = detect_ai("python", MERGE, [MERGE])
-    assert result.level == "weak"
+def test_copy_of_the_ai_solution_is_soft() -> None:
+    result = detect_ai("python", STYLED, [STYLED], base=BASE)
+    assert result.level == "none"
     [reason] = result.reasons
     assert reason.kind == "ai_match"
     assert reason.text == "Совпадение с решением нейросети: 100 %"
     assert reason.as_json() == {"text": reason.text}
+
+
+def test_honest_standard_solution_does_not_match() -> None:
+    # all it has is the base: nothing of its own to compare with the AI solution
+    assert detect_ai("python", MERGE, [STYLED], base=BASE) == NONE
 
 
 def test_short_match_is_ignored() -> None:
@@ -335,41 +388,39 @@ def test_short_match_is_ignored() -> None:
     assert detect_ai("python", SUM, [SUM]) == NONE
 
 
-def test_below_threshold_is_ignored() -> None:
+def test_different_solution_does_not_match() -> None:
     assert detect_ai("python", MERGE, [BINSEARCH]) == NONE
 
 
 def test_best_of_several_solutions() -> None:
-    result = detect_ai("python", MERGE, [BINSEARCH, MERGE])
+    result = detect_ai("python", STYLED, [BINSEARCH, STYLED], base=BASE)
     assert result.reasons[0].text.endswith(": 100 %")
 
 
-DOCUMENTED = MERGE.replace(
-    "def merge_sort(a):\n", 'def merge_sort(a):\n    """Сортирует список."""\n'
+DOCUMENTED = STYLED.replace(
+    "def merge_sort(values):\n",
+    'def merge_sort(values):\n    """Сортирует список слиянием."""\n',
 )
 
 
-def test_two_soft_signals_are_strong() -> None:
-    result = detect_ai("python", DOCUMENTED, [MERGE])
-    assert result.level == "strong"
+def test_two_soft_signals_are_weak() -> None:
+    result = detect_ai("python", DOCUMENTED, [STYLED], base=BASE)
+    assert result.level == "weak"
     assert kinds(result) == ["style", "ai_match"]
 
 
 def test_reasons_order() -> None:
     source = (
-        "def show(values, sep):\n"
-        "    print(*values, sep=sep)\n\n\n"
-        + DOCUMENTED.replace("n = int(input())", "n\u00a0= int(input())").replace(
-            "print(*merge_sort(a))",
-            "# сортировка\u00a0в порядке неубывания\n"
-            'show(values=merge_sort(a), sep=" ")',
-        )
+        "import pandas as pd\n"
+        + DOCUMENTED.replace("count = int(input())", "count\u00a0= int(input())")
+        + "# сортировка\u00a0в порядке неубывания\n"
+        + "frame = pd.DataFrame(data=[1])\n"
     )
-    result = detect_ai("python", source, [MERGE])
+    result = detect_ai("python", source, [STYLED], base=BASE)
     assert result.level == "strong"
     assert kinds(result) == [
         "hidden_chars",
-        "typography",
+        "hidden_text",
         "style",
         "named_args",
         "ai_match",
