@@ -1,12 +1,8 @@
 // Единая точка доступа к данным. Пока — демо-фикстуры; функции потом станут запросами к API.
-import { groups, tests, testsMeta } from "./demo/teacher";
 import {
   myStatus,
   mySubmissions,
-  passedTopics,
   practice,
-  referenceCode,
-  ruleCatalog,
   sampleCode,
   tasks,
 } from "./demo/practice";
@@ -72,23 +68,6 @@ export async function submitSolution(
 
 export async function getReport(id: string) {
   return { ...(await getPractice(id)), students: structuredClone(students) };
-}
-
-export async function getTaskEdit(id: string) {
-  return {
-    ...(await getPractice(id)),
-    passedTopics,
-    ruleCatalog,
-    referenceCode,
-  };
-}
-
-export async function getTests(_id: string) {
-  return { tests, meta: testsMeta };
-}
-
-export async function getGroups(_id: string) {
-  return { groups };
 }
 
 const RULE = "Нарушено правило: ";
