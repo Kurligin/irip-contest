@@ -54,10 +54,14 @@ async def test_refetched_after_ttl() -> None:
 
 
 @pytest.mark.anyio
-async def test_empty_not_cached() -> None:
-    # the sandbox was down: ask again next time instead of showing nothing for an hour
+async def test_empty_answer_is_kept_for_a_minute() -> None:
+    # the sandbox is down: do not make every request wait for its timeout
     sandbox = FakeSandbox([{}, {"cpp": "C++ (GCC 9.2.0)"}])
     clock = Clock()
     assert await language_versions(sandbox, now=clock) == {}
+    clock.now += 59
+    assert await language_versions(sandbox, now=clock) == {}
+    assert sandbox.calls == 1
+    clock.now += 2
     assert await language_versions(sandbox, now=clock) == {"cpp": "C++ (GCC 9.2.0)"}
     assert sandbox.calls == 2
