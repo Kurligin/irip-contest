@@ -15,6 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import delete, inspect, select
 from sqlalchemy.orm import Session
 
+from app.analysis.constructs import CATALOG
 from app.api.deps import current_user, require_teacher
 from app.config import get_settings
 from app.db import SessionLocal, get_session
@@ -218,12 +219,17 @@ class PracticeIn(BaseModel):
 class PracticeOut(BaseModel):
     id: int
     title: str
+    course: str
     tasks: list[TaskOut]
+    # construct ids for rules["forbidden"] and rules["passed_topics"]
+    rule_catalog: dict[str, str] = CATALOG
 
 
 def _practice_out(practice: Practice) -> PracticeOut:
     tasks = [TaskOut.model_validate(t) for t in practice.tasks]
-    return PracticeOut(id=practice.id, title=practice.title, tasks=tasks)
+    return PracticeOut(
+        id=practice.id, title=practice.title, course=practice.course.title, tasks=tasks
+    )
 
 
 def _apply_task(task: Task, body: TaskIn) -> None:
@@ -292,44 +298,91 @@ def delete_task(task: TaskDep, session: SessionDep) -> Response:
 # --- tests and reference ----------------------------------------------------
 
 
-class TestIn(BaseModel):
+class TestBase(BaseModel):
     __test__ = False  # not a pytest class
 
     label: str = ""
     kind: TestKind
-    input: str = ""
-    expected: str = ""
     valid: bool = True
     invalid_reason: str = ""
 
 
-class TestOut(TestIn):
+class TestIn(TestBase):
+    # an existing test of the task: input/expected left out keep its text
+    id: int | None = None
+    input: str | None = None
+    expected: str | None = None
+
+
+class TestOut(TestBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     position: int
+    input: str = ""
+    expected: str = ""
 
 
-def _tests_out(session: Session, task: Task) -> list[TestOut]:
+PREVIEW = 2000  # a killer input is up to ~4 MB; the full text is GET /tests/{id}
+
+
+class TestPreview(TestOut):
+    truncated: bool
+    input_size: int
+    expected_size: int
+
+
+def _preview(test: TestCase) -> TestPreview:
+    full = TestOut.model_validate(test)
+    return TestPreview(
+        **full.model_dump(exclude={"input", "expected"}),
+        input=test.input[:PREVIEW],
+        expected=test.expected[:PREVIEW],
+        truncated=max(len(test.input), len(test.expected)) > PREVIEW,
+        input_size=len(test.input),
+        expected_size=len(test.expected),
+    )
+
+
+def _tests_out(session: Session, task: Task) -> list[TestPreview]:
     session.expire(task, ["tests"])
-    return [TestOut.model_validate(t) for t in task.tests]
+    return [_preview(t) for t in task.tests]
 
 
 @router.get("/tasks/{task_id}/tests")
-def get_tests(task: TaskDep, session: SessionDep) -> list[TestOut]:
+def get_tests(task: TaskDep, session: SessionDep) -> list[TestPreview]:
     return _tests_out(session, task)
 
 
+@router.get("/tests/{test_id}")
+def get_test(test_id: int, user: UserDep, session: SessionDep) -> TestOut:
+    test = session.get(TestCase, test_id)
+    if test is None:
+        raise HTTPException(404, "Тест не найден")
+    teacher_task(test.task_id, user, session)
+    return TestOut.model_validate(test)
+
+
 @router.put("/tasks/{task_id}/tests")
-def put_tests(task: TaskDep, body: list[TestIn], session: SessionDep) -> list[TestOut]:
+def put_tests(
+    task: TaskDep, body: list[TestIn], session: SessionDep
+) -> list[TestPreview]:
     """Replace the whole set; the expected of every test given here is trusted."""
     _no_running_batch(session, task.practice_id)
+    old = {t.id: t for t in task.tests}
+    rows = []
+    for i, t in enumerate(body, 1):
+        prev = old.get(t.id) if t.id is not None else None
+        if t.id is not None and prev is None:
+            raise HTTPException(404, "Тест не найден")
+        data = t.model_dump(exclude={"id"})
+        for key in ("input", "expected"):
+            if data[key] is None:
+                data[key] = getattr(prev, key) if prev else ""
+        rows.append(TestCase(task_id=task.id, position=i, **data))
     invalidate_task_runs(session, task.id)
     session.execute(delete(TestCase).where(TestCase.task_id == task.id))
-    session.add_all(
-        TestCase(task_id=task.id, position=i, **t.model_dump())
-        for i, t in enumerate(body, 1)
-    )
+    session.add_all(rows)
     session.commit()
     return _tests_out(session, task)
 
@@ -362,7 +415,7 @@ async def generate_tests(
     sandbox: SandboxDep,
     session: SessionDep,
     background: BackgroundTasks,
-) -> list[TestOut]:
+) -> list[TestPreview]:
     """Examples of the statement first, then custom tests (kept), then a new
     generated set; expected comes from the saved reference."""
     if not task.reference_source:

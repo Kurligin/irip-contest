@@ -187,6 +187,7 @@ def endpoints(w: World) -> list[tuple[str, str]]:
         ("PUT", f"/api/teacher/tasks/{t}"),
         ("DELETE", f"/api/teacher/tasks/{t}"),
         ("GET", f"/api/teacher/tasks/{t}/tests"),
+        ("GET", f"/api/teacher/tests/{w.task.tests[0].id}"),
         ("PUT", f"/api/teacher/tasks/{t}/tests"),
         ("POST", f"/api/teacher/tasks/{t}/tests/generate"),
         ("POST", f"/api/teacher/tasks/{t}/reference/generate"),
@@ -881,3 +882,53 @@ def test_run_now_twice_returns_the_same_run(client: TestClient, world: World) ->
     url = f"/api/teacher/practices/{world.practice.id}/groups/{world.group.id}/run"
     first = client.post(url).json()["id"]
     assert client.post(url).json()["id"] == first
+
+
+def test_practice_has_course_and_rule_catalog(client: TestClient, world: World) -> None:
+    login(client, world.teacher)
+    body = client.get(f"/api/teacher/practices/{world.practice.id}").json()
+    assert body["course"] == "Алгоритмы"
+    assert body["rule_catalog"]["recursion"] == "рекурсия"
+
+
+def test_long_test_is_truncated_in_list_and_full_by_id(
+    client: TestClient, world: World, session: Session
+) -> None:
+    killer = "1" * 5000
+    world.task.tests[2].input = killer
+    session.commit()
+    login(client, world.teacher)
+    tests = client.get(f"/api/teacher/tasks/{world.task.id}/tests").json()
+    short, long = tests[0], tests[2]
+    assert short["truncated"] is False and short["input"] == "1 2\n"
+    assert long["truncated"] is True and long["input"] == killer[: teacher.PREVIEW]
+    assert long["input_size"] == 5000 and long["expected_size"] == 1
+    full = client.get(f"/api/teacher/tests/{long['id']}").json()
+    assert full["input"] == killer and full["expected"] == "4"
+
+
+def test_put_tests_by_id_keeps_text_left_out(
+    client: TestClient, world: World, session: Session
+) -> None:
+    killer = "1" * 5000
+    world.task.tests[2].input = killer
+    session.commit()
+    login(client, world.teacher)
+    url = f"/api/teacher/tasks/{world.task.id}/tests"
+    old = client.get(url).json()[2]
+    body = [
+        {"id": old["id"], "label": "свой", "kind": "custom"},
+        {"label": "новый", "kind": "custom", "input": "7 7\n", "expected": "14"},
+    ]
+    r = client.put(url, json=body)
+    assert r.status_code == 200
+    assert [t["position"] for t in r.json()] == [1, 2]
+    saved = session.scalars(
+        select(TestCase).where(TestCase.task_id == world.task.id)
+    ).all()
+    assert [(t.input, t.expected) for t in saved] == [
+        (killer, "4"),
+        ("7 7\n", "14"),
+    ]
+    r = client.put(url, json=[{"id": 10**6, "label": "x", "kind": "custom"}])
+    assert r.status_code == 404
