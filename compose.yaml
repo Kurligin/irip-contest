@@ -51,6 +51,19 @@ services:
     <<: *default-logging
     restart: unless-stopped
 
+  # Second sandbox for comparing with Judge0: Jobe, the engine of the CodeRunner plugin.
+  # Only with --profile jobe. Jobe has no auth, so the port is bound to the host only:
+  # JOBE_URL=http://127.0.0.1:4000 (on Windows "localhost" tries IPv6 first and adds ~2 s
+  # to every run). Jobe does not cut the network itself, see "Securing the site" in its
+  # README. Checked with the image built 2026-10-05.
+  jobe:
+    image: trampgeek/jobeinabox
+    profiles: [jobe]
+    ports:
+      - "127.0.0.1:4000:80"
+    <<: *default-logging
+    restart: unless-stopped
+
   moodle-db:
     image: postgres:16-alpine
     environment:

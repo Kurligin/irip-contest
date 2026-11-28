@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     judge0_url: str = ""
     judge0_auth_token: str = ""
+    # second sandbox for comparison, used with sandbox = "jobe"
+    jobe_url: str = ""
     sandbox: str = "judge0"
     moodle_url: str = ""
     moodle_ws_token: str = ""

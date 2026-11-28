@@ -1,0 +1,302 @@
+import asyncio
+import json
+from typing import Any
+
+import httpx
+import pytest
+import respx
+
+from app.config import Settings
+from app.sandbox import get_sandbox
+from app.sandbox.base import Limits
+from app.sandbox.jobe import JobeSandbox
+
+URL = "http://jobe.test"
+RUNS = f"{URL}/jobe/index.php/restapi/runs"
+LIMITS = Limits(time_ms=1000, memory_mb=64, output_kb=1)
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+def reply(outcome: int = 15, stdout: str = "", stderr: str = "", cmpinfo: str = ""):
+    body = {"run_id": None, "outcome": outcome, "cmpinfo": cmpinfo}
+    return httpx.Response(200, json={**body, "stdout": stdout, "stderr": stderr})
+
+
+def run_spec(request: httpx.Request) -> dict[str, Any]:
+    return json.loads(request.content)["run_spec"]
+
+
+def by_input(replies: dict[str, httpx.Response]) -> respx.Route:
+    """Answer each run by its stdin: runs go in parallel, so order is not fixed."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return replies[run_spec(request)["input"]]
+
+    return respx.post(RUNS).mock(side_effect=answer)
+
+
+@respx.mock
+async def test_outcome_mapping() -> None:
+    outcomes = [15, 11, 12, 13, 17, 19, 20, 21, 99]
+    by_input({str(o): reply(o) for o in outcomes})
+    stdins = [str(o) for o in outcomes]
+    runs = await JobeSandbox(URL).run_many("cpp", "src", stdins, LIMITS)
+    assert [r.status for r in runs] == [
+        "ok",
+        "ce",
+        "re",
+        "tle",
+        "mle",
+        "re",  # 19: illegal system call
+        "internal",  # 20: Jobe internal error
+        "internal",  # 21: server overload
+        "internal",  # unknown outcome
+    ]
+    assert "21" in runs[7].stderr
+    assert "99" in runs[8].stderr
+
+
+@respx.mock
+async def test_ok_run_fields() -> None:
+    by_input({"5": reply(15, stdout="10\n")})
+    [run] = await JobeSandbox(URL).run_many("python", "src", ["5"], LIMITS)
+    assert run.status == "ok"
+    assert run.stdout == "10\n"
+    # Jobe reports neither CPU time nor memory, only the wall time is known
+    assert run.time_ms is None
+    assert run.memory_kb is None
+    assert run.wall_ms >= 0
+
+
+@respx.mock
+async def test_compile_error_keeps_compiler_output() -> None:
+    by_input({"": reply(11, cmpinfo="prog.cpp:1: error")})
+    [run] = await JobeSandbox(URL).run_many("cpp", "src", [""], LIMITS)
+    assert run.status == "ce"
+    assert run.compile_output == "prog.cpp:1: error"
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "Traceback (most recent call last):\n  ...\nMemoryError\n",
+        "terminate called after throwing an instance of 'std::bad_alloc'\n",
+        'Exception in thread "main" java.lang.OutOfMemoryError: Java heap space\n',
+    ],
+)
+@respx.mock
+async def test_out_of_memory_runtime_error_is_mle(stderr: str) -> None:
+    by_input({"": reply(12, stderr=stderr)})
+    [run] = await JobeSandbox(URL).run_many("python", "src", [""], LIMITS)
+    assert run.status == "mle"
+    assert run.stderr == stderr
+
+
+@respx.mock
+async def test_other_runtime_error_stays_re() -> None:
+    by_input({"": reply(12, stderr="ZeroDivisionError: division by zero\n")})
+    [run] = await JobeSandbox(URL).run_many("python", "src", [""], LIMITS)
+    assert run.status == "re"
+
+
+@pytest.mark.parametrize("outcome", [15, 13])
+@respx.mock
+async def test_output_over_limit_truncated_to_ole(outcome: int) -> None:
+    # 13: a program flooding stdout runs until the time limit
+    by_input({"": reply(outcome, stdout="x" * 5000)})
+    [run] = await JobeSandbox(URL).run_many("python", "src", [""], LIMITS)
+    assert run.status == "ole"
+    assert run.stdout == "x" * 1024
+
+
+@respx.mock
+async def test_output_exactly_at_limit_is_ok() -> None:
+    by_input({"": reply(15, stdout="x" * 1024)})
+    [run] = await JobeSandbox(URL).run_many("python", "src", [""], LIMITS)
+    assert run.status == "ok"
+
+
+@respx.mock
+async def test_output_limit_counts_bytes() -> None:
+    # 600 Cyrillic letters are 1200 bytes in UTF-8, over the 1 KB limit
+    by_input({"": reply(15, stdout="я" * 600)})
+    [run] = await JobeSandbox(URL).run_many("python", "src", [""], LIMITS)
+    assert run.status == "ole"
+    assert run.stdout == "я" * 512
+
+
+@respx.mock
+async def test_request_run_spec() -> None:
+    route = by_input({"5\n": reply()})
+    await JobeSandbox(URL).run_many("python", "print(1)", ["5\n"], LIMITS)
+    spec = run_spec(route.calls.last.request)
+    assert spec["language_id"] == "python3"
+    assert spec["sourcecode"] == "print(1)"
+    assert spec["input"] == "5\n"
+    params = spec["parameters"]
+    assert params["cputime"] == 1.0
+    assert params["memorylimit"] == 64
+    assert "compileargs" not in params
+
+
+@respx.mock
+async def test_cputime_keeps_fractions_of_a_second() -> None:
+    route = by_input({"": reply()})
+    await JobeSandbox(URL).run_many("python", "s", [""], Limits(500, 64))
+    assert run_spec(route.calls.last.request)["parameters"]["cputime"] == 0.5
+
+
+@pytest.mark.parametrize("output_kb", [1, 1024, 4095])
+@respx.mock
+async def test_streamsize_lets_overflow_through(output_kb: int) -> None:
+    # Jobe cuts stdout at streamsize MB of 1000 KB of 1024 bytes; it must cut later
+    # than our limit, or a flood would look like output that fits
+    route = by_input({"": reply()})
+    await JobeSandbox(URL).run_many("python", "s", [""], Limits(1000, 64, output_kb))
+    streamsize = run_spec(route.calls.last.request)["parameters"]["streamsize"]
+    assert isinstance(streamsize, int)
+    assert streamsize * 1000 * 1024 > output_kb * 1024
+
+
+@pytest.mark.parametrize(("lang", "jobe_id"), [("c", "c"), ("cpp", "cpp")])
+@respx.mock
+async def test_c_and_cpp_compiled_without_werror(lang: str, jobe_id: str) -> None:
+    # Jobe's default is -Wall -Werror: an unused variable would be a compile error,
+    # while Judge0 compiles with no flags at all
+    route = by_input({"": reply()})
+    await JobeSandbox(URL).run_many(lang, "s", [""], LIMITS)
+    spec = run_spec(route.calls.last.request)
+    assert spec["language_id"] == jobe_id
+    assert spec["parameters"]["compileargs"] == []
+
+
+@respx.mock
+async def test_java_memory_limit_through_xmx() -> None:
+    # Jobe ignores memorylimit for Java and leaves memory to the JVM
+    route = by_input({"": reply()})
+    await JobeSandbox(URL).run_many("java", "s", [""], LIMITS)
+    params = run_spec(route.calls.last.request)["parameters"]
+    assert "-Xmx64m" in params["interpreterargs"]
+
+
+@respx.mock
+async def test_results_follow_stdins() -> None:
+    stdins = [str(i) for i in range(10)]
+    by_input({s: reply(stdout=f"out {s}") for s in stdins})
+    runs = await JobeSandbox(URL).run_many("cpp", "s", stdins, LIMITS)
+    assert [r.stdout for r in runs] == [f"out {s}" for s in stdins]
+
+
+@respx.mock
+async def test_parallel_runs_are_limited() -> None:
+    running = 0
+    most = 0
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return reply()
+
+    respx.post(RUNS).mock(side_effect=slow)
+    runs = await JobeSandbox(URL, parallel=3).run_many("c", "s", [""] * 10, LIMITS)
+    assert len(runs) == 10
+    assert most == 3
+
+
+@pytest.mark.parametrize("lang", ["go", "rust", "brainfuck"])
+@respx.mock
+async def test_unsupported_language_is_internal_without_request(lang: str) -> None:
+    runs = await JobeSandbox(URL).run_many(lang, "s", ["", ""], LIMITS)
+    assert [r.status for r in runs] == ["internal", "internal"]
+    assert lang in runs[0].stderr
+    assert not respx.calls
+
+
+def test_languages() -> None:
+    assert JobeSandbox(URL).languages() == ["c", "cpp", "python", "java"]
+
+
+@respx.mock
+async def test_http_error_is_internal_with_jobe_message() -> None:
+    message = "cputime exceeds maximum allowed on this Jobe server (120 secs)"
+    respx.post(RUNS).mock(return_value=httpx.Response(400, json=message))
+    [run] = await JobeSandbox(URL).run_many("python", "s", [""], LIMITS)
+    assert run.status == "internal"
+    assert "400" in run.stderr
+    assert message in run.stderr
+
+
+@respx.mock
+async def test_network_error_is_internal() -> None:
+    respx.post(RUNS).mock(side_effect=httpx.ConnectError("connection refused"))
+    runs = await JobeSandbox(URL).run_many("python", "s", ["", ""], LIMITS)
+    assert [r.status for r in runs] == ["internal", "internal"]
+    assert "connection refused" in runs[0].stderr
+
+
+@respx.mock
+async def test_reply_that_is_not_a_result_is_internal() -> None:
+    respx.post(RUNS).mock(return_value=httpx.Response(200, text="<html>oops</html>"))
+    [run] = await JobeSandbox(URL).run_many("python", "s", [""], LIMITS)
+    assert run.status == "internal"
+    assert run.stderr.startswith("jobe:")
+
+
+def test_get_sandbox_jobe() -> None:
+    sandbox = get_sandbox(Settings(sandbox="jobe", jobe_url=URL))
+    assert isinstance(sandbox, JobeSandbox)
+    assert sandbox.name == "jobe"
+
+
+LANGUAGES_URL = f"{URL}/jobe/index.php/restapi/languages"
+
+
+@respx.mock
+async def test_versions_from_jobe() -> None:
+    respx.get(LANGUAGES_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                ["c", "15.2.0"],
+                ["cpp", "15.2.0"],
+                ["java", "25.0.4.1"],
+                ["nodejs", "22.22.1"],
+                ["python3", "3.14.4"],
+            ],
+        )
+    )
+    assert await JobeSandbox(URL).versions() == {
+        "c": "C (GCC 15.2.0)",
+        "cpp": "C++ (GCC 15.2.0)",
+        "java": "Java (OpenJDK 25.0.4.1)",
+        "python": "Python (3.14.4)",
+    }
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(503),
+        httpx.Response(200, text="<html>"),
+        httpx.Response(200, json={}),
+    ],
+)
+@respx.mock
+async def test_versions_error_is_empty(response: httpx.Response) -> None:
+    respx.get(LANGUAGES_URL).mock(return_value=response)
+    assert await JobeSandbox(URL).versions() == {}
+
+
+@respx.mock
+async def test_versions_network_error_is_empty() -> None:
+    respx.get(LANGUAGES_URL).mock(side_effect=httpx.ConnectError("refused"))
+    assert await JobeSandbox(URL).versions() == {}
