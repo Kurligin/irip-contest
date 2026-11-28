@@ -183,8 +183,20 @@ def test_ai_suspicion_from_the_ai_solution(session: Session, world: World) -> No
     session.add(AiSolution(task_id=world.task.id, lang="cpp", source=BINSEARCH))
     sub = submit(session, world.s1, world.task, MERGE)
     analysis = analyze_submission(session, sub)
-    assert analysis.ai_level == "weak"
+    # one soft sign: listed for the work screen, no flag
+    assert analysis.ai_level == "none"
     assert analysis.reasons == [{"text": "Совпадение с решением нейросети: 100 %"}]
+
+
+def test_reference_is_taken_away_before_the_ai_match(
+    session: Session, world: World
+) -> None:
+    # the honest standard solution has nothing of its own once the reference is gone
+    world.task.reference_lang = "python"
+    world.task.reference_source = MERGE
+    session.add(AiSolution(task_id=world.task.id, lang="python", source=MERGE))
+    sub = submit(session, world.s1, world.task, MERGE)
+    assert analyze_submission(session, sub).reasons == []
 
 
 def test_hidden_character_from_the_statement_is_not_counted(
@@ -196,8 +208,8 @@ def test_hidden_character_from_the_statement_is_not_counted(
     assert analysis.reasons == []
 
 
-def test_hidden_character_elsewhere_is_strong(session: Session, world: World) -> None:
-    sub = submit(session, world.s1, world.task, "# O(n\u00a0log n)\nprint(1)\n")
+def test_hidden_character_in_code_is_strong(session: Session, world: World) -> None:
+    sub = submit(session, world.s1, world.task, "x\u00a0= 1\n")
     analysis = analyze_submission(session, sub)
     assert analysis.ai_level == "strong"
     assert analysis.reasons[0]["ref"] == {"line": 1, "label": "строка 1"}
@@ -231,16 +243,51 @@ def test_rerun_overwrites_the_same_row(session: Session, world: World) -> None:
     assert count == 1
 
 
-def test_unsupported_language_still_gets_similarity(
-    session: Session, world: World
-) -> None:
-    java = "class Main { public static void main(String[] a) { } }\n"
+def test_other_languages_are_not_analyzed(session: Session, world: World) -> None:
+    java = "class Main { public static void main(String[] a) { } }  // x\u00a0y\n"
     mine = submit(session, world.s1, world.task, java, lang="java")
     submit(session, world.s2, world.task, java, lang="java")
     analysis = analyze_submission(session, mine)
     assert analysis.supported is False
     assert analysis.findings == []
-    assert len(analysis.similar_to) == 1
+    assert analysis.similar_to == []
+    assert analysis.ai_level == "none"
+    assert analysis.reasons == []
+
+
+def test_earlier_work_learns_about_a_later_copy(
+    session: Session, world: World
+) -> None:
+    first = submit(session, world.s3, world.task, COPY, minutes=-30)
+    assert analyze_submission(session, first).similar_to == []
+    later = submit(session, world.s1, world.task, MERGE)
+    analyze_submission(session, later)
+    [peer] = session.get(Analysis, first.id).similar_to
+    assert peer["submission_id"] == later.id
+    assert peer["group"] == "ИКБО-01-26"
+
+
+def test_resubmission_drops_the_old_pair(session: Session, world: World) -> None:
+    theirs = submit(session, world.s3, world.task, COPY, minutes=-30)
+    analyze_submission(session, submit(session, world.s1, world.task, MERGE))
+    analyze_submission(session, theirs)
+    assert len(session.get(Analysis, theirs.id).similar_to) == 1
+    # s1 sends a different solution: s3's work is no longer similar to s1's latest
+    analyze_submission(session, submit(session, world.s1, world.task, BINSEARCH, minutes=5))
+    assert session.get(Analysis, theirs.id).similar_to == []
+
+
+def test_soft_strictness_leaves_style_out(session: Session, world: World) -> None:
+    session.add(
+        GroupSettings(
+            practice_id=world.task.practice_id,
+            group_id=world.g1.id,
+            strictness="soft",
+        )
+    )
+    source = 'def f(a: int) -> int:\n    """Возвращает a."""\n    return a\n'
+    sub = submit(session, world.s1, world.task, source)
+    assert analyze_submission(session, sub).reasons == []
 
 
 def test_analyzer_is_the_worker_hook(session: Session, world: World) -> None:
@@ -268,3 +315,10 @@ def test_analyzer_reuses_fingerprints(
         asyncio.run(analyzer(session, sub))
     # two works, each fingerprinted once, though each is also the other's peer
     assert len(calls) == 2
+
+
+def test_analyzer_keeps_a_bounded_cache(session: Session, world: World) -> None:
+    analyzer = Analyzer(max_prints=2)
+    for user, source in [(world.s1, MERGE), (world.s2, COPY), (world.s3, BINSEARCH)]:
+        asyncio.run(analyzer(session, submit(session, user, world.task, source)))
+    assert len(analyzer.prints) <= 2
