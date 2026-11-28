@@ -31,6 +31,11 @@ class Sandbox(Protocol):
 
     def languages(self) -> list[str]: ...
 
+    async def versions(self) -> dict[str, str]:
+        """Language -> label with its version, "Python (3.8.1)"; {} when the sandbox
+        does not answer."""
+        ...
+
     async def run_many(
         self, lang: str, source: str, stdins: list[str], limits: Limits
     ) -> list[RunResult]: ...
