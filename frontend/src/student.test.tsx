@@ -307,3 +307,35 @@ describe("задача студента на API", () => {
     ).toBeTruthy();
   });
 });
+
+describe("отправка решения (R14)", () => {
+  it("«Отправить» заблокирована, пока идёт запрос", async () => {
+    let answer!: (r: Response) => void;
+    const pending = new Promise<Response>((resolve) => (answer = resolve));
+    serve({
+      "POST /api/tasks/42/submissions": (() =>
+        pending) as unknown as () => Response,
+    });
+    renderAt("/practice/7/task/2");
+    await screen.findByText("Задача 2. Максимум");
+    await userEvent.type(screen.getByLabelText("Код решения"), "int main();");
+    const button = screen.getByRole("button", { name: "Отправить" });
+    await userEvent.click(button);
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(button);
+    answer(
+      new Response(
+        JSON.stringify({
+          id: 101,
+          created_at: "2026-11-27T10:00:00Z",
+          status_text: "Ожидает проверки",
+        }),
+        { status: 201 },
+      ),
+    );
+    expect(await screen.findByText("Загружено, будет проверено")).toBeTruthy();
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    const posts = fetchMock.mock.calls.filter(([, i]) => i?.method === "POST");
+    expect(posts).toHaveLength(1);
+  });
+});

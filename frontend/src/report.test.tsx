@@ -31,6 +31,7 @@ const task = (id: number, position: number, title: string) => ({
 const practice = {
   id: 1,
   title: "Практика. Массивы",
+  course: "Информатика (демо)",
   tasks: [task(10, 0, "Сумма"), task(11, 1, "Слияние")],
 };
 const groups = [
@@ -47,6 +48,7 @@ const result = (
   submission_id: number | null,
   score: number | null,
   ai_level: string | null = null,
+  manual_score: number | null = null,
 ) => ({
   task_id,
   submission_id,
@@ -54,6 +56,7 @@ const result = (
   total: 2,
   failed_labels: [],
   score,
+  manual_score,
   late: false,
   ai_level,
   findings: [],
@@ -123,8 +126,8 @@ const submission = {
   late: false,
   status: "done",
   tests: [
-    verdict(0, "пример", "OK", 50, 9216),
-    verdict(1, "свой", "WA", 12, 3000),
+    verdict(1, "пример", "OK", 50, 9216),
+    verdict(2, "свой", "WA", 12, 3000),
   ],
   ai_level: "none",
   findings: [],
@@ -205,10 +208,10 @@ describe("отчёт на живом API", () => {
     expect(total.textContent).toContain("9");
     expect(total.textContent).toContain("🔒");
     await userEvent.click(total);
-    expect((screen.getByRole("spinbutton") as HTMLInputElement).disabled).toBe(
+    expect((screen.getByLabelText("Итог") as HTMLInputElement).disabled).toBe(
       true,
     );
-    await userEvent.type(screen.getByRole("textbox"), "очно");
+    await userEvent.type(screen.getByLabelText("Комментарий студенту"), "очно");
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     expect(sent("PUT", "/api/teacher/grades/2/1")).toEqual({
       final_comment: "очно",
@@ -225,7 +228,7 @@ describe("отчёт на живом API", () => {
     const total = (await screen.findAllByTestId("total"))[0];
     expect(total.textContent).toContain("8");
     await userEvent.click(total);
-    const input = screen.getByRole("spinbutton");
+    const input = screen.getByLabelText("Итог");
     await userEvent.clear(input);
     await userEvent.type(input, "7");
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
@@ -319,19 +322,18 @@ describe("работа студента на живом API", () => {
     ]);
   });
 
-  it("сохранение балла задачи шлёт PUT итога практики", async () => {
+  it("сохранение балла задачи шлёт ручной балл задачи, итог считает сервер", async () => {
     routes["PUT /api/teacher/grades/1/1"] = {
-      body: { final_score: 7, final_comment: "ок", locked_in_person: false },
+      body: { final_score: 7.5, final_comment: "ок", locked_in_person: false },
     };
     renderAt("/teacher/practice/1/student/1/task/2");
     await heading();
-    const input = screen.getByRole("spinbutton");
+    const input = screen.getByLabelText("Балл задачи");
     await userEvent.clear(input);
-    await userEvent.type(input, "2");
+    await userEvent.type(input, "2,5");
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
-    // итог 8, задача 3 → 2: итог практики 7
     expect(sent("PUT", "/api/teacher/grades/1/1")).toEqual({
-      final_score: 7,
+      task_scores: { "11": 2.5 },
       final_comment: "ок",
       locked_in_person: false,
     });
@@ -356,5 +358,136 @@ describe("работа студента на живом API", () => {
     expect((await heading()).textContent).toBe(
       "Орлова Полина · Задача 2. Слияние",
     );
+  });
+});
+
+describe("ревью R14", () => {
+  const heading = () => screen.findByRole("heading", { level: 2 });
+  const withManual = () => {
+    const [first, ...rest] = report.rows;
+    const tasks = [first.tasks[0], result(11, 101, 3, null, 4)];
+    routes["GET /api/teacher/practices/1/groups/5/report"] = {
+      body: { ...report, rows: [{ ...first, tasks }, ...rest] },
+    };
+  };
+
+  it("крошки отчёта и работы — курс из API, не из демо", async () => {
+    renderAt("/teacher/practice/1/report");
+    await screen.findAllByTestId("student-row");
+    expect(screen.getAllByText("Информатика (демо)").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Алгоритмы и структуры данных/)).toBeNull();
+  });
+
+  it("крошки работы — курс из API", async () => {
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    await heading();
+    expect(screen.getAllByText("Информатика (демо)").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Алгоритмы и структуры данных/)).toBeNull();
+  });
+
+  it("ручной балл задачи — в ячейке отчёта с ✎ и в поле работы", async () => {
+    withManual();
+    renderAt("/teacher/practice/1/report");
+    const row = (await screen.findAllByTestId("student-row"))[0];
+    const cell = within(row).getAllByRole("link")[1].closest("td")!;
+    expect(cell.textContent).toContain("4");
+    expect(within(cell).getByTitle("Изменено вручную")).toBeTruthy();
+    await userEvent.click(within(row).getAllByRole("link")[1]);
+    expect(
+      ((await screen.findByLabelText("Балл задачи")) as HTMLInputElement).value,
+    ).toBe("4");
+    expect(screen.getByText("из 5 · по тестам: 3")).toBeTruthy();
+  });
+
+  it("работа: балл выше максимума — ошибка без запроса, пустое поле снимает ручной балл", async () => {
+    routes["PUT /api/teacher/grades/1/1"] = {
+      body: { final_score: null, final_comment: "ок", locked_in_person: false },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2");
+    await heading();
+    const input = screen.getByLabelText("Балл задачи");
+    await userEvent.clear(input);
+    await userEvent.type(input, "6");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(screen.getByText("Балл должен быть от 0 до 5")).toBeTruthy();
+    expect(sent("PUT", "/api/teacher/grades/1/1")).toBeUndefined();
+    await userEvent.clear(input);
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(sent("PUT", "/api/teacher/grades/1/1").task_scores).toEqual({
+      "11": null,
+    });
+  });
+
+  it("отчёт: итог выше максимума — ошибка, пустой итог уходит как null", async () => {
+    routes["PUT /api/teacher/grades/1/1"] = {
+      body: { final_score: null, final_comment: "ок", locked_in_person: false },
+    };
+    renderAt("/teacher/practice/1/report");
+    await userEvent.click((await screen.findAllByTestId("total"))[0]);
+    const input = screen.getByLabelText("Итог");
+    await userEvent.clear(input);
+    await userEvent.type(input, "11");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(screen.getByText("Балл должен быть от 0 до 10")).toBeTruthy();
+    expect(sent("PUT", "/api/teacher/grades/1/1")).toBeUndefined();
+    await userEvent.clear(input);
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(sent("PUT", "/api/teacher/grades/1/1").final_score).toBeNull();
+  });
+
+  it("итог округляется до сотых при показе и отправке", async () => {
+    const [first, ...rest] = report.rows;
+    routes["GET /api/teacher/practices/1/groups/5/report"] = {
+      body: {
+        ...report,
+        rows: [{ ...first, final_score: 10.149999999999999 }, ...rest],
+      },
+    };
+    routes["PUT /api/teacher/grades/1/1"] = {
+      body: { final_score: 7.13, final_comment: "ок", locked_in_person: false },
+    };
+    renderAt("/teacher/practice/1/report");
+    const total = (await screen.findAllByTestId("total"))[0];
+    expect(total.textContent).toContain("10.15");
+    expect(total.textContent).not.toContain("10.149");
+    await userEvent.click(total);
+    const input = screen.getByLabelText("Итог");
+    await userEvent.clear(input);
+    await userEvent.type(input, "7,125");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    expect(sent("PUT", "/api/teacher/grades/1/1").final_score).toBe(7.13);
+  });
+
+  it("«Выставить в журнал» заблокирована на время запроса", async () => {
+    let answer!: (r: Response) => void;
+    const pending = new Promise<Response>((resolve) => (answer = resolve));
+    const real = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input, init) =>
+      String(input).endsWith("/publish") ? pending : real(input, init),
+    );
+    renderAt("/teacher/practice/1/report");
+    const button = await screen.findByRole("button", {
+      name: "Выставить в журнал",
+    });
+    await userEvent.click(button);
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    answer(
+      json({
+        body: { sent: 1, skipped_locked: 0, skipped_overridden: 0, failed: 0 },
+      }),
+    );
+    expect(
+      await screen.findByText("Отправлено: 1, пропущено очных: 0"),
+    ).toBeTruthy();
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("тест без подписи называется по своему номеру", async () => {
+    routes["GET /api/teacher/submissions/101"] = {
+      body: { ...submission, tests: [verdict(1, "", "OK", 50, 9216)] },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    await heading();
+    expect(screen.getByText("Тест 1")).toBeTruthy();
   });
 });

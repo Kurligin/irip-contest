@@ -1,14 +1,5 @@
 // Отчёт преподавателя и работа студента: запросы к /api/teacher и перевод ответов в форму экранов.
-import { practice as demoPractice } from "../demo/practice";
-import type {
-  CodeLine,
-  Flag,
-  Practice,
-  Ref,
-  Student,
-  Task,
-  Work,
-} from "../demo/types";
+import type { CodeLine, Flag, Ref, Student, Task, Work } from "../demo/types";
 import { ApiError, api } from "./http";
 
 const BASE = "/api/teacher";
@@ -27,7 +18,12 @@ type TaskApi = {
   starred: boolean;
   rules: Record<string, unknown>;
 };
-type PracticeApi = { id: number; title: string; tasks: TaskApi[] };
+type PracticeApi = {
+  id: number;
+  title: string;
+  course: string;
+  tasks: TaskApi[];
+};
 export type GroupApi = { group_id: number; name: string };
 /** analysis/rules.py Finding; анализ пока не в main — поля проверяются */
 type Finding = { kind?: string; text?: string; line?: number };
@@ -36,7 +32,10 @@ type TaskResult = {
   submission_id: number | null;
   passed: number;
   total: number;
+  /** балл прогона */
   score: number | null;
+  /** балл, выставленный преподавателем, — главнее балла прогона */
+  manual_score: number | null;
   late: boolean;
   ai_level: string | null;
   findings: unknown[];
@@ -87,7 +86,10 @@ type SubmissionApi = {
   similar_to: unknown[];
 };
 export type GradeBody = {
-  final_score?: number;
+  /** null — итог снова считается по задачам */
+  final_score?: number | null;
+  /** id задачи → ручной балл, null — снять ручной балл */
+  task_scores?: Record<number, number | null>;
   final_comment: string;
   locked_in_person: boolean;
 };
@@ -103,6 +105,10 @@ export type GradeApi = {
 export type ReportStudent = Student & {
   /** id засчитанной отправки по каждой задаче, null — не сдано */
   submissions: (number | null)[];
+  /** баллы прогона по задачам; в scores — ручной балл, если выставлен */
+  runScores: (number | null)[];
+  /** балл задачи правлен вручную */
+  manual: boolean[];
   prelim: number | null;
 };
 
@@ -144,13 +150,28 @@ export const hasFlags = (s: Student) =>
 export const sum = (s: Student) =>
   s.scores.reduce<number>((a, b) => a + (b ?? 0), 0);
 
+export const round2 = (x: number) => Math.round(x * 100) / 100;
+
 /** итог строки: ручной, иначе предварительный, иначе сумма по задачам */
-export const currentTotal = (s: ReportStudent) => s.total ?? s.prelim ?? sum(s);
+export const currentTotal = (s: ReportStudent) =>
+  round2(s.total ?? s.prelim ?? sum(s));
+
+/** балл из поля: пусто → null, запятая как точка; вне 0…max — текст ошибки */
+export function parseScore(text: string, max: number): number | null | string {
+  const t = text.trim().replace(",", ".");
+  if (!t) return null;
+  const v = Number(t);
+  if (!Number.isFinite(v) || v < 0 || v > max)
+    return `Балл должен быть от 0 до ${max}`;
+  return round2(v);
+}
 
 const toStudent = (r: ReportRow): ReportStudent => ({
   id: r.user.id,
   name: r.user.name,
-  scores: r.tasks.map((t) => t.score),
+  scores: r.tasks.map((t) => t.manual_score ?? t.score),
+  runScores: r.tasks.map((t) => t.score),
+  manual: r.tasks.map((t) => t.manual_score !== null),
   submissions: r.tasks.map((t) => t.submission_id),
   flags: r.tasks.map(flagsOf),
   locked: r.locked_in_person,
@@ -174,11 +195,12 @@ const toTask = (t: TaskApi, i: number): Task => ({
   method: (t.rules.required_method as string | undefined) ?? "",
 });
 
-// shortcut: курса и раздела API не отдаёт — подписи крошек из демо, пока их нет в ответе практики
-const toPractice = (p: PracticeApi, group: string): Practice => ({
-  ...demoPractice,
+/** раздела курса API не отдаёт — крошка раздела пустая */
+const toPractice = (p: PracticeApi, group: string) => ({
   id: p.id,
   title: p.title,
+  course: p.course,
+  section: "",
   group,
 });
 
@@ -241,7 +263,12 @@ const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 const lineRef = (line: unknown): Ref | undefined =>
   typeof line === "number" ? { line, label: `строка ${line}` } : undefined;
 
-function toWork(sub: SubmissionApi, task: Task, score: number): Work {
+function toWork(
+  sub: SubmissionApi,
+  task: Task,
+  score: number,
+  testScore: number,
+): Work {
   const at = new Date(sub.created_at);
   const found = findings(sub.findings);
   const runs = sub.tests.filter((t) => t.verdict !== null);
@@ -263,10 +290,10 @@ function toWork(sub: SubmissionApi, task: Task, score: number): Work {
     language: LANG[sub.lang] ?? sub.lang,
     code,
     score,
-    testScore: score,
+    testScore,
     comment: "",
     tests: runs.map((t) => ({
-      name: t.label || `Тест ${t.position + 1}`,
+      name: t.label || `Тест ${t.position}`,
       time: t.time_ms === null ? "—" : seconds(t.time_ms),
       memory: t.memory_kb === null ? "—" : megabytes(t.memory_kb),
       ok: t.verdict === "OK",
@@ -331,7 +358,15 @@ export async function getWork(
       group: group.group_id,
       student,
       task,
-      work: sub && toWork(sub, task, student.scores[n - 1] ?? 0),
+      taskId: p.tasks[n - 1].id,
+      work:
+        sub &&
+        toWork(
+          sub,
+          task,
+          student.scores[n - 1] ?? 0,
+          student.runScores[n - 1] ?? 0,
+        ),
       prev: at > 0 ? order[at - 1] : undefined,
       next: at >= 0 ? order[at + 1] : undefined,
       nextFlagged: next && {

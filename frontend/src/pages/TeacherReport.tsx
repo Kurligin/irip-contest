@@ -11,6 +11,7 @@ import {
   getReport,
   hasFlags,
   lastRun,
+  parseScore,
   publish,
   saveGrade,
   type PublishApi,
@@ -43,7 +44,9 @@ function EditRow({ student, id, max, colSpan, onSaved, onCancel }: EditProps) {
   const [locked, setLocked] = useState(student.locked);
   const [error, setError] = useState("");
   const save = () => {
-    const score = Math.min(max, Math.max(0, Number(total) || 0));
+    // пустое поле — итог снова считается по задачам
+    const score = parseScore(total, max);
+    if (typeof score === "string") return setError(score);
     // выставленное очно не перезаписываем баллом отсюда
     const body = { final_comment: comment, locked_in_person: locked };
     saveGrade(student.id, id, locked ? body : { ...body, final_score: score })
@@ -63,9 +66,9 @@ function EditRow({ student, id, max, colSpan, onSaved, onCancel }: EditProps) {
           <label>
             Итог{" "}
             <input
-              type="number"
-              min={0}
-              max={max}
+              type="text"
+              inputMode="decimal"
+              aria-label="Итог"
               value={total}
               disabled={locked}
               onChange={(e) => setTotal(e.target.value)}
@@ -122,6 +125,7 @@ export function TeacherReport() {
   const [run, setRun] = useState<RunApi | null>(null);
   const [sent, setSent] = useState<PublishApi | null>(null);
   const [error, setError] = useState("");
+  const [publishing, setPublishing] = useState(false);
   const gid = typeof data === "object" ? data?.group?.group_id : undefined;
 
   useEffect(() => {
@@ -198,8 +202,15 @@ export function TeacherReport() {
         )}
         <button
           className="btn lg"
-          disabled={!gid}
-          onClick={() => act(publish(id, gid!).then(setSent))}
+          disabled={!gid || publishing || busy}
+          onClick={() => {
+            setPublishing(true);
+            act(
+              publish(id, gid!)
+                .then(setSent)
+                .finally(() => setPublishing(false)),
+            );
+          }}
         >
           Выставить в журнал
         </button>
@@ -269,6 +280,12 @@ export function TeacherReport() {
                           onClick={() => navigate(workUrl(s, i + 1))}
                         >
                           <Link to={workUrl(s, i + 1)}>{score ?? "…"}</Link>
+                          {s.manual[i] && (
+                            <span className="edited" title="Изменено вручную">
+                              {" "}
+                              ✎
+                            </span>
+                          )}
                           {s.flags[i].map((f, j) => (
                             <span
                               className={`dot ${f.kind}`}

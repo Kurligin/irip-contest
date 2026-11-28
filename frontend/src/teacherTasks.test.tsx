@@ -242,3 +242,55 @@ describe("группы", () => {
     );
   });
 });
+
+describe("ревью R14", () => {
+  it("ответ генерации не попадает в другую задачу; «+ Свой тест» ждёт генерацию", async () => {
+    const other: ApiTask = { ...task, id: 8, position: 2, title: "Разность" };
+    routes["GET /api/teacher/practices/1"] = () =>
+      json({ ...practice, tasks: [task, other] });
+    routes["GET /api/teacher/tasks/8/tests"] = () =>
+      json([test({ id: 9, label: "свой второй" })]);
+    let answer!: (r: Response) => void;
+    routes["POST /api/teacher/tasks/7/tests/generate"] = () =>
+      new Promise((resolve) => (answer = resolve));
+    renderAt("/teacher/practice/1/tests");
+    await userEvent.click(await screen.findByText("⟳ Сгенерировать тесты"));
+    const custom = screen.getByRole("button", { name: "+ Свой тест" });
+    expect((custom as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByTitle("Следующая"));
+    expect(await screen.findByText("свой второй")).toBeTruthy();
+    answer(json([test({ id: 20, label: "сгенерирован для первой" })]));
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "+ Свой тест",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    expect(screen.queryByText("сгенерирован для первой")).toBeNull();
+    expect(screen.getByText("свой второй")).toBeTruthy();
+  });
+
+  it("«Открыть отчёт» ведёт на отчёт той же группы", async () => {
+    routes["GET /api/teacher/practices/1/runs"] = () =>
+      json([
+        {
+          id: 3,
+          group_id: 4,
+          scheduled_at: "2026-11-28T10:00:00Z",
+          nightly: false,
+          status: "done",
+          started_at: null,
+          finished_at: null,
+          error: null,
+        },
+      ]);
+    renderAt("/teacher/practice/1/groups");
+    const link = await screen.findByText("Открыть отчёт →");
+    expect(link.getAttribute("href")).toBe(
+      "/teacher/practice/1/report?group=4",
+    );
+  });
+});

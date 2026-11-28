@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   errorText,
@@ -81,6 +81,9 @@ export function TeacherTests() {
     data && !("error" in data)
       ? data.tasks[Math.min(n, data.tasks.length) - 1]
       : undefined;
+  // долгий ответ пишем, только если его задача всё ещё открыта
+  const current = useRef<number | undefined>(undefined);
+  current.current = task?.id;
 
   useEffect(() => {
     if (!task) return;
@@ -104,6 +107,9 @@ export function TeacherTests() {
       </TeacherLayout>
     );
   const taskId = task.id;
+  const setMine = (list: Item[]) => {
+    if (current.current === taskId) setTests(list);
+  };
 
   async function act(
     busy: NonNullable<Note["busy"]>,
@@ -119,7 +125,7 @@ export function TeacherTests() {
   }
 
   const generate = () =>
-    act("tests", async () => setTests((await generateTests(taskId)).map(item)));
+    act("tests", async () => setMine((await generateTests(taskId)).map(item)));
 
   // эталон без редактора: сгенерировать и сразу сохранить, ответы тестов пересчитает сервер
   const generateRef = () =>
@@ -129,15 +135,13 @@ export function TeacherTests() {
         task.reference_lang ?? "python",
       );
       await saveReference(taskId, draft.lang, draft.source);
-      setTests((await getTests(taskId)).map(item));
+      setMine((await getTests(taskId)).map(item));
       setVersion((v) => v + 1);
     });
 
   const save = () =>
     act("save", async () => {
-      setTests(
-        (await saveTests(taskId, (tests ?? []).map(testBody))).map(item),
-      );
+      setMine((await saveTests(taskId, (tests ?? []).map(testBody))).map(item));
     });
 
   const update = (key: number, change: Partial<Item>) =>
@@ -232,7 +236,11 @@ export function TeacherTests() {
           >
             {note.busy === "tests" ? "Генерируем…" : "⟳ Сгенерировать тесты"}
           </button>
-          <button className="btn secondary" onClick={addCustom}>
+          <button
+            className="btn secondary"
+            disabled={note.busy !== undefined}
+            onClick={addCustom}
+          >
             + Свой тест
           </button>
         </div>

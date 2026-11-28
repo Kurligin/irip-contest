@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  currentTotal,
   errorText,
   getWork,
   locateSubmission,
+  parseScore,
   saveGrade,
   type ReportStudent,
 } from "../api/report";
@@ -46,16 +46,18 @@ export function WorkRedirect() {
 type GradeProps = {
   id: string;
   student: ReportStudent;
+  taskId: number;
   taskScore: number;
   maxScore: number;
   testScore: number;
   children?: ReactNode;
 };
 
-/** балл и комментарий в API — на всю практику: балл задачи меняет итог на разницу */
+/** ручной балл задачи хранит сервер и сам пересчитывает итог; комментарий — на всю практику */
 function GradeForm({
   id,
   student,
+  taskId,
   taskScore,
   maxScore,
   testScore,
@@ -66,12 +68,17 @@ function GradeForm({
   const [locked, setLocked] = useState(student.locked);
   const [status, setStatus] = useState("");
   const save = () => {
-    const value = Math.min(maxScore, Math.max(0, Number(score) || 0));
-    const total = currentTotal(student) - taskScore + value;
+    // пустое поле — снять ручной балл, вернуть балл по тестам
+    const value = parseScore(score, maxScore);
+    if (typeof value === "string") return setStatus(value);
     // выставленное очно не перезаписываем баллом отсюда
     const body = { final_comment: comment, locked_in_person: locked };
     setStatus("");
-    saveGrade(student.id, id, locked ? body : { ...body, final_score: total })
+    saveGrade(
+      student.id,
+      id,
+      locked ? body : { ...body, task_scores: { [taskId]: value } },
+    )
       .then(() => setStatus("Сохранено"))
       .catch((e) => setStatus(errorText(e)));
   };
@@ -79,7 +86,9 @@ function GradeForm({
     <>
       <div className="row" style={{ marginBottom: 12 }}>
         <input
-          type="number"
+          type="text"
+          inputMode="decimal"
+          aria-label="Балл задачи"
           value={score}
           disabled={locked}
           onChange={(e) => setScore(e.target.value)}
@@ -217,6 +226,7 @@ export function TeacherWork() {
               <GradeForm
                 id={id}
                 student={student}
+                taskId={data.taskId}
                 taskScore={work.score}
                 maxScore={task.maxScore}
                 testScore={work.testScore}

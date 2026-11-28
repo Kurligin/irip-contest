@@ -178,7 +178,7 @@ export function TeacherGroups() {
                     {run?.status === "done" && (
                       <Link
                         className="small"
-                        to={`/teacher/practice/${id}/report`}
+                        to={`/teacher/practice/${id}/report?group=${g.group_id}`}
                       >
                         Открыть отчёт →
                       </Link>

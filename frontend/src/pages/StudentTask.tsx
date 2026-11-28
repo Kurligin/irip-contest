@@ -40,6 +40,7 @@ export function StudentTask() {
   const [file, setFile] = useState<File | null>(null);
   const [justSent, setJustSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
     if (!data || "error" in data || !data.task || !data.history) return;
@@ -71,7 +72,8 @@ export function StudentTask() {
 
   async function send(e: FormEvent) {
     e.preventDefault();
-    if (!task) return;
+    if (!task || sending) return;
+    setSending(true);
     try {
       const sent = await submitSolution(task.id, language, file ?? code);
       setHistory((h) => [sent, ...h]);
@@ -79,6 +81,8 @@ export function StudentTask() {
       setError(null);
     } catch (err) {
       setError(errorText(err));
+    } finally {
+      setSending(false);
     }
   }
 
@@ -175,7 +179,7 @@ export function StudentTask() {
                 aria-label="Файл решения"
               />
             </label>
-            <button className="btn lg" type="submit">
+            <button className="btn lg" type="submit" disabled={sending}>
               Отправить
             </button>
           </div>
