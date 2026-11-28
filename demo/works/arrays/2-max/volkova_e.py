@@ -1,5 +1,5 @@
 def find_max_with_position(values):
-    """Возвращает максимальный элемент и номер его первого вхождения (с единицы)."""
+    """Возвращает максимальный элемент и номер его первого вхождения (с единицы)."""
     max_value = values[0]
     max_index = 0
     for index, value in enumerate(values):
