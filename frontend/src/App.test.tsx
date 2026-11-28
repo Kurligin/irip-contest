@@ -127,3 +127,17 @@ describe("ячейка отчёта", () => {
     );
   });
 });
+
+describe("причины флагов текстом", () => {
+  const komarov =
+    "4. Слияние: Подозрение на использование ИИ: сильное (стиль, совпадение с нейросетью)";
+
+  it("в режиме «только с флагами» — под строкой студента", async () => {
+    renderAt("/teacher/practice/1/report");
+    await screen.findAllByTestId("student-row");
+    expect(screen.queryByText(komarov)).toBeNull();
+    await userEvent.click(screen.getByLabelText("только с флагами"));
+    expect(screen.getByText(komarov)).toBeTruthy();
+    expect(screen.getAllByTestId("student-row")).toHaveLength(6);
+  });
+});

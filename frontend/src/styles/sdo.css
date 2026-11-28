@@ -250,6 +250,10 @@ details.test pre { max-height: 140px; overflow: auto; }
 .dot.bad { background: var(--danger); }
 .dot.warn { background: var(--warning); }
 .dot.late { background: var(--fg-muted); }
+/* report, «только с флагами»: flag reasons as text under the student's row */
+.flags-row td { padding-top: 0; color: var(--fg-muted); }
+.flag-text { display: inline-block; margin-right: 18px; }
+.flag-text .dot { margin: 0 5px 0 0; }
 
 /* Работа */
 .editor { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-bottom: 16px; }
