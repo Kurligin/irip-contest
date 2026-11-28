@@ -260,3 +260,42 @@ def test_get_sandbox_judge0() -> None:
     assert isinstance(sandbox, Judge0Sandbox)
     assert sandbox.name == "judge0"
     assert set(sandbox.languages()) == {"c", "cpp", "python", "go", "rust", "java"}
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_versions_from_judge0() -> None:
+    route = respx.get(f"{URL}/languages").mock(
+        return_value=httpx.Response(
+            200,
+            json=[
+                {"id": 71, "name": "Python (3.8.1)"},
+                {"id": 54, "name": "C++ (GCC 9.2.0)"},
+                {"id": 999, "name": "Brainfuck (1.0)"},
+                {"id": 62},
+                "junk",
+            ],
+        )
+    )
+    versions = await Judge0Sandbox(URL, auth_token="tok").versions()
+    assert versions == {"python": "Python (3.8.1)", "cpp": "C++ (GCC 9.2.0)"}
+    assert route.calls.last.request.headers["X-Auth-Token"] == "tok"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(503),
+        httpx.Response(200, text="<html>"),
+        httpx.ConnectError("refused"),
+    ],
+)
+@pytest.mark.anyio
+@respx.mock
+async def test_versions_error_is_empty(reply: httpx.Response | Exception) -> None:
+    route = respx.get(f"{URL}/languages")
+    if isinstance(reply, Exception):
+        route.mock(side_effect=reply)
+    else:
+        route.mock(return_value=reply)
+    assert await Judge0Sandbox(URL).versions() == {}

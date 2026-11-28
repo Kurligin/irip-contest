@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import logging
 import time
 from typing import Any
 
@@ -7,6 +8,8 @@ import httpx
 
 from app.sandbox.base import Limits, RunResult, RunStatus
 from app.sandbox.langs import JUDGE0_IDS
+
+log = logging.getLogger(__name__)
 
 BATCH_SIZE = 20  # Judge0 max_submission_batch_size
 POLL_FIELDS = "token,status"
@@ -118,6 +121,25 @@ class Judge0Sandbox:
 
     def languages(self) -> list[str]:
         return list(JUDGE0_IDS)
+
+    async def versions(self) -> dict[str, str]:
+        """Language -> Judge0's own name with the version: "Python (3.8.1)"."""
+        ours = {judge0_id: lang for lang, judge0_id in JUDGE0_IDS.items()}
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.base_url, headers=self.headers, timeout=10
+            ) as client:
+                response = await client.get("/languages")
+                response.raise_for_status()
+                reply = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("judge0: no language versions: %r", exc)
+            return {}
+        versions = {}
+        for item in reply if isinstance(reply, list) else []:
+            if isinstance(item, dict) and item.get("id") in ours and item.get("name"):
+                versions[ours[item["id"]]] = str(item["name"])
+        return versions
 
     async def run_many(
         self, lang: str, source: str, stdins: list[str], limits: Limits
