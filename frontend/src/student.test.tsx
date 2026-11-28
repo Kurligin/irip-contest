@@ -26,6 +26,7 @@ const practice = (over: Partial<PracticeOut> = {}): PracticeOut => ({
       starred: false,
       solved: true,
       submitted: true,
+      score: null,
     },
     {
       id: 42,
@@ -35,6 +36,7 @@ const practice = (over: Partial<PracticeOut> = {}): PracticeOut => ({
       starred: true,
       solved: false,
       submitted: true,
+      score: null,
     },
     {
       id: 43,
@@ -44,6 +46,7 @@ const practice = (over: Partial<PracticeOut> = {}): PracticeOut => ({
       starred: false,
       solved: false,
       submitted: false,
+      score: null,
     },
   ],
   progress: { solved: 1, total: 3 },
@@ -125,24 +128,54 @@ describe("урок студента на API", () => {
     expect(total.parentElement?.textContent).toBe("1 / 3");
     expect(screen.getByText("33%")).toBeTruthy();
     expect(screen.getByText("Алгоритмы и структуры данных")).toBeTruthy();
-    expect(screen.getByText("✓ Решено · 10 / 10")).toBeTruthy();
+    expect(screen.getByText("✓ Решено")).toBeTruthy(); // балла до публикации нет
     expect(screen.getByText("Ожидает проверки")).toBeTruthy();
     expect(screen.getByText("Не начато")).toBeTruthy();
   });
 
-  it("до публикации баллов нет, после — из ответа", async () => {
-    const { unmount } = renderAt("/practice/7");
+  it("до публикации баллов и комментария нет", async () => {
+    renderAt("/practice/7");
     const points = await screen.findByText("/ 40");
     expect(points.parentElement?.textContent).toBe("— / 40");
-    unmount();
+    expect(screen.queryByText(/ \/ 10$/)).toBeNull();
+    expect(screen.queryByText("Комментарий преподавателя")).toBeNull();
+  });
+
+  it("после публикации — балл каждой задачи и итог с запятой", async () => {
+    const [sum, max, pairs] = practice().tasks;
     serve({
       "GET /api/practices/7": json(
-        practice({ published: { score: 17, comment: "" } }),
+        practice({
+          tasks: [
+            { ...sum, score: 9.5 }, // «решено» — как отдаёт API, не по баллу
+            { ...max, score: 4.5 },
+            pairs,
+          ],
+          published: { score: 14, comment: "" },
+        }),
       ),
     });
     renderAt("/practice/7");
-    expect((await screen.findByText("/ 40")).parentElement?.textContent).toBe(
-      "17 / 40",
+    expect(await screen.findByText("✓ Решено · 9,5 / 10")).toBeTruthy();
+    expect(screen.getByText("Проверено · 4,5 / 10")).toBeTruthy();
+    expect(screen.getByText("Не начато")).toBeTruthy();
+    expect(screen.getByText("/ 40").parentElement?.textContent).toBe("14 / 40");
+    expect(screen.queryByText("Комментарий преподавателя")).toBeNull();
+  });
+
+  it("комментарий преподавателя после публикации", async () => {
+    serve({
+      "GET /api/practices/7": json(
+        practice({
+          published: { score: 17.5, comment: "Разберите пустой ввод" },
+        }),
+      ),
+    });
+    renderAt("/practice/7");
+    expect(await screen.findByText("Комментарий преподавателя")).toBeTruthy();
+    expect(screen.getByText("Разберите пустой ввод")).toBeTruthy();
+    expect(screen.getByText("/ 40").parentElement?.textContent).toBe(
+      "17,5 / 40",
     );
   });
 
@@ -160,6 +193,9 @@ describe("задача студента на API", () => {
     renderAt("/practice/7/task/2");
     expect(await screen.findByText("Задача 2. Максимум")).toBeTruthy();
     expect(screen.getByText("1 секунда")).toBeTruthy();
+    expect(screen.getByText("Найдите максимум массива").style.whiteSpace).toBe(
+      "pre-wrap",
+    );
     expect(fetchMock).toHaveBeenCalledWith("/api/tasks/42", expect.anything());
   });
 
@@ -244,7 +280,7 @@ describe("задача студента на API", () => {
   it("после публикации — балл и тесты из снимка", async () => {
     serve({
       "GET /api/tasks/42/submissions": json({
-        score: 6,
+        score: 6.5,
         submissions: [
           {
             ...waiting,
@@ -256,7 +292,7 @@ describe("задача студента на API", () => {
       } satisfies History),
     });
     renderAt("/practice/7/task/2");
-    expect(await screen.findByText("6 / 10")).toBeTruthy();
+    expect(await screen.findByText("6,5 / 10")).toBeTruthy();
     expect(screen.getByText("Пройдено тестов: 1 из 2")).toBeTruthy();
   });
 

@@ -2,32 +2,22 @@ import { Link, useParams } from "react-router-dom";
 import {
   deadlineText,
   getLesson,
+  num,
   type Failed,
   type TaskItem,
 } from "../api/student";
 import { SdoLayout, type Crumb } from "../SdoLayout";
 import { useLoad } from "../useLoad";
 
-function StatusChip({
-  task,
-  published,
-}: {
-  task: TaskItem;
-  published: boolean;
-}) {
-  // solved на бэкенде — балл не ниже максимума, поэтому показываем максимум
-  if (task.solved)
-    return (
-      <span className="chip ok">
-        ✓ Решено · {task.max_score} / {task.max_score}
-      </span>
-    );
+/** балл задачи — только опубликованный (score из API), до публикации его нет */
+function StatusChip({ task }: { task: TaskItem }) {
+  const points =
+    task.score === null ? "" : ` · ${num(task.score)} / ${num(task.max_score)}`;
+  if (task.solved) return <span className="chip ok">✓ Решено{points}</span>;
+  if (task.score !== null)
+    return <span className="chip">Проверено{points}</span>;
   if (task.submitted)
-    return published ? (
-      <span className="chip">Проверено</span>
-    ) : (
-      <span className="chip info">Ожидает проверки</span>
-    );
+    return <span className="chip info">Ожидает проверки</span>;
   return <span className="chip">Не начато</span>;
 }
 
@@ -79,7 +69,7 @@ export function StudentLesson() {
               <span className="n">{t.position}</span>
               {t.title}
               {t.starred && " ★"}
-              <StatusChip task={t} published={published !== null} />
+              <StatusChip task={t} />
             </Link>
           ))}
         </section>
@@ -102,11 +92,26 @@ export function StudentLesson() {
             <div>
               <div className="muted">Баллы</div>
               <div className="num" style={{ fontSize: 24, fontWeight: 700 }}>
-                {published?.score ?? "—"}{" "}
-                <span className="muted">/ {maxPoints}</span>
+                {published?.score == null ? "—" : num(published.score)}{" "}
+                <span className="muted">/ {num(maxPoints)}</span>
               </div>
             </div>
           </div>
+          {published?.comment && (
+            <>
+              <hr
+                style={{
+                  border: 0,
+                  borderTop: "1px solid var(--line)",
+                  margin: "16px 0",
+                }}
+              />
+              <div className="muted">Комментарий преподавателя</div>
+              <p style={{ marginTop: 4, whiteSpace: "pre-wrap" }}>
+                {published.comment}
+              </p>
+            </>
+          )}
           {deadline && (
             <>
               <hr

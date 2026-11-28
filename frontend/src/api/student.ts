@@ -9,6 +9,8 @@ export type TaskItem = {
   starred: boolean;
   solved: boolean;
   submitted: boolean;
+  /** опубликованный балл задачи; null — не опубликован или не сдано */
+  score: number | null;
 };
 
 export type PracticeOut = {
@@ -138,3 +140,6 @@ export const sentWhen = (at: string) =>
 /** «3 декабря, 23:59»; с годом — «3 декабря 2026, 23:59» */
 export const deadlineText = (at: string, withYear = false) =>
   `${ru({ day: "numeric", month: "long" }, at)}${withYear ? ` ${ru({ year: "numeric" }, at)}` : ""}, ${time(at)}`;
+
+/** 4.5 → «4,5» */
+export const num = (value: number) => value.toLocaleString("ru-RU");

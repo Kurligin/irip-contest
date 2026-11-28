@@ -6,6 +6,7 @@ import {
   getStudentTask,
   LANG_LABELS,
   langOfFile,
+  num,
   sentWhen,
   shortWhen,
   submitSolution,
@@ -98,7 +99,7 @@ export function StudentTask() {
         <h1>
           Задача {n}. {task.title}
         </h1>
-        <span className="chip">Макс. балл: {task.max_score}</span>
+        <span className="chip">Макс. балл: {num(task.max_score)}</span>
         {practice.deadline && (
           <span className="chip">
             Дедлайн: {deadlineText(practice.deadline)}
@@ -212,7 +213,8 @@ export function StudentTask() {
                     {s.verdicts ? (
                       <>
                         <b>
-                          {score ?? "—"} / {task.max_score}
+                          {score === null ? "—" : num(score)} /{" "}
+                          {num(task.max_score)}
                         </b>
                         <div className="small">
                           Пройдено тестов:{" "}
