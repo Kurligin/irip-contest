@@ -478,3 +478,51 @@ def test_batch_with_the_analyzer_writes_analyses(session: Session) -> None:
         subs[1].id,
         subs[0].id,
     ]
+
+
+def test_db_error_in_one_analysis_keeps_the_batch(session: Session) -> None:
+    from app.analysis.analyze import Analyzer
+    from app.models import Analysis
+
+    practice, group = _practice(session, (5.0,))
+    task = practice.tasks[0]
+    users = [_student(session, group, n) for n in (1, 2)]
+    subs = [_submit(session, user, task, "OK OK") for user in users]
+    good = Analyzer()
+
+    async def analyze(session: Session, sub: Submission) -> None:
+        if sub.id == subs[0].id:
+            # a row of a missing submission: the flush fails on the foreign key
+            session.add(Analysis(submission_id=10**6))
+            session.flush()
+        await good(session, sub)
+
+    batch = schedule_batch(session, practice.id, group.id, None)
+    batch.scheduled_at = datetime.now(UTC) - timedelta(minutes=1)
+    session.commit()
+    assert asyncio.run(run_once(session, FakeSandbox(), analyze))
+    assert batch.status == "done"
+    assert all(_grade(session, u, practice).task_scores for u in users)
+    assert session.get(Analysis, subs[0].id) is None
+    assert session.get(Analysis, subs[1].id) is not None
+
+
+def test_failed_batch_is_marked_failed_not_left_running(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import queue
+    from app.models import Analysis
+
+    practice, group = _practice(session, (5.0,))
+
+    async def broken(session: Session, *args: object) -> None:
+        session.add(Analysis(submission_id=10**6))
+        session.flush()
+
+    monkeypatch.setattr(queue, "process_batch", broken)
+    batch = schedule_batch(session, practice.id, group.id, None)
+    batch.scheduled_at = datetime.now(UTC) - timedelta(minutes=1)
+    session.commit()
+    assert asyncio.run(run_once(session, FakeSandbox()))
+    assert batch.status == "failed"
+    assert "IntegrityError" in batch.error

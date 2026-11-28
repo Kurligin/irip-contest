@@ -164,11 +164,14 @@ async def process_batch(
 
     if analyze is not None:
         for sub in to_judge:
+            sub_id = sub.id  # read before: a failed flush would make this raise
             try:
-                await analyze(session, sub)
+                # a database error in one analysis rolls back only its savepoint
+                with session.begin_nested():
+                    await analyze(session, sub)
             except Exception:
                 # the analysis is advisory: verdicts and scores still count
-                log.exception("analysis of submission %s failed", sub.id)
+                log.exception("analysis of submission %s failed", sub_id)
 
     for user_id in user_ids:
         grade = session.scalars(
@@ -218,14 +221,17 @@ async def run_once(
     batch.status = "running"
     batch.started_at = now
     session.commit()
+    batch_id = batch.id
 
     try:
         await process_batch(session, sandbox, batch, analyze)
         if batch.status != "failed":
             batch.status = "done"
     except Exception as exc:
-        log.exception("batch %s failed", batch.id)
+        # roll back first: reading batch.id in a session that needs a rollback
+        # raises again and would leave the run "running" for good
         session.rollback()
+        log.exception("batch %s failed", batch_id)
         batch.status = "failed"
         batch.error = f"{type(exc).__name__}: {exc}"
     batch.finished_at = datetime.now(UTC)
