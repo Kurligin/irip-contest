@@ -860,18 +860,18 @@ def test_generated_set_starts_with_examples_from_statement(
 ) -> None:
     world.task.examples = [
         {"input": "1 2\n", "output": "3\n"},
-        {"input": "2 2\n", "output": "5\n"},  # a typo in the statement
+        {"input": "2 3\n", "output": "6\n"},  # a typo in the statement
     ]
     session.commit()
     login(client, world.teacher)
     fakes.llm = FakeLLM(json_answers=(items(*FULL),))
     fakes.sandbox = ref_sandbox()
-    fakes.sandbox.programs[REF]["2 2\n"] = ok("4\n")
+    fakes.sandbox.programs[REF]["2 3\n"] = ok("5\n")
     tests = client.post(f"/api/teacher/tasks/{world.task.id}/tests/generate").json()
     assert [t["kind"] for t in tests] == ["example", "example", "custom", *FULL]
     assert [(t["input"], t["expected"], t["valid"]) for t in tests[:2]] == [
         ("1 2\n", "3\n", True),
-        ("2 2\n", "5\n", False),
+        ("2 3\n", "6\n", False),
     ]
     assert [t["position"] for t in tests] == list(range(1, len(tests) + 1))
 
