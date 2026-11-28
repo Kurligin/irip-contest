@@ -3,7 +3,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from app.analysis.similarity import find_similar, fingerprint, similarity
+from app.analysis.similarity import (
+    common_prints,
+    find_similar,
+    fingerprint,
+    similarity,
+)
 
 BINSEARCH = """\
 # binary search for x in a sorted array
@@ -202,3 +207,20 @@ def test_fingerprint_same_in_every_process() -> None:
         for seed in ("1", "2")
     }
     assert len(outputs) == 1
+
+
+def test_common_prints_need_enough_works() -> None:
+    prints = [frozenset({1, 2, 3})] * 4
+    assert common_prints(prints) == frozenset()
+
+
+def test_common_prints_are_shared_by_half_of_the_works() -> None:
+    prints = [
+        frozenset({1, 2, 10}),
+        frozenset({1, 2, 11}),
+        frozenset({1, 3, 12}),
+        frozenset({1, 3, 13}),
+        frozenset({1, 4, 14}),
+    ]
+    # 1 is in all five, 2 and 3 in two of five (under half), the rest in one
+    assert common_prints(prints) == frozenset({1})

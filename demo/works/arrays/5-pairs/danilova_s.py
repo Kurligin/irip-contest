@@ -3,7 +3,7 @@ from typing import List
 
 
 def count_pairs_with_sum(numbers: List[int], target: int) -> int:
-    """Подсчитывает количество пар индексов i < j, для которых numbers[i] + numbers[j] == target.
+    """Подсчитывает количество пар индексов i < j, для которых numbers[i] + numbers[j] == target.
 
     Используется хеш-таблица: для каждого элемента проверяем, сколько раз
     ранее встречалось дополняющее его до target значение. Это даёт
