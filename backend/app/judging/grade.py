@@ -27,15 +27,16 @@ def task_score(verdicts: list[Verdict], max_score: float, scoring: str) -> float
 
 def only_examples(results: Sequence[tuple[str, str]]) -> bool:
     """(test kind, verdict) of the valid tests: every example of the statement passed
-    and no hidden test did, with at least ONLY_EXAMPLES_MIN_HIDDEN of them. That is
-    what printing the expected answers gives."""
+    and every hidden test, at least ONLY_EXAMPLES_MIN_HIDDEN of them, gave a wrong
+    answer. That is what printing the expected answers gives; a slow solution
+    (TLE), a crash (RE) or a sandbox failure (IE) is something else."""
     examples = [verdict for kind, verdict in results if kind == "example"]
     hidden = [verdict for kind, verdict in results if kind != "example"]
     return (
         bool(examples)
         and all(v == "OK" for v in examples)
         and len(hidden) >= ONLY_EXAMPLES_MIN_HIDDEN
-        and "OK" not in hidden
+        and all(v == "WA" for v in hidden)
     )
 
 

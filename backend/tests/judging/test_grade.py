@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from app.judging.grade import only_examples, pick_counted, task_score
 from app.models import Submission
 
@@ -84,8 +86,15 @@ EXAMPLES_OK = [("example", "OK"), ("example", "OK")]
 
 
 def test_only_examples_true() -> None:
-    hidden = [("edge", "WA"), ("killer", "TLE"), ("easy", "RE"), ("medium", "WA")]
+    hidden = [("edge", "WA"), ("killer", "WA"), ("easy", "WA"), ("medium", "WA")]
     assert only_examples(EXAMPLES_OK + hidden)
+
+
+@pytest.mark.parametrize("failure", ["TLE", "RE", "IE", "MLE", "OLE", "CE"])
+def test_slow_or_crashing_hidden_tests_are_not_printed_answers(failure: str) -> None:
+    # a slow solution or a sandbox failure is not printing ready answers
+    hidden = [("edge", "WA"), ("killer", failure), ("easy", "WA")]
+    assert not only_examples(EXAMPLES_OK + hidden)
 
 
 def test_one_hidden_passed_is_false() -> None:
