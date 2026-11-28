@@ -63,6 +63,7 @@ class TaskItem(BaseModel):
     starred: bool
     solved: bool
     submitted: bool
+    score: float | None  # published only
 
 
 class PracticeOut(BaseModel):
@@ -218,6 +219,7 @@ def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> Practi
             starred=t.starred,
             solved=scores.get(str(t.id), 0) >= t.max_score,
             submitted=t.id in submitted,
+            score=scores.get(str(t.id)),
         )
         for t in practice.tasks
     ]

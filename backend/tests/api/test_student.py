@@ -521,3 +521,20 @@ def test_practice_shows_course_deadline_and_submitted_tasks(
     assert datetime.fromisoformat(body["deadline"]) == deadline
     # only own submissions count
     assert [t["submitted"] for t in body["tasks"]] == [True, False]
+
+
+def test_practice_task_score_only_after_publish(
+    client: TestClient, session: Session, world: World
+) -> None:
+    login(client, world.student)
+    client.post(
+        f"/api/tasks/{world.task.id}/submissions",
+        json={"lang": "python", "source": "print(1)"},
+    )
+    url = f"/api/practices/{world.practice.id}"
+    assert [t["score"] for t in client.get(url).json()["tasks"]] == [None, None]
+    publish(session, world, 4.5, "Разберите пустой ввод")
+    body = client.get(url).json()
+    assert [t["score"] for t in body["tasks"]] == [4.5, None]
+    assert [t["solved"] for t in body["tasks"]] == [False, False]
+    assert body["published"]["comment"] == "Разберите пустой ввод"
