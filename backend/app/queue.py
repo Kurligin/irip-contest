@@ -12,9 +12,11 @@ from sqlalchemy.orm import Session
 from app.analysis.analyze import Analyzer
 from app.config import get_settings
 from app.db import SessionLocal
+from app.judging.comment import TaskOutcome, draft_comment
 from app.judging.grade import pick_counted, primary_groups, task_score
 from app.judging.judge import judge_submission
 from app.models import (
+    Analysis,
     BatchRun,
     Grade,
     GroupSettings,
@@ -200,7 +202,42 @@ async def process_batch(
         grade.prelim_score = (
             round(sum(task_scores.values()), 2) if task_scores else None
         )
-        grade.prelim_comment = ""
+        grade.prelim_comment = draft_comment(
+            _outcomes(session, practice, counted, user_id)
+        )
+
+
+def _outcomes(
+    session: Session,
+    practice: Practice,
+    counted: dict[tuple[int, int], Submission],
+    user_id: int,
+) -> list[TaskOutcome]:
+    """What the draft comment says about each task of the student."""
+    outcomes = []
+    for number, task in enumerate(practice.tasks, 1):
+        sub = counted.get((user_id, task.id))
+        if sub is None:
+            outcomes.append(TaskOutcome(number, False, 0, 0, False, []))
+            continue
+        verdicts = [run.verdict for run in sub.runs]
+        analysis = session.get(Analysis, sub.id)
+        forbidden = [
+            f["text"].removeprefix("Запрещено: ")
+            for f in (analysis.findings if analysis else [])
+            if f["kind"] == "forbidden"
+        ]
+        outcomes.append(
+            TaskOutcome(
+                number,
+                True,
+                verdicts.count("OK"),
+                len(verdicts),
+                sub.status == "error",
+                forbidden,
+            )
+        )
+    return outcomes
 
 
 async def run_once(

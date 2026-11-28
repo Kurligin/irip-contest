@@ -163,7 +163,8 @@ def test_batch_writes_prelim_scores(session: Session) -> None:
     assert ga.prelim_score == 3.5
     assert gb.task_scores == {str(t1.id): 0.0, str(t2.id): 3.0}
     assert gb.prelim_score == 3.0
-    assert ga.prelim_comment == ""
+    assert ga.prelim_comment == "Засчитано всё, кроме 2 (тесты 1 из 2)."
+    assert gb.prelim_comment == "Засчитано всё, кроме 1 (тесты 0 из 2)."
     assert {s.status for s in session.scalars(select(Submission))} == {"judged"}
     verdicts = [r.verdict for r in session.scalars(select(TestRun))]
     assert sorted(verdicts) == ["OK"] * 5 + ["WA"] * 3
@@ -526,3 +527,15 @@ def test_failed_batch_is_marked_failed_not_left_running(
     assert asyncio.run(run_once(session, FakeSandbox()))
     assert batch.status == "failed"
     assert "IntegrityError" in batch.error
+
+
+def test_draft_comment_names_tasks_not_counted(session: Session) -> None:
+    practice, group = _practice(session, (5.0, 5.0, 5.0))
+    first, second, third = practice.tasks
+    user = _student(session, group, 1)
+    _submit(session, user, first, "OK OK")
+    _submit(session, user, second, "OK WA")
+    _run(session, FakeSandbox(), practice, group)
+    assert _grade(session, user, practice).prelim_comment == (
+        "Засчитано всё, кроме 2 (тесты 1 из 2), 3 (не сдана)."
+    )
