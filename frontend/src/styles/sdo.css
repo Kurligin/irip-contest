@@ -33,9 +33,9 @@ code { color: var(--code); }
 .title-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
 .title-row h1 { margin: 0; }
 
-/* Карточки */
-.card { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px; }
-.card.soft { background: var(--bg-soft); }
+/* Блоки: как в нативных страницах Moodle — без рамок, разделены отступом; фон только у подсказок */
+.card { margin-bottom: 28px; }
+.card.soft { background: var(--bg-soft); border-radius: var(--radius); padding: 14px 18px; }
 .band { background: var(--bg-band); border-radius: var(--radius); padding: 8px 14px; font-weight: 600; margin-bottom: 12px; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 .cols-side { display: grid; grid-template-columns: 1fr 320px; gap: 16px; align-items: start; }

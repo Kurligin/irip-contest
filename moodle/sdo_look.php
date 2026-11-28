@@ -51,6 +51,8 @@ body { font-family: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-seri
 .navbar.fixed-top .navbar-brand:has(img.logo)::after { content: "Дистанционное обучение РТУ МИРЭА"; color: #fff; white-space: nowrap; }
 .btn-primary { background-color: #355ca7; border-color: #355ca7; }
 .card, .btn, .form-control, .custom-select { border-radius: 8px; }
+// LTI tools open inside the page: no default iframe border around them.
+#contentframe { border: 0; display: block; }
 SCSS, 'theme_boost');
 // Navbar crest (compact logo). The PNG is piped into the container next to this script.
 $crest = '/tmp/mirea-gerb.png';
