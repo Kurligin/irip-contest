@@ -123,7 +123,7 @@ class Judge0Sandbox:
         self.batch_timeout_s = batch_timeout_s
 
     def languages(self) -> list[str]:
-        return list(VARIANTS)
+        return [k for k, v in VARIANTS.items() if v.judge0_id]
 
     async def versions(self) -> dict[str, str]:
         """Variant -> its name with the version Judge0 reports: "C++ 20 (GCC 9.2.0)".
@@ -150,7 +150,7 @@ class Judge0Sandbox:
             if v.judge0_id in names:
                 found = IN_PARENS.search(names[v.judge0_id])
                 versions[key] = f"{v.title} ({found[1] if found else v.compiler})"
-        missing = [k for k, v in VARIANTS.items() if names and k not in versions]
+        missing = [k for k in self.languages() if names and k not in versions]
         if missing:
             log.warning("judge0: no language ids for %s", ", ".join(missing))
         return versions
@@ -185,6 +185,8 @@ class Judge0Sandbox:
     ) -> list[RunResult]:
         started = time.monotonic()
         v = variant(lang)
+        if v.judge0_id is None:
+            raise ValueError(f"{v.name} is not in Judge0 CE 1.13.1")
         options = {"compiler_options": " ".join(v.flags)} if v.flags else {}
         submissions = [
             {

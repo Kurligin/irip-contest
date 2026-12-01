@@ -278,11 +278,23 @@ def test_get_sandbox_judge0() -> None:
         "c",
         "cpp17",
         "cpp20",
-        "python",
+        "python312",
         "go",
         "rust",
         "java",
     ]
+
+
+@pytest.mark.parametrize("lang", ["cpp23", "python313"])
+@pytest.mark.anyio
+@respx.mock
+async def test_variant_without_judge0_id_is_internal_without_request(
+    lang: str,
+) -> None:
+    runs = await Judge0Sandbox(URL).run_many(lang, "s", ["", ""], LIMITS)
+    assert [r.status for r in runs] == ["internal", "internal"]
+    assert "not in Judge0" in runs[0].stderr
+    assert not respx.calls
 
 
 @pytest.mark.anyio
@@ -304,7 +316,8 @@ async def test_versions_from_judge0() -> None:
     assert versions == {
         "cpp17": "C++ 17 (GCC 9.2.0)",
         "cpp20": "C++ 20 (GCC 9.2.0)",
-        "python": "Python (3.8.1)",
+        # Judge0 runs Python 3.12 tasks on its 3.8.1, and the name says so
+        "python312": "Python 3.12 (3.8.1)",
     }
     assert route.calls.last.request.headers["X-Auth-Token"] == "tok"
 

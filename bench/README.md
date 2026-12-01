@@ -1,7 +1,7 @@
 # Замеры
 
 Сколько процессора, памяти и времени уходит на проверку одного решения. Сравнение
-песочниц: Judge0 (основная) и Jobe (движок CodeRunner, см. `compose.yaml`, профиль `jobe`).
+песочниц: Jobe (основная, образ `sandbox/jobe`) и Judge0 CE 1.13.1 (вторая, см. `compose.yaml`).
 Прогон целой пачки решений будет отдельно, когда появится очередь.
 
 ```
@@ -60,7 +60,8 @@ JUDGE0_URL=http://<стенд>:2358 JUDGE0_AUTH_TOKEN=<токен> \
   uv run --project backend python bench/measure_single.py --sandbox judge0 --repeat 20 \
   --out bench/results/single-judge0.csv
 
-# Jobe (локально: docker compose --profile jobe up -d jobe)
+# Jobe (локально: docker compose build jobe; в compose у него нет порта наружу, для замера
+# поднимите отдельный контейнер: docker run -d --rm -p 127.0.0.1:4000:80 irip-jobe:latest)
 JOBE_URL=http://127.0.0.1:4000 \
   uv run --project backend python bench/measure_single.py --sandbox jobe --repeat 20 \
   --out bench/results/single-jobe.csv
@@ -94,7 +95,7 @@ Jobe не отдаёт ни процессорное время, ни памят
 Что учитывать при сравнении:
 - Jobe компилирует C++ на каждый тест заново, и это время входит в `wall_ms`. Judge0
   тоже компилирует каждую заявку отдельно.
-- Версии языков разные: в Judge0 Python 3.8 и GCC 9.2, в jobeinabox Python 3.14 и GCC 15.
+- Версии языков разные: в Judge0 Python 3.8 и GCC 9.2, в нашем Jobe Python 3.12 и 3.13, GCC 14.2.
   Обе песочницы компилируют C++ без флагов оптимизации.
 - `tle` упирается в лимит: его время показывает, сколько песочница тратит на программу,
   которая не укладывается, а не сколько работает сама программа.

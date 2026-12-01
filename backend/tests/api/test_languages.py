@@ -80,6 +80,16 @@ def test_sandbox_down_gives_our_table(session: Session) -> None:
     response = logged_in(session, FakeSandbox({})).get("/api/languages")
     assert response.status_code == 200
     body = response.json()
-    assert list(body) == ["c", "cpp17", "cpp20", "python", "go", "rust", "java"]
-    assert body["cpp20"] == "C++ 20 (GCC 9.2.0)"
-    assert body["python"] == "Python (3.8.1)"
+    assert list(body) == [
+        "c",
+        "cpp17",
+        "cpp20",
+        "cpp23",
+        "python312",
+        "python313",
+        "go",
+        "rust",
+        "java",
+    ]
+    assert body["cpp20"] == "C++ 20 (GCC 14.2.0)"
+    assert body["python312"] == "Python 3.12 (3.12.3)"

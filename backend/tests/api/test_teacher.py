@@ -278,7 +278,7 @@ def test_task_languages_are_variants(
     world.task.languages = ["python", "cpp"]  # stored before the variants
     session.commit()
     tasks = client.get(f"/api/teacher/practices/{world.practice.id}").json()["tasks"]
-    assert tasks[0]["languages"] == ["python", "cpp17"]
+    assert tasks[0]["languages"] == ["python312", "cpp17"]
 
 
 def test_limit_change_invalidates_runs(
@@ -604,7 +604,7 @@ def test_submission_detail(client: TestClient, world: World) -> None:
     assert r.status_code == 200
     data = r.json()
     assert data["source"] == "a" and data["user"]["name"] == "Орлова"
-    assert data["lang_name"] == "Python (3.8.1)"
+    assert data["lang_name"] == "Python 3.12 (3.12.3)"
     tests = data["tests"]
     assert [(t["label"], t["verdict"]) for t in tests] == [
         ("пример", "OK"),

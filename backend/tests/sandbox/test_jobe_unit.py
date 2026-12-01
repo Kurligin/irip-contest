@@ -171,6 +171,7 @@ async def test_streamsize_lets_overflow_through(output_kb: int) -> None:
         ("cpp", "cpp", ["-std=gnu++17"]),  # an old value: C++ 17
         ("cpp17", "cpp", ["-std=gnu++17"]),
         ("cpp20", "cpp", ["-std=gnu++2a"]),
+        ("cpp23", "cpp", ["-std=gnu++23"]),
     ],
 )
 @respx.mock
@@ -222,7 +223,34 @@ async def test_parallel_runs_are_limited() -> None:
     assert most == 3
 
 
-@pytest.mark.parametrize("lang", ["go", "rust", "brainfuck"])
+@pytest.mark.parametrize(
+    ("lang", "jobe_id"),
+    [
+        ("python", "python3"),  # an old value: Python 3.12
+        ("python312", "python3"),
+        ("python313", "python313"),
+        ("go", "go"),
+        ("java", "java"),
+    ],
+)
+@respx.mock
+async def test_variant_goes_to_its_jobe_language(lang: str, jobe_id: str) -> None:
+    route = by_input({"": reply()})
+    await JobeSandbox(URL).run_many(lang, "s", [""], LIMITS)
+    spec = run_spec(route.calls.last.request)
+    assert spec["language_id"] == jobe_id
+    assert "compileargs" not in spec["parameters"]
+
+
+@respx.mock
+async def test_go_out_of_memory_is_mle() -> None:
+    stderr = "runtime: out of memory: cannot allocate 524288000-byte block\n"
+    by_input({"": reply(12, stderr=stderr + "fatal error: out of memory\n")})
+    [run] = await JobeSandbox(URL).run_many("go", "src", [""], LIMITS)
+    assert run.status == "mle"
+
+
+@pytest.mark.parametrize("lang", ["rust", "brainfuck"])
 @respx.mock
 async def test_unsupported_language_is_internal_without_request(lang: str) -> None:
     runs = await JobeSandbox(URL).run_many(lang, "s", ["", ""], LIMITS)
@@ -232,7 +260,16 @@ async def test_unsupported_language_is_internal_without_request(lang: str) -> No
 
 
 def test_languages() -> None:
-    assert JobeSandbox(URL).languages() == ["c", "cpp17", "cpp20", "python", "java"]
+    assert JobeSandbox(URL).languages() == [
+        "c",
+        "cpp17",
+        "cpp20",
+        "cpp23",
+        "python312",
+        "python313",
+        "go",
+        "java",
+    ]
 
 
 @respx.mock
@@ -276,20 +313,42 @@ async def test_versions_from_jobe() -> None:
         return_value=httpx.Response(
             200,
             json=[
-                ["c", "15.2.0"],
-                ["cpp", "15.2.0"],
-                ["java", "25.0.4.1"],
-                ["nodejs", "22.22.1"],
-                ["python3", "3.14.4"],
+                ["c", "14.2.0"],
+                ["cpp", "14.2.0"],
+                ["go", "1.27.4"],
+                ["java", "21.0.13.1"],
+                ["php", "8.3.6"],
+                ["python313", "3.13.18"],
+                ["python3", "3.12.3"],
+                "junk",
             ],
         )
     )
     assert await JobeSandbox(URL).versions() == {
-        "c": "C (GCC 15.2.0)",
+        "c": "C (GCC 14.2.0)",
+        "cpp17": "C++ 17 (GCC 14.2.0)",
+        "cpp20": "C++ 20 (GCC 14.2.0)",
+        "cpp23": "C++ 23 (GCC 14.2.0)",
+        "python312": "Python 3.12 (3.12.3)",
+        "python313": "Python 3.13 (3.13.18)",
+        "go": "Go (1.27.4)",
+        "java": "Java (OpenJDK 21.0.13.1)",
+    }
+
+
+@respx.mock
+async def test_versions_leave_out_languages_jobe_lacks() -> None:
+    # jobeinabox: one Python, no Go
+    respx.get(LANGUAGES_URL).mock(
+        return_value=httpx.Response(
+            200, json=[["cpp", "15.2.0"], ["python3", "3.14.4"]]
+        )
+    )
+    assert await JobeSandbox(URL).versions() == {
         "cpp17": "C++ 17 (GCC 15.2.0)",
         "cpp20": "C++ 20 (GCC 15.2.0)",
-        "java": "Java (OpenJDK 25.0.4.1)",
-        "python": "Python (3.14.4)",
+        "cpp23": "C++ 23 (GCC 15.2.0)",
+        "python312": "Python 3.12 (3.14.4)",
     }
 
 

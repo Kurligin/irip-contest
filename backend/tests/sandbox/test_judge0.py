@@ -8,6 +8,7 @@ from app.judging.compare import outputs_match
 from app.sandbox.base import Limits, RunResult, Sandbox
 from app.sandbox.jobe import JobeSandbox
 from app.sandbox.judge0 import Judge0Sandbox
+from app.sandbox.langs import VARIANTS
 
 EVIL = Path(__file__).parent / "evil"
 LIMITS = Limits(time_ms=1000, memory_mb=128)
@@ -17,7 +18,8 @@ pytestmark = [pytest.mark.stand, pytest.mark.anyio]
 # evil tests Jobe fails by design, not because of the adapter
 JOBE_XFAIL = {
     "test_no_network": "Jobe does not cut the network itself: its README leaves that to"
-    " the host firewall (ufw), and in Docker the container is online",
+    " the host firewall; compose.yaml keeps it on an internal network, a plain"
+    " `docker run -p` is online",
 }
 
 
@@ -111,3 +113,42 @@ async def test_cannot_read_other_runs(sandbox: Sandbox) -> None:
     assert first.status == "ok", first
     result = await run_one(sandbox, "python", "snoop.py")
     assert marker not in result.stdout + result.stderr
+
+
+# a + b in each base language; a feature of the newer version where there is one
+SUMS = {
+    "c": '#include <stdio.h>\nint main(void){int a,b;scanf("%d %d",&a,&b);'
+    'printf("%d\\n",a+b);}\n',
+    "cpp": "#include <iostream>\nint main(){int a,b;std::cin>>a>>b;"
+    "std::cout<<a+b<<std::endl;}\n",
+    "python": "a, b = map(int, input().split())\nprint(a + b)\n",
+    "go": 'package main\nimport "fmt"\nfunc main(){var a,b int;fmt.Scan(&a,&b);'
+    "fmt.Println(a+b)}\n",
+    "java": "public class Main{public static void main(String[] x){"
+    "var s=new java.util.Scanner(System.in);"
+    "System.out.println(s.nextInt()+s.nextInt());}}\n",
+    "rust": "use std::io::*;fn main(){let mut s=String::new();"
+    "stdin().read_to_string(&mut s).unwrap();"
+    "let v:i64=s.split_whitespace().map(|x|x.parse::<i64>().unwrap()).sum();"
+    'println!("{}",v);}\n',
+}
+NEWER = {
+    "cpp20": "#include <format>\n#include <iostream>\n"
+    'int main(){int a,b;std::cin>>a>>b;std::cout<<std::format("{}\\n",a+b);}\n',
+    "cpp23": "#include <print>\n#include <iostream>\n"
+    'int main(){int a,b;std::cin>>a>>b;std::println("{}",a+b);}\n',
+    "python313": "import sys\nassert sys.version_info[:2] == (3, 13)\n"
+    "a, b = map(int, input().split())\nprint(a + b)\n",
+}
+
+
+@pytest.mark.parametrize("key", list(VARIANTS))
+async def test_every_variant_runs(sandbox: Sandbox, key: str) -> None:
+    if key not in sandbox.languages():
+        pytest.skip(f"{sandbox.name} has no {key}")
+    if sandbox.name == "judge0" and key == "cpp20":
+        pytest.skip("Judge0's GCC 9 has no <format>")
+    source = NEWER.get(key, SUMS[VARIANTS[key].base])
+    runs = await sandbox.run_many(key, source, ["1 2", "5 7"], Limits(5000, 256))
+    assert [r.status for r in runs] == ["ok", "ok"], runs
+    assert outputs_match("12", runs[1].stdout)

@@ -145,12 +145,12 @@ def test_submit_code_returns_uploaded_text(
     body = r.json()
     assert body["status_text"] == WAITING
     assert set(body) == {"id", "created_at", "status_text", "lang", "lang_name"}
-    assert (body["lang"], body["lang_name"]) == ("python", "Python (3.8.1)")
+    assert (body["lang"], body["lang_name"]) == ("python312", "Python 3.12 (3.12.3)")
     sub = session.get(Submission, body["id"])
     assert sub is not None
     assert (sub.user_id, sub.lang, sub.source, sub.late) == (
         world.student.id,
-        "python",
+        "python312",
         "print(1)",
         False,
     )
@@ -172,7 +172,7 @@ def test_submit_ipynb_converted(
     assert code == 201
     sub = session.get(Submission, body["id"])
     assert sub is not None
-    assert sub.lang == "python"
+    assert sub.lang == "python312"
     assert sub.filename == "solve.ipynb"
     assert "pip" not in sub.source and "%" not in sub.source
     assert "x = 1" in sub.source and "print(x)" in sub.source
@@ -398,10 +398,10 @@ def test_task_hides_tests_and_reference(client: TestClient, world: World) -> Non
     login(client, world.student)
     body = client.get(f"/api/tasks/{world.task.id}").json()
     assert body["title"] == "Сумма"
-    assert body["languages"] == ["python", "cpp17"]
+    assert body["languages"] == ["python312", "cpp17"]
     assert body["variants"] == [
-        {"key": "python", "name": "Python (3.8.1)", "base": "python"},
-        {"key": "cpp17", "name": "C++ 17 (GCC 9.2.0)", "base": "cpp"},
+        {"key": "python312", "name": "Python 3.12 (3.12.3)", "base": "python"},
+        {"key": "cpp17", "name": "C++ 17 (GCC 14.2.0)", "base": "cpp"},
     ]
     assert body["examples"] == [{"input": "1 2", "output": "3"}]
     assert body["time_limit_ms"] == 1000
@@ -417,7 +417,9 @@ def test_history_shows_only_own_submissions(client: TestClient, world: World) ->
     mine = client.post(url, json={"lang": "python", "source": "print(1)"}).json()
     assert [s["id"] for s in client.get(url).json()["submissions"]] == [mine["id"]]
     # the variant by name with its version, not the raw key
-    assert client.get(url).json()["submissions"][0]["lang_name"] == "Python (3.8.1)"
+    assert (
+        client.get(url).json()["submissions"][0]["lang_name"] == "Python 3.12 (3.12.3)"
+    )
 
 
 def test_other_course_student_403(client: TestClient, world: World) -> None:
@@ -577,7 +579,7 @@ def test_variant_not_chosen_by_teacher_422(
         json={"lang": "cpp20", "source": "int main() {}"},
     )
     assert r.status_code == 422
-    assert "C++ 17 (GCC 9.2.0)" in r.json()["detail"]
+    assert "C++ 17 (GCC 14.2.0)" in r.json()["detail"]
     assert session.scalars(select(Submission)).all() == []
 
 
