@@ -243,3 +243,23 @@ ul.plain li:first-child { border-top: 0; }
 .work-nav { margin-bottom: 14px; }
 .work-nav .tabs { margin-bottom: 0; }
 .tabs .off { padding: 10px 16px; color: var(--fg-muted); }
+
+/* Условие задачи: Markdown + формулы */
+.md h1, .md h2, .md h3, .md h4 { font-size: 17px; margin: 14px 0 6px; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 24px; }
+.md pre { margin: 0 0 10px; padding: 10px 12px; background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; }
+.md table { border-collapse: collapse; margin: 0 0 10px; }
+.md th, .md td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; }
+.md th { background: var(--bg-soft); }
+.md .katex-display { overflow-x: auto; overflow-y: hidden; }
+
+/* Редактор условия */
+.statement { margin-bottom: 12px; }
+.statement .field-head { align-items: center; gap: 4px; margin-top: 0; }
+.statement .tool { min-width: 28px; height: 26px; padding: 0 6px; border: 1px solid var(--line); border-radius: calc(var(--radius) / 2);
+  background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
+.statement .tool:hover { background: var(--bg-soft); }
+.statement .seg { display: inline-flex; margin-left: 8px; border: 1px solid var(--line); border-radius: calc(var(--radius) / 2); overflow: hidden; }
+.statement .seg button { border: 0; background: var(--bg); color: var(--fg-muted); font: inherit; font-size: 13px; font-weight: 400; padding: 3px 10px; cursor: pointer; }
+.statement .seg button.on { background: var(--primary-soft); color: var(--primary); }
+.md-preview { min-height: 120px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); }

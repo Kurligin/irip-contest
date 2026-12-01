@@ -14,6 +14,7 @@ import {
   type ApiTask,
   type TaskBody,
 } from "../api/tasks";
+import { StatementEditor } from "../StatementEditor";
 import { useLoad } from "../useLoad";
 import { LoadError, TaskStrip, TeacherLayout } from "./TeacherLayout";
 
@@ -242,14 +243,7 @@ export function TeacherTaskEdit() {
               <span>Название</span>
               <input type="text" name="title" defaultValue={task.title} />
             </label>
-            <label className="field">
-              <span>Условие</span>
-              <textarea
-                rows={5}
-                name="statement"
-                defaultValue={task.statement_md}
-              />
-            </label>
+            <StatementEditor name="statement" initial={task.statement_md} />
             <span style={{ fontWeight: 600 }}>Примеры</span>
             {[
               ...task.examples,
