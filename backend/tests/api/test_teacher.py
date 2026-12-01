@@ -15,6 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.api import teacher
 from app.config import get_settings
 from app.db import get_session
+from app.judging.testgen import REFERENCE_OUTPUT_MAX
 from app.llm import LLMUnavailable
 from app.models import (
     AiSolution,
@@ -35,7 +36,7 @@ from app.models import (
     User,
 )
 from app.sandbox.base import RunResult
-from tests.test_testgen import FULL, FakeLLM, FakeSandbox, items, ok
+from tests.test_testgen import FULL, FakeLLM, FakeSandbox, items, ok, tle
 
 REF = "print(sum(map(int, input().split())))"
 
@@ -189,6 +190,8 @@ def endpoints(w: World) -> list[tuple[str, str]]:
         ("GET", f"/api/teacher/tasks/{t}/tests"),
         ("GET", f"/api/teacher/tests/{w.task.tests[0].id}"),
         ("PUT", f"/api/teacher/tasks/{t}/tests"),
+        ("POST", f"/api/teacher/tests/{w.task.tests[2].id}/keep"),
+        ("POST", f"/api/teacher/tests/{w.task.tests[2].id}/take-reference"),
         ("POST", f"/api/teacher/tasks/{t}/tests/generate"),
         ("POST", f"/api/teacher/tasks/{t}/reference/generate"),
         ("PUT", f"/api/teacher/tasks/{t}/reference"),
@@ -296,8 +299,9 @@ def test_limit_change_invalidates_runs(
 
 
 def test_put_tests_replaces_and_invalidates(
-    client: TestClient, world: World, session: Session
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
 ) -> None:
+    fakes.sandbox = SumSandbox()
     login(client, world.teacher)
     url = f"/api/teacher/tasks/{world.task.id}/tests"
     body = [
@@ -319,7 +323,9 @@ def test_put_reference_invalidates_and_refills_generated(
 ) -> None:
     login(client, world.teacher)
     new = "print(-1)"
-    fakes.sandbox = FakeSandbox({new: {"0 0\n": ok("-1\n"), "1 2\n": ok("-1\n")}})
+    fakes.sandbox = FakeSandbox(
+        {new: {"0 0\n": ok("-1\n"), "1 2\n": ok("-1\n"), "2 2\n": ok("-1\n")}}
+    )
     r = client.put(
         f"/api/teacher/tasks/{world.task.id}/reference",
         json={"lang": "python", "source": new},
@@ -333,7 +339,10 @@ def test_put_reference_invalidates_and_refills_generated(
     assert (edge.expected, edge.valid) == ("-1\n", True)
     # the example keeps the statement answer and the new reference fails it
     assert (example.expected, example.valid) == ("3", False)
-    assert custom.expected == "4"  # custom tests are not rerun
+    # a custom test keeps the teacher's answer; the new reference disagrees with it
+    session.refresh(custom)
+    assert (custom.expected, custom.valid) == ("4", False)
+    assert custom.reference_output == "-1\n"
     session.refresh(world.sub)
     assert world.sub.status == "uploaded"
 
@@ -755,7 +764,8 @@ def test_no_open_transaction_while_model_and_sandbox_work(
     r = client.put(
         f"/api/teacher/tasks/{t}/reference", json={"lang": "python", "source": REF}
     )
-    assert r.status_code == 200 and fakes.sandbox.busy == [False] * 5
+    # generated tests and examples, then the custom tests' answers
+    assert r.status_code == 200 and fakes.sandbox.busy == [False] * 6
 
 
 def test_task_changed_while_reference_runs_is_409(
@@ -771,7 +781,9 @@ def test_task_changed_while_reference_runs_is_409(
             return await super().run_many(*a)
 
     login(client, world.teacher)
-    fakes.sandbox = Racing({"print(1)": {"1 2\n": ok("1\n"), "0 0\n": ok("1\n")}})
+    fakes.sandbox = Racing(
+        {"print(1)": {"1 2\n": ok("1\n"), "0 0\n": ok("1\n"), "2 2\n": ok("1\n")}}
+    )
     r = client.put(
         f"/api/teacher/tasks/{world.task.id}/reference",
         json={"lang": "python", "source": "print(1)"},
@@ -1009,8 +1021,9 @@ def test_long_test_is_truncated_in_list_and_full_by_id(
 
 
 def test_put_tests_by_id_keeps_text_left_out(
-    client: TestClient, world: World, session: Session
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
 ) -> None:
+    fakes.sandbox = SumSandbox()
     killer = "1" * 5000
     world.task.tests[2].input = killer
     session.commit()
@@ -1131,3 +1144,202 @@ def test_report_and_snapshot_show_manual_task_score(
     session.refresh(grade)
     assert grade.published_score == 3
     assert grade.published_details[str(world.task.id)]["score"] == 3
+
+
+# --- answers a person wrote, checked by the reference ------------------------
+
+
+class SumSandbox:
+    """The world's reference (REF) on any input: the sum, "tle" runs out of time,
+    "down" is a sandbox failure, anything else that is not numbers crashes."""
+
+    name = "fake"
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    async def run_many(
+        self, lang: str, source: str, stdins: list[str], limits: Any
+    ) -> list[RunResult]:
+        assert source == REF
+        self.calls.append(stdins)
+        return [self._one(s) for s in stdins]
+
+    @staticmethod
+    def _one(stdin: str) -> RunResult:
+        if stdin.strip() == "tle":
+            return tle()
+        if stdin.strip() == "down":
+            return RunResult("internal", "", "", "", None, None, 0)
+        try:
+            return ok(f"{sum(map(int, stdin.split()))}\n")
+        except ValueError:
+            return RunResult("re", "", "ValueError", "", 5, 1000, 10)
+
+
+def put_one(client: TestClient, world: World, stdin: str, answer: str) -> dict:
+    """Keeps the world's three tests and adds a custom one; returns the new test."""
+    url = f"/api/teacher/tasks/{world.task.id}/tests"
+    old = [{"id": t.id, "label": t.label, "kind": t.kind} for t in world.task.tests]
+    new = {"label": "мой", "kind": "custom", "input": stdin, "expected": answer}
+    r = client.put(url, json=[*old, new])
+    assert r.status_code == 200
+    return r.json()[-1]
+
+
+def test_put_tests_flags_a_wrong_answer(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    test = put_one(client, world, "2 3\n", "6")
+    assert (test["expected"], test["valid"]) == ("6", False)
+    assert test["invalid_reason"] == "ответ не совпадает с эталоном"
+    assert test["reference_output"] == "5\n" and test["ref_checked"] is True
+    # only the new test and the statement examples ran, not the saved ones
+    assert fakes.sandbox.calls == [["2 3\n", "1 2\n"]]
+
+
+def test_put_tests_keeps_a_right_answer_valid(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    test = put_one(client, world, "2 3\n", "5")
+    assert (test["valid"], test["invalid_reason"], test["reference_output"]) == (
+        True,
+        "",
+        None,
+    )
+
+
+def test_put_tests_reference_out_of_limits(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    test = put_one(client, world, "tle\n", "1")
+    assert (test["valid"], test["invalid_reason"]) == (False, "эталон: TLE")
+
+
+def test_put_tests_sandbox_down_saves_unchecked(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    test = put_one(client, world, "down\n", "1")
+    assert (test["expected"], test["valid"], test["ref_checked"]) == ("1", True, False)
+    # the next save tries again even though the test did not change
+    url = f"/api/teacher/tasks/{world.task.id}/tests"
+    body = [
+        {"id": t["id"], "label": t["label"], "kind": t["kind"]}
+        for t in client.get(url).json()
+    ]
+    client.put(url, json=body)
+    assert fakes.sandbox.calls[-1] == ["down\n", "1 2\n"]
+
+
+def test_put_tests_without_reference_checks_nothing(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    world.task.reference_source = None
+    world.task.reference_lang = None
+    session.commit()
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    test = put_one(client, world, "2 3\n", "6")
+    assert (test["valid"], test["ref_checked"]) == (True, True)
+    assert fakes.sandbox.calls == []
+
+
+def test_keep_own_answer(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    test = put_one(client, world, "2 3\n", "6")
+    r = client.post(f"/api/teacher/tests/{test['id']}/keep")
+    assert r.status_code == 200
+    kept = r.json()
+    assert (kept["expected"], kept["valid"], kept["invalid_reason"]) == ("6", True, "")
+    assert kept["reference_output"] is None
+    # an unchanged kept test is not checked again on the next save
+    calls = len(fakes.sandbox.calls)
+    url = f"/api/teacher/tasks/{world.task.id}/tests"
+    body = [
+        {
+            "id": t["id"],
+            "label": t["label"],
+            "kind": t["kind"],
+            "valid": t["valid"],
+            "invalid_reason": t["invalid_reason"],
+        }
+        for t in client.get(url).json()
+    ]
+    assert client.put(url, json=body).json()[-1]["valid"] is True
+    assert len(fakes.sandbox.calls) == calls
+
+
+def test_take_reference_answer(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    test = put_one(client, world, "2 3\n", "6")
+    calls = len(fakes.sandbox.calls)
+    r = client.post(f"/api/teacher/tests/{test['id']}/take-reference")
+    assert r.status_code == 200
+    taken = r.json()
+    assert (taken["expected"], taken["valid"], taken["invalid_reason"]) == (
+        "5\n",
+        True,
+        "",
+    )
+    assert taken["reference_output"] is None
+    assert len(fakes.sandbox.calls) == calls  # the saved answer was whole
+    session.refresh(world.sub)
+    assert world.sub.status == "uploaded"
+
+
+def test_take_reference_answer_reruns_a_cut_one(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    test = put_one(client, world, "2 3\n", "6")
+    row = session.get(TestCase, test["id"])
+    assert row is not None
+    row.reference_output = "x" * REFERENCE_OUTPUT_MAX  # as if cut
+    session.commit()
+    r = client.post(f"/api/teacher/tests/{test['id']}/take-reference")
+    assert r.json()["expected"] == "5\n"
+    assert fakes.sandbox.calls[-1] == ["2 3\n"]
+
+
+def test_take_reference_answer_needs_a_reference(
+    client: TestClient, world: World, session: Session
+) -> None:
+    world.task.reference_source = None
+    world.task.reference_lang = None
+    session.commit()
+    login(client, world.teacher)
+    r = client.post(f"/api/teacher/tests/{world.task.tests[2].id}/take-reference")
+    assert r.status_code == 409
+
+
+@pytest.mark.parametrize("action", ["keep", "take-reference"])
+def test_answer_choice_during_running_batch_is_409(
+    client: TestClient, world: World, session: Session, action: str
+) -> None:
+    session.add(
+        BatchRun(
+            practice_id=world.practice.id,
+            group_id=world.group.id,
+            scheduled_at=datetime.now(UTC),
+            status="running",
+        )
+    )
+    session.commit()
+    login(client, world.teacher)
+    r = client.post(f"/api/teacher/tests/{world.task.tests[2].id}/{action}")
+    assert r.status_code == 409

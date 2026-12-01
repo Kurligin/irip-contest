@@ -30,7 +30,9 @@ from app.judging.grade import (
 from app.judging.judge import invalidate_task_runs
 from app.judging.testgen import (
     GEN_KINDS,
+    REFERENCE_OUTPUT_MAX,
     ReferenceGenerationError,
+    check_answers,
     fill_expected,
     generate_ai_solutions,
     generate_reference,
@@ -361,6 +363,10 @@ class TestOut(TestBase):
     position: int
     input: str = ""
     expected: str = ""
+    # what the reference printed where it disagrees with the teacher's answer
+    reference_output: str | None = None
+    # False: the answer waits for the reference, the sandbox was down
+    ref_checked: bool = True
 
 
 PREVIEW = 2000  # a killer input is up to ~4 MB; the full text is GET /tests/{id}
@@ -374,11 +380,13 @@ class TestPreview(TestOut):
 
 def _preview(test: TestCase) -> TestPreview:
     full = TestOut.model_validate(test)
+    ref = test.reference_output
     return TestPreview(
-        **full.model_dump(exclude={"input", "expected"}),
+        **full.model_dump(exclude={"input", "expected", "reference_output"}),
         input=test.input[:PREVIEW],
         expected=test.expected[:PREVIEW],
-        truncated=max(len(test.input), len(test.expected)) > PREVIEW,
+        reference_output=None if ref is None else ref[:PREVIEW],
+        truncated=max(len(test.input), len(test.expected), len(ref or "")) > PREVIEW,
         input_size=len(test.input),
         expected_size=len(test.expected),
     )
@@ -404,13 +412,14 @@ def get_test(test_id: int, user: UserDep, session: SessionDep) -> TestOut:
 
 
 @router.put("/tasks/{task_id}/tests")
-def put_tests(
-    task: TaskDep, body: list[TestIn], session: SessionDep
+async def put_tests(
+    task: TaskDep, body: list[TestIn], sandbox: SandboxDep, session: SessionDep
 ) -> list[TestPreview]:
-    """Replace the whole set; the expected of every test given here is trusted."""
+    """Replace the whole set. The expected given here is kept as the teacher wrote
+    it; a new or changed one is checked by the reference, when the task has one."""
     _no_running_batch(session, task.practice_id)
     old = {t.id: t for t in task.tests}
-    rows = []
+    rows, to_check = [], []
     for i, t in enumerate(body, 1):
         prev = old.get(t.id) if t.id is not None else None
         if t.id is not None and prev is None:
@@ -419,12 +428,115 @@ def put_tests(
         for key in ("input", "expected"):
             if data[key] is None:
                 data[key] = getattr(prev, key) if prev else ""
-        rows.append(TestCase(task_id=task.id, position=i, **data))
+        row = TestCase(task_id=task.id, position=i, **data)
+        if prev is not None and (prev.input, prev.expected) == (
+            row.input,
+            row.expected,
+        ):
+            row.reference_output, row.ref_checked = (
+                prev.reference_output,
+                prev.ref_checked,
+            )
+        else:
+            # a person's answer; with no reference there is nothing to check it by
+            row.ref_checked = not task.reference_source
+        if not row.ref_checked:
+            to_check.append(row)
+        rows.append(row)
     invalidate_task_runs(session, task.id)
     session.execute(delete(TestCase).where(TestCase.task_id == task.id))
     session.add_all(rows)
     session.commit()
+    if to_check:
+        await _check_own_answers(session, sandbox, task.id, [r.id for r in to_check])
     return _tests_out(session, task)
+
+
+async def _check_own_answers(
+    session: Session, sandbox: Sandbox, task_id: int, ids: list[int]
+) -> None:
+    """Saved tests, ids given: mark what the reference says of their answers.
+
+    The tests are saved already: a sandbox failure leaves them unchecked (the next
+    save tries again), a change or a run started meanwhile leaves them as they are."""
+    task = session.get(Task, task_id)
+    assert task is not None
+    before, copy = _fingerprint(task), _detached(task)
+    by_id = {t.id: t for t in task.tests}
+    copies = [_test_copy(by_id[i]) for i in ids]
+    session.commit()  # the connection goes back to the pool while the sandbox works
+    try:
+        await check_answers(sandbox, copy, copies)
+    except SandboxUnavailable:
+        log.warning("reference check of task %s: sandbox unavailable", task_id)
+        return
+    try:
+        task = _reread(session, task_id, before)
+    except HTTPException:
+        return
+    by_id = {t.id: t for t in task.tests}
+    for test_id, checked in zip(ids, copies, strict=True):
+        _mark(by_id[test_id], checked)
+    invalidate_task_runs(session, task.id)
+    session.commit()
+
+
+def _mark(test: TestCase, checked: TestCase) -> None:
+    """The reference's verdict on the teacher's answer; the answer stays."""
+    test.valid, test.invalid_reason = checked.valid, checked.invalid_reason
+    test.reference_output, test.ref_checked = checked.reference_output, True
+
+
+def teacher_test(test_id: int, user: UserDep, session: SessionDep) -> TestCase:
+    test = session.get(TestCase, test_id)
+    if test is None:
+        raise HTTPException(404, "Тест не найден")
+    teacher_task(test.task_id, user, session)
+    return test
+
+
+TestDep = Annotated[TestCase, Depends(teacher_test)]
+
+
+def _settle(session: Session, test: TestCase, expected: str) -> TestPreview:
+    """The teacher chose the answer: the test counts, no flag until it changes."""
+    test.expected, test.valid, test.invalid_reason = expected, True, ""
+    test.reference_output, test.ref_checked = None, True
+    invalidate_task_runs(session, test.task_id)
+    session.commit()
+    return _preview(test)
+
+
+@router.post("/tests/{test_id}/keep")
+def keep_own_answer(test: TestDep, session: SessionDep) -> TestPreview:
+    """«Оставить свой»: the reference disagrees, the teacher's answer stands."""
+    _no_running_batch(session, test.task.practice_id)
+    return _settle(session, test, test.expected)
+
+
+@router.post("/tests/{test_id}/take-reference")
+async def take_reference_answer(
+    test: TestDep, sandbox: SandboxDep, session: SessionDep
+) -> TestPreview:
+    """«Взять ответ эталона»: the saved output when it is whole, else run it again."""
+    task = test.task
+    _no_running_batch(session, task.practice_id)
+    if not task.reference_source:
+        raise HTTPException(409, "Сначала сохраните эталонное решение")
+    saved = test.reference_output
+    if saved is not None and len(saved) < REFERENCE_OUTPUT_MAX:
+        return _settle(session, test, saved)
+    test_id, before = test.id, _fingerprint(task)
+    copy, run = _detached(task), TestCase(kind="custom", input=test.input)
+    session.commit()
+    with _services(session):
+        await fill_expected(sandbox, copy, [run])
+    if not run.valid:
+        raise HTTPException(409, f"Эталон не прошёл этот тест: {run.invalid_reason}")
+    _reread(session, task.id, before)
+    test = session.get(TestCase, test_id)
+    assert test is not None
+    return _settle(session, test, run.expected)
 
 
 async def _store_ai_solutions(task_id: int, llm: LLMClient) -> None:
@@ -533,28 +645,35 @@ async def generate_reference_draft(
 async def put_reference(
     task: TaskDep, body: ReferenceIn, sandbox: SandboxDep, session: SessionDep
 ) -> TaskOut:
-    """Save the reference, recompute expected of generated tests and recheck
-    the examples with it."""
+    """Save the reference, recompute expected of generated tests, recheck the
+    examples with it and check the answers of custom tests (they stay)."""
     _no_running_batch(session, task.practice_id)
     before = _fingerprint(task, reference=False)
     ref = _detached(task)
     ref.reference_lang, ref.reference_source = body.lang, body.source
     checked = [t for t in task.tests if t.kind in (*GEN_KINDS, "example")]
-    task_id, ids, copies = (
+    own = [t for t in task.tests if t.kind not in (*GEN_KINDS, "example")]
+    task_id, ids, copies, own_ids, own_copies = (
         task.id,
         [t.id for t in checked],
         list(map(_test_copy, checked)),
+        [t.id for t in own],
+        list(map(_test_copy, own)),
     )
     session.commit()
-    if copies:
-        with _services(session):
+    with _services(session):
+        if copies:
             await fill_expected(sandbox, ref, copies)
+        if own_copies:
+            await check_answers(sandbox, ref, own_copies)
     task = _reread(session, task_id, before, reference=False)
     tests = {t.id: t for t in task.tests}
     for test_id, copy in zip(ids, copies, strict=True):
         test = tests[test_id]
         test.expected, test.valid = copy.expected, copy.valid
         test.invalid_reason = copy.invalid_reason
+    for test_id, copy in zip(own_ids, own_copies, strict=True):
+        _mark(tests[test_id], copy)
     task.reference_lang, task.reference_source = body.lang, body.source
     invalidate_task_runs(session, task.id)
     session.commit()
