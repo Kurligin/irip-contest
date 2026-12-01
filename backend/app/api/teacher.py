@@ -659,6 +659,7 @@ class TaskResult(BaseModel):
     only_examples: bool  # all examples pass, every hidden test fails
     reasons: list[Any]  # AI signs, each {text, ref?}: a list, not a joined string
     supported: bool | None  # False: the language is not analysed; None: no analysis
+    submitted_at: datetime | None  # the counted submission
 
 
 class ReportRow(BaseModel):
@@ -718,6 +719,7 @@ def _task_result(
         ),
         reasons=list(analysis.reasons) if analysis else [],
         supported=analysis.supported if analysis else None,
+        submitted_at=sub.created_at if sub else None,
     )
 
 
