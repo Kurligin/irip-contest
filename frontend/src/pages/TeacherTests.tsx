@@ -6,9 +6,11 @@ import {
   generateTests,
   getTest,
   getTests,
+  keepOwnAnswer,
   LANG_LABEL,
   saveReference,
   saveTests,
+  takeReferenceAnswer,
   type ApiTask,
   type ApiTest,
   type TestBody,
@@ -137,6 +139,13 @@ export function TaskTests({
       });
     });
 
+  // эталон не согласен с ответом: преподаватель выбирает, сервер снимает флаг
+  const choose = (t: Item, pick: (id: number) => Promise<ApiTest>) =>
+    act("save", async () => {
+      const fresh = await pick(t.id!);
+      update(t.key, { ...fresh, edited: false, editing: false });
+    });
+
   const addCustom = () =>
     setTests((list) => [
       ...(list ?? []),
@@ -148,6 +157,8 @@ export function TaskTests({
         expected: "",
         valid: true,
         invalid_reason: "",
+        reference_output: null,
+        ref_checked: true,
         truncated: false,
         input_size: 0,
         expected_size: 0,
@@ -216,7 +227,9 @@ export function TaskTests({
                     <span className="n muted">{list.indexOf(t) + 1}</span>
                     <span>{t.label || g}</span>
                     <span className="mono muted">{preview(t.input)}</span>
-                    {t.valid ? (
+                    {t.valid && !t.ref_checked ? (
+                      <span className="muted">не проверено эталоном</span>
+                    ) : t.valid ? (
                       <span className="ok-text">✓ получен</span>
                     ) : (
                       <span className="bad-text">
@@ -264,6 +277,47 @@ export function TaskTests({
                         }
                       />
                     </div>
+                  ) : t.reference_output !== null && !t.edited ? (
+                    <>
+                      <div className="io three">
+                        <div>
+                          Ввод
+                          <pre>{t.input}</pre>
+                        </div>
+                        <div>
+                          Ваш ответ
+                          <pre>
+                            {t.expected || (
+                              <span className="muted">(пусто)</span>
+                            )}
+                          </pre>
+                        </div>
+                        <div>
+                          Ответ эталона
+                          <pre>
+                            {t.reference_output || (
+                              <span className="muted">(пусто)</span>
+                            )}
+                          </pre>
+                        </div>
+                      </div>
+                      <div className="row choice">
+                        <button
+                          className="btn secondary"
+                          disabled={note.busy !== undefined}
+                          onClick={() => choose(t, takeReferenceAnswer)}
+                        >
+                          Взять ответ эталона
+                        </button>
+                        <button
+                          className="btn secondary"
+                          disabled={note.busy !== undefined}
+                          onClick={() => choose(t, keepOwnAnswer)}
+                        >
+                          Оставить свой
+                        </button>
+                      </div>
+                    </>
                   ) : (
                     <div className="io">
                       <div>
