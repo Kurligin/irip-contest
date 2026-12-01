@@ -1,21 +1,14 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { Link, useParams } from "react-router-dom";
 import {
-  addTask,
   deleteTask,
   errorText,
   generateReference,
-  getTeacherPractice,
   LANG_LABEL,
-  layoutPractice,
-  orError,
   saveReference,
   saveTask,
   type ApiTask,
   type TaskBody,
 } from "../api/tasks";
-import { useLoad } from "../useLoad";
-import { LoadError, TaskStrip, TeacherLayout } from "./TeacherLayout";
 
 type Catalog = Record<string, string>;
 
@@ -128,11 +121,23 @@ function taskBody(form: HTMLFormElement, task: ApiTask): TaskBody {
 
 type Note = { busy?: boolean; ok?: string; error?: string };
 
-export function TeacherTaskEdit() {
-  const { id = "" } = useParams();
-  const [version, setVersion] = useState(0);
-  const data = useLoad(() => orError(getTeacherPractice(id)), [id, version]);
-  const [n, setN] = useState(1);
+/** Форма задачи: «Условие» и «Настройки» — одна форма, скрытая часть тоже уходит в PUT. */
+export function TaskForm({
+  task,
+  catalog,
+  version,
+  part,
+  onRemoved,
+  reload,
+}: {
+  task: ApiTask;
+  catalog: Catalog;
+  version: number;
+  /** открытая подвкладка; на «Тестах» форма скрыта, но не теряет правок */
+  part: "statement" | "tests" | "settings";
+  onRemoved: () => void;
+  reload: () => void;
+}) {
   const [extraExamples, setExtraExamples] = useState(0);
   // черновик эталона: правка или сгенерированный, до «Сохранить задание»
   const [draft, setDraft] = useState<{ lang: string; source: string } | null>(
@@ -140,44 +145,6 @@ export function TeacherTaskEdit() {
   );
   const [refNote, setRefNote] = useState<Note>({});
   const [note, setNote] = useState<Note>({});
-  if (!data) return null;
-  if ("error" in data) return <LoadError text={data.error} />;
-  const catalog = data.rule_catalog;
-  const count = data.tasks.length;
-  const task = data.tasks[Math.min(n, data.tasks.length) - 1];
-
-  function select(next: number) {
-    setN(next);
-    setExtraExamples(0);
-    setDraft(null);
-    setRefNote({});
-    setNote({});
-  }
-  const reload = () => setVersion((v) => v + 1);
-
-  async function add() {
-    try {
-      await addTask(id, { title: "Новая задача", max_score: 1 });
-      select(count + 1);
-      reload();
-    } catch (e) {
-      setNote({ error: errorText(e) });
-    }
-  }
-
-  if (!task)
-    return (
-      <TeacherLayout practice={layoutPractice(data)} id={id}>
-        <TaskStrip
-          count={0}
-          current={0}
-          name=""
-          onSelect={select}
-          onAdd={add}
-        />
-        {note.error && <p className="bad-text">{note.error}</p>}
-      </TeacherLayout>
-    );
 
   const ref = draft ?? {
     lang: task.reference_lang ?? "python",
@@ -219,24 +186,16 @@ export function TeacherTaskEdit() {
     if (!window.confirm(`Удалить задачу «${task.title}»?`)) return;
     try {
       await deleteTask(task.id);
-      select(Math.max(1, n - 1));
-      reload();
+      onRemoved();
     } catch (err) {
       setNote({ error: errorText(err) });
     }
   }
 
   return (
-    <TeacherLayout practice={layoutPractice(data)} id={id}>
-      <TaskStrip
-        count={data.tasks.length}
-        current={n}
-        name={task.title}
-        onSelect={select}
-        onAdd={add}
-      />
-      <form className="cols" key={`${task.id}-${version}`} onSubmit={save}>
-        <section>
+    <div hidden={part === "tests"}>
+      <form key={`${task.id}-${version}`} onSubmit={save}>
+        <section hidden={part !== "statement"}>
           <div className="card">
             <label className="field">
               <span>Название</span>
@@ -316,7 +275,7 @@ export function TeacherTaskEdit() {
             {refNote.ok && <p className="muted">{refNote.ok}</p>}
           </div>
         </section>
-        <section>
+        <section hidden={part !== "settings"}>
           <div className="card">
             <h3>Параметры</h3>
             <div className="inline-fields">
@@ -412,7 +371,7 @@ export function TeacherTaskEdit() {
               defaultValue={task.rules.required_method ?? ""}
             />
             <div className="field-head">
-              Уже пройдено <span className="muted">· общее для практики</span>
+              Уже пройдено
               <span className="spacer"></span>
               <a href="#">Изменить список</a>
             </div>
@@ -428,27 +387,26 @@ export function TeacherTaskEdit() {
               Своё для этой задачи
             </label>
           </div>
-          <div className="row">
-            <button className="btn lg" disabled={note.busy}>
-              Сохранить задание
-            </button>
-            <Link to={`/teacher/practice/${id}/tests`}>Дальше: тесты →</Link>
-            <span className="spacer"></span>
-            <a
-              href="#"
-              className="bad-text"
-              onClick={(e) => {
-                e.preventDefault();
-                remove();
-              }}
-            >
-              Удалить задачу
-            </a>
-          </div>
-          {note.error && <p className="bad-text">{note.error}</p>}
-          {note.ok && <p className="ok-text">{note.ok}</p>}
         </section>
+        <div className="row">
+          <button className="btn lg" disabled={note.busy}>
+            Сохранить задание
+          </button>
+          <span className="spacer"></span>
+          <a
+            href="#"
+            className="bad-text"
+            onClick={(e) => {
+              e.preventDefault();
+              remove();
+            }}
+          >
+            Удалить задачу
+          </a>
+        </div>
+        {note.error && <p className="bad-text">{note.error}</p>}
+        {note.ok && <p className="ok-text">{note.ok}</p>}
       </form>
-    </TeacherLayout>
+    </div>
   );
 }

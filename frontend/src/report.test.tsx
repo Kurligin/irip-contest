@@ -381,7 +381,7 @@ describe("ревью R14", () => {
     renderAt("/teacher/practice/1/student/1/task/2?group=5");
     await heading();
     expect(
-      screen.getAllByRole("link", { name: "Отчёт" }).length,
+      screen.getAllByRole("link", { name: "Ответы на задание" }).length,
     ).toBeGreaterThan(0);
   });
 

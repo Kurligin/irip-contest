@@ -3,17 +3,17 @@ import { NavLink } from "react-router-dom";
 import type { Practice } from "../demo/types";
 import { Layout, type Crumb } from "../Layout";
 
+// названия как в Moodle; «Ответы на задание» — ежедневная, открывается по умолчанию
 const TABS = [
-  ["task", "Задание"],
-  ["tests", "Тесты"],
+  ["report", "Ответы на задание"],
   ["groups", "Группы и прогон"],
-  ["report", "Отчёт"],
+  ["tasks", "Задачи"],
 ] as const;
 
 type Props = {
   practice: Pick<Practice, "title" | "course" | "section">;
   id: string;
-  /** вкладка, подсвеченная вручную (страница работы — внутри «Отчёта») */
+  /** вкладка, подсвеченная вручную (страница работы — внутри «Ответов на задание») */
   active?: (typeof TABS)[number][0];
   tail?: Crumb[];
   children: ReactNode;
@@ -33,7 +33,9 @@ export function TeacherLayout({
     <Layout
       title={practice.title}
       heading={practice.title}
-      crumbs={tail.length ? [{ label: "Отчёт", to: report }, ...tail] : []}
+      crumbs={
+        tail.length ? [{ label: "Ответы на задание", to: report }, ...tail] : []
+      }
     >
       <nav className="tabs">
         {TABS.map(([path, label]) => (
@@ -53,7 +55,7 @@ export function TeacherLayout({
   );
 }
 
-/** Полоса номеров задач над редактором и тестами. */
+/** Полоса номеров задач на вкладке «Задачи». */
 export function TaskStrip({
   count,
   current,

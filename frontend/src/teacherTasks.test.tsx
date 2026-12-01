@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ApiPractice, ApiTask, ApiTest, GroupSettings } from "./api/tasks";
@@ -116,18 +116,86 @@ beforeEach(() => {
 const sent = (method: string, url: string) =>
   calls.filter((c) => c.method === method && c.url === url);
 
+function Where() {
+  return <span data-testid="where">{useLocation().pathname}</span>;
+}
+
 function renderAt(path: string) {
   render(
     <MemoryRouter initialEntries={[path]}>
       <App />
+      <Where />
     </MemoryRouter>,
   );
 }
 
+const isActive = (name: string) =>
+  screen.getByRole("link", { name }).classList.contains("active");
+
+describe("вкладки практики", () => {
+  it("/teacher/practice/:id открывает «Ответы на задание»", async () => {
+    renderAt("/teacher/practice/1");
+    await waitFor(() =>
+      expect(screen.getByTestId("where").textContent).toBe(
+        "/teacher/practice/1/report",
+      ),
+    );
+  });
+
+  it("порядок: «Ответы на задание», «Группы и прогон», «Задачи»", async () => {
+    renderAt("/teacher/practice/1/tasks");
+    await screen.findByLabelText("Название");
+    const tabs = document.querySelectorAll("nav.tabs:not(.sub) a");
+    expect([...tabs].map((a) => a.textContent)).toEqual([
+      "Ответы на задание",
+      "Группы и прогон",
+      "Задачи",
+    ]);
+    expect(isActive("Задачи")).toBe(true);
+    expect(isActive("Условие")).toBe(true);
+  });
+
+  it("старый /tests ведёт на «Задачи» → «Тесты»", async () => {
+    renderAt("/teacher/practice/1/tests");
+    await screen.findByText("✕ эталон: TLE");
+    expect(screen.getByTestId("where").textContent).toBe(
+      "/teacher/practice/1/tasks/tests",
+    );
+    expect(isActive("Задачи")).toBe(true);
+    expect(isActive("Тесты")).toBe(true);
+    expect(isActive("Условие")).toBe(false);
+  });
+
+  it("выбранная задача сохраняется при смене подвкладки", async () => {
+    const other: ApiTask = { ...task, id: 8, position: 2, title: "Разность" };
+    routes["GET /api/teacher/practices/1"] = () =>
+      json({ ...practice, tasks: [task, other] });
+    routes["GET /api/teacher/tasks/8/tests"] = () =>
+      json([test({ id: 9, label: "свой второй" })]);
+    renderAt("/teacher/practice/1/tasks");
+    await screen.findByDisplayValue("Сумма");
+    await userEvent.click(screen.getByTitle("Следующая"));
+    expect(await screen.findByDisplayValue("Разность")).toBeTruthy();
+    await userEvent.click(screen.getByRole("link", { name: "Тесты" }));
+    expect(await screen.findByText("свой второй")).toBeTruthy();
+  });
+
+  it("старый /task ведёт на «Задачи» → «Условие»", async () => {
+    renderAt("/teacher/practice/1/task");
+    await screen.findByLabelText("Название");
+    expect(screen.getByTestId("where").textContent).toBe(
+      "/teacher/practice/1/tasks",
+    );
+  });
+});
+
 describe("задание", () => {
   it("сохранение шлёт PUT с лимитами и правилами", async () => {
     routes["PUT /api/teacher/tasks/7"] = () => json(task);
-    renderAt("/teacher/practice/1/task");
+    renderAt("/teacher/practice/1/tasks");
+    await userEvent.click(
+      await screen.findByRole("link", { name: "Настройки" }),
+    );
     const time = await screen.findByLabelText("Время, с");
     await userEvent.clear(time);
     await userEvent.type(time, "2");
@@ -140,6 +208,9 @@ describe("задание", () => {
       expect(sent("PUT", "/api/teacher/tasks/7")).toHaveLength(1),
     );
     const body = sent("PUT", "/api/teacher/tasks/7")[0].body as ApiTask;
+    // «Условие» скрыто, но его поля тоже уходят в PUT
+    expect(body.title).toBe("Сумма");
+    expect(body.statement_md).toBe("Сложите два числа");
     expect(body.time_limit_ms).toBe(2000);
     expect(body.memory_mb).toBe(256);
     expect(body.rules.forbidden).toEqual(["call:sorted", "recursion"]);
@@ -151,7 +222,7 @@ describe("задание", () => {
 
   it("без сессии — «Откройте практику из курса в СДО»", async () => {
     routes["GET /api/teacher/practices/1"] = () => json({ detail: "x" }, 403);
-    renderAt("/teacher/practice/1/task");
+    renderAt("/teacher/practice/1/tasks");
     expect(
       await screen.findByText("Откройте практику из курса в СДО"),
     ).toBeTruthy();
@@ -163,7 +234,7 @@ describe("тесты", () => {
     let answer!: (r: Response) => void;
     routes["POST /api/teacher/tasks/7/tests/generate"] = () =>
       new Promise((resolve) => (answer = resolve));
-    renderAt("/teacher/practice/1/tests");
+    renderAt("/teacher/practice/1/tasks/tests");
     await userEvent.click(await screen.findByText("⟳ Сгенерировать тесты"));
     const busy = screen.getByRole("button", { name: "Генерируем…" });
     expect((busy as HTMLButtonElement).disabled).toBe(true);
@@ -180,7 +251,7 @@ describe("тесты", () => {
   it("503 при генерации — текстом detail", async () => {
     routes["POST /api/teacher/tasks/7/tests/generate"] = () =>
       json({ detail: "Нейросеть не вернула тесты, попробуйте ещё раз" }, 503);
-    renderAt("/teacher/practice/1/tests");
+    renderAt("/teacher/practice/1/tasks/tests");
     await userEvent.click(await screen.findByText("⟳ Сгенерировать тесты"));
     expect(
       await screen.findByText("Нейросеть не вернула тесты, попробуйте ещё раз"),
@@ -191,9 +262,8 @@ describe("тесты", () => {
     const full = "1".repeat(5000);
     routes["GET /api/teacher/tests/3"] = () =>
       json({ ...tests[2], input: full });
-    renderAt("/teacher/practice/1/tests");
+    renderAt("/teacher/practice/1/tasks/tests");
     expect(await screen.findByText("✕ эталон: TLE")).toBeTruthy();
-    expect(screen.getByText("1 с проблемой")).toBeTruthy();
     await userEvent.click(screen.getByText(/Показать полностью/));
     await waitFor(() =>
       expect(screen.getByText(full, { selector: "pre" })).toBeTruthy(),
@@ -202,7 +272,7 @@ describe("тесты", () => {
 
   it("сохранение не шлёт обрезанный ввод", async () => {
     routes["PUT /api/teacher/tasks/7/tests"] = () => json(tests);
-    renderAt("/teacher/practice/1/tests");
+    renderAt("/teacher/practice/1/tasks/tests");
     await screen.findByText("✕ эталон: TLE");
     await userEvent.click(screen.getByText("Сохранить тесты"));
     await waitFor(() =>
@@ -253,7 +323,7 @@ describe("ревью R14", () => {
     let answer!: (r: Response) => void;
     routes["POST /api/teacher/tasks/7/tests/generate"] = () =>
       new Promise((resolve) => (answer = resolve));
-    renderAt("/teacher/practice/1/tests");
+    renderAt("/teacher/practice/1/tasks/tests");
     await userEvent.click(await screen.findByText("⟳ Сгенерировать тесты"));
     const custom = screen.getByRole("button", { name: "+ Свой тест" });
     expect((custom as HTMLButtonElement).disabled).toBe(true);

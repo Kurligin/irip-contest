@@ -1,0 +1,89 @@
+import { useState } from "react";
+import { NavLink, useParams } from "react-router-dom";
+import {
+  addTask,
+  errorText,
+  getTeacherPractice,
+  layoutPractice,
+  orError,
+} from "../api/tasks";
+import { useLoad } from "../useLoad";
+import { LoadError, TaskStrip, TeacherLayout } from "./TeacherLayout";
+import { TaskForm } from "./TeacherTaskEdit";
+import { TaskTests } from "./TeacherTests";
+
+const SUBTABS = [
+  ["", "Условие"],
+  ["tests", "Тесты"],
+  ["settings", "Настройки"],
+] as const;
+
+/** Вкладка «Задачи»: полоса номеров и у выбранной задачи «Условие» | «Тесты» | «Настройки». */
+export function TeacherTasks() {
+  const { id = "", sub } = useParams();
+  const [version, setVersion] = useState(0);
+  const data = useLoad(() => orError(getTeacherPractice(id)), [id, version]);
+  const [n, setN] = useState(1);
+  const [error, setError] = useState("");
+  if (!data) return null;
+  if ("error" in data) return <LoadError text={data.error} />;
+  const count = data.tasks.length;
+  const task = data.tasks[Math.min(n, count) - 1];
+  const part = sub === "tests" || sub === "settings" ? sub : "statement";
+  const root = `/teacher/practice/${id}/tasks`;
+  const reload = () => setVersion((v) => v + 1);
+
+  function select(next: number) {
+    setN(next);
+    setError("");
+  }
+
+  async function add() {
+    try {
+      await addTask(id, { title: "Новая задача", max_score: 1 });
+      select(count + 1);
+      reload();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  return (
+    <TeacherLayout practice={layoutPractice(data)} id={id}>
+      <TaskStrip
+        count={count}
+        current={task ? n : 0}
+        name={task?.title ?? ""}
+        onSelect={select}
+        onAdd={add}
+      />
+      {error && <p className="bad-text">{error}</p>}
+      {task && (
+        <>
+          <nav className="tabs sub">
+            {SUBTABS.map(([path, label]) => (
+              <NavLink key={path} to={path ? `${root}/${path}` : root} end>
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+          <TaskForm
+            key={task.id}
+            task={task}
+            catalog={data.rule_catalog}
+            version={version}
+            part={part}
+            onRemoved={() => {
+              select(Math.max(1, n - 1));
+              reload();
+            }}
+            reload={reload}
+          />
+          {part === "tests" && (
+            <TaskTests key={task.id} id={id} task={task} reload={reload} />
+          )}
+        </>
+      )}
+    </TeacherLayout>
+  );
+}
