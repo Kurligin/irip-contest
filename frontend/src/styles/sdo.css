@@ -263,3 +263,13 @@ ul.plain li:first-child { border-top: 0; }
 .statement .seg button { border: 0; background: var(--bg); color: var(--fg-muted); font: inherit; font-size: 13px; font-weight: 400; padding: 3px 10px; cursor: pointer; }
 .statement .seg button.on { background: var(--primary-soft); color: var(--primary); }
 .md-preview { min-height: 120px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+
+/* Вид СДО (design/sdo-reference/README.md): таблицы со светлой шапкой, подвкладки — подчёркнутый текст */
+.table th { background: var(--bg-soft); border-bottom: 1px solid var(--line); }
+.tabs.sub { gap: 0; margin-bottom: 18px; }
+.tabs.sub a { padding: 6px 14px; }
+.toolbar { margin-bottom: 14px; }
+.test-list { margin-bottom: 18px; }
+.test-head { display: grid; grid-template-columns: 34px 1fr 220px 260px 80px; gap: 10px; padding: 9px 4px;
+  background: var(--bg-soft); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-weight: 700; }
+.test-list .group-head { margin: 12px 0 2px; }

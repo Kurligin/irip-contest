@@ -3,8 +3,7 @@ import { StudentLesson } from "./pages/StudentLesson";
 import { StudentTask } from "./pages/StudentTask";
 import { TeacherGroups } from "./pages/TeacherGroups";
 import { TeacherReport } from "./pages/TeacherReport";
-import { TeacherTaskEdit } from "./pages/TeacherTaskEdit";
-import { TeacherTests } from "./pages/TeacherTests";
+import { TeacherTasks } from "./pages/TeacherTasks";
 import { TeacherWork, WorkRedirect } from "./pages/TeacherWork";
 
 export function App() {
@@ -16,8 +15,19 @@ export function App() {
         path="/teacher/practice/:id"
         element={<Navigate to="report" replace />}
       />
-      <Route path="/teacher/practice/:id/task" element={<TeacherTaskEdit />} />
-      <Route path="/teacher/practice/:id/tests" element={<TeacherTests />} />
+      <Route
+        path="/teacher/practice/:id/tasks/:sub?"
+        element={<TeacherTasks />}
+      />
+      {/* старые адреса вкладок «Задание» и «Тесты» */}
+      <Route
+        path="/teacher/practice/:id/task"
+        element={<Navigate to="../tasks" relative="path" replace />}
+      />
+      <Route
+        path="/teacher/practice/:id/tests"
+        element={<Navigate to="../tasks/tests" relative="path" replace />}
+      />
       <Route path="/teacher/practice/:id/groups" element={<TeacherGroups />} />
       <Route path="/teacher/practice/:id/report" element={<TeacherReport />} />
       <Route
