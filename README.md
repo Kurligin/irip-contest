@@ -139,13 +139,35 @@ Moodle, Judge0, приложение и worker поднимаются из `comp
 | `LTI_ISSUER`, `LTI_CLIENT_ID`, `LTI_DEPLOYMENT_ID` | регистрация инструмента в Moodle |
 | `LTI_AUTH_URL`, `LTI_TOKEN_URL`, `LTI_JWKS_URL` | адреса Moodle для входа, токена AGS и ключей |
 | `LTI_PRIVATE_KEY_PATH` | файл ключа подписи инструмента, создаётся при первом старте |
-| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | OpenAI-совместимый API для генерации тестов |
+| `LLM_PROVIDER` | `openai` (по умолчанию) или `gigachat` |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | OpenAI-совместимый API для генерации тестов; при `gigachat` нужна только `LLM_MODEL` |
+| `GIGACHAT_AUTH_KEY` | ключ авторизации GigaChat (Base64 от `Client ID:Client Secret` из Studio) |
+| `GIGACHAT_SCOPE` | `GIGACHAT_API_PERS` (физлицо, по умолчанию), `GIGACHAT_API_B2B`, `GIGACHAT_API_CORP` |
+| `GIGACHAT_BASE_URL` | по умолчанию `https://api.giga.chat/v1` |
+| `GIGACHAT_CA_FILE` | корневой сертификат Минцифры, по умолчанию `backend/certs/russian_trusted_root_ca.pem` |
 | `MAX_PARALLEL` | сколько посылок одновременно гонять в песочнице |
 | `RUN_HOUR` | час ночного прогона по умолчанию |
 | `TZ` | часовой пояс для расписания прогонов |
 | `FRONTEND_DIST` | путь к собранному фронту, по умолчанию `frontend/dist` |
 
 Секреты лежат только в `.env`, он в `.gitignore`.
+
+### GigaChat
+
+Строки в `.env`:
+
+```
+LLM_PROVIDER=gigachat
+GIGACHAT_AUTH_KEY=<ключ авторизации из Studio>
+LLM_MODEL=GigaChat-2-Max
+```
+
+Сервис сам меняет ключ на токен доступа (живёт 30 минут, обновляется за минуту до конца) и шлёт запросы
+по одному: на Freemium разрешён один поток. Серверы Сбера подписаны корнем НУЦ Минцифры, его нет в
+стандартных связках. Корень лежит в репозитории, `backend/certs/russian_trusted_root_ca.pem`, и попадает
+в образ как `/app/backend/certs/`; доверие к нему включено только в клиенте GigaChat, системная связка и
+certifi не меняются. Без файла сервис стартует, а запрос к нейросети вернёт 503 с причиной в логе.
+Исходящий порт 9443 (`ngw.devices.sberbank.ru`, выдача токена) не должен резаться файрволом.
 
 ## Как работаем
 

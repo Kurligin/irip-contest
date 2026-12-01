@@ -3,6 +3,7 @@
 !backend/pyproject.toml
 !backend/uv.lock
 !backend/app
+!backend/certs
 !frontend
 frontend/node_modules
 frontend/dist

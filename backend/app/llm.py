@@ -1,7 +1,13 @@
+import asyncio
 import json
 import re
+import ssl
+import time
+import uuid
 from typing import Any, Protocol
 
+import certifi
+import httpx
 import openai
 from openai import AsyncOpenAI
 
@@ -24,6 +30,15 @@ def strip_fence(text: str) -> str:
     """Code from the first markdown fence, or the whole answer without one."""
     match = _FENCE.search(text)
     return match.group(1) if match else text.strip() + "\n"
+
+
+def parse_json_object(answer: str) -> dict[str, Any]:
+    """The JSON object in a model answer: fenced or wrapped in prose."""
+    text = strip_fence(answer)
+    data = json.loads(text[text.find("{") : text.rfind("}") + 1])
+    if not isinstance(data, dict):
+        raise ValueError(f"expected a JSON object, got: {answer[:200]}")
+    return data
 
 
 class OpenAIClient:
@@ -58,10 +73,113 @@ class OpenAIClient:
         )
         answer = await self._ask(system, user, response_format={"type": "json_object"})
         # some providers ignore response_format and wrap JSON in a fence
-        data = json.loads(strip_fence(answer))
-        if not isinstance(data, dict):
-            raise ValueError(f"expected a JSON object, got: {answer[:200]}")
-        return data
+        return parse_json_object(answer)
+
+    async def complete_code(self, system: str, user: str, lang: str) -> str:
+        return strip_fence(await self._ask(system, user))
+
+
+GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+
+
+class GigaChatClient:
+    """GigaChat API (Sber): OAuth token by the auth key, TLS on the Минцифры root.
+
+    Keep one instance per process: it caches the 30-minute access token.
+    """
+
+    def __init__(
+        self, auth_key: str, scope: str, model: str, base_url: str, ca_file: str
+    ) -> None:
+        self._auth_key = auth_key
+        self._scope = scope
+        self._model = model
+        self._base_url = base_url.rstrip("/")
+        self._ca_file = ca_file
+        self._ssl: ssl.SSLContext | None = None
+        self._token = ""
+        self._expires_at = 0.0  # unix seconds
+        # shortcut: Freemium serves 1 request at a time (429 otherwise),
+        # raise for paid plans
+        self._one_at_a_time = asyncio.Semaphore(1)
+
+    def _http(self) -> httpx.AsyncClient:
+        if self._ssl is None:
+            # certifi plus the Минцифры root, for this client only
+            try:
+                ctx = ssl.create_default_context(cafile=certifi.where())
+                ctx.load_verify_locations(self._ca_file)
+            except OSError as e:
+                raise LLMUnavailable(
+                    f"не прочитан корневой сертификат Минцифры {self._ca_file}: {e}"
+                ) from e
+            self._ssl = ctx
+        return httpx.AsyncClient(
+            verify=self._ssl, timeout=120, headers={"User-Agent": "irip-contest"}
+        )
+
+    async def _refresh_token(self, http: httpx.AsyncClient) -> None:
+        resp = await http.post(
+            GIGACHAT_OAUTH_URL,
+            headers={
+                "Authorization": f"Basic {self._auth_key}",
+                "RqUID": str(uuid.uuid4()),
+                "Accept": "application/json",
+            },
+            data={"scope": self._scope},
+        )
+        resp.raise_for_status()
+        body = resp.json()
+        self._token = body["access_token"]
+        self._expires_at = body["expires_at"] / 1000  # milliseconds in the answer
+
+    async def _chat(
+        self, http: httpx.AsyncClient, body: dict[str, Any]
+    ) -> httpx.Response:
+        if time.time() > self._expires_at - 60:
+            await self._refresh_token(http)
+        return await http.post(
+            f"{self._base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {self._token}"},
+            json=body,
+        )
+
+    async def _ask(self, system: str, user: str) -> str:
+        body = {
+            "model": self._model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        async with self._one_at_a_time, self._http() as http:
+            try:
+                resp = await self._chat(http, body)
+                if resp.status_code == 401:  # revoked or expired early: new token
+                    self._expires_at = 0
+                    resp = await self._chat(http, body)
+                resp.raise_for_status()
+                return resp.json()["choices"][0]["message"]["content"] or ""
+            except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+                raise LLMUnavailable(f"GigaChat: {e}") from e
+
+    async def complete_json(
+        self, system: str, user: str, schema: dict[str, Any]
+    ) -> dict[str, Any]:
+        # schema goes in the prompt: GigaChat's response_format is not OpenAI's
+        # and json_schema is confirmed only for some models
+        system += "\nОтветь только JSON по схеме:\n" + json.dumps(
+            schema, ensure_ascii=False
+        )
+        answer = await self._ask(system, user)
+        try:
+            return parse_json_object(answer)
+        except ValueError as e:  # JSONDecodeError included
+            retry = (
+                f"{user}\n\nПрошлый ответ не разобран как JSON ({e}). "
+                "Ответь только JSON-объектом."
+            )
+            return parse_json_object(await self._ask(system, retry))
 
     async def complete_code(self, system: str, user: str, lang: str) -> str:
         return strip_fence(await self._ask(system, user))

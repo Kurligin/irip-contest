@@ -1,4 +1,6 @@
 from functools import lru_cache
+from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings
 
@@ -25,6 +27,15 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = ""
+    # gigachat: Sber API with its own OAuth; llm_base_url and llm_api_key unused
+    llm_provider: Literal["openai", "gigachat"] = "openai"
+    gigachat_auth_key: str = ""
+    gigachat_scope: str = "GIGACHAT_API_PERS"
+    gigachat_base_url: str = "https://api.giga.chat/v1"
+    # Минцифры root CA; read on the first GigaChat call, not at startup
+    gigachat_ca_file: str = str(
+        Path(__file__).resolve().parents[1] / "certs" / "russian_trusted_root_ca.pem"
+    )
     max_parallel: int = 4
     run_hour: int = 3
     tz: str = "Europe/Moscow"

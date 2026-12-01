@@ -21,6 +21,8 @@ RUN useradd --system --uid 10001 app && mkdir /data && chown app /data
 WORKDIR /app/backend
 COPY --from=backend /app/backend/.venv .venv
 COPY backend/app app
+# Минцифры root CA for GigaChat only (GIGACHAT_CA_FILE), not added to the system store
+COPY backend/certs certs
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 ENV PATH=/app/backend/.venv/bin:$PATH PYTHONUNBUFFERED=1
 USER app
