@@ -9,18 +9,19 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    text,
 )
-from sqlalchemy.engine import Dialect
+from sqlalchemy.engine import Connection, Dialect
 from sqlalchemy.ext.mutable import MutableDict, MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
-from app.sandbox.langs import VARIANTS
+from app.sandbox.langs import ALIASES, VARIANTS
 
 LANGS = ("cpp", "python")
 SANDBOX_LANGS = ("c", "cpp", "python", "go", "rust", "java")
 # a submission stores the variant it is run with; old rows keep the base language
-SUBMISSION_LANGS = tuple(dict.fromkeys([*SANDBOX_LANGS, *VARIANTS]))
+SUBMISSION_LANGS = tuple(dict.fromkeys([*SANDBOX_LANGS, *ALIASES, *VARIANTS]))
 
 # shortcut: only top-level changes are tracked (d[k] = v, l.append(x));
 # nested ones like rules["forbidden"].append(x) need a reassignment
@@ -225,6 +226,25 @@ class Submission(Base):
     user: Mapped[User] = relationship()
     task: Mapped[Task] = relationship()
     runs: Mapped[list["TestRun"]] = relationship(back_populates="submission")
+
+
+def sync_lang_check(conn: Connection) -> None:
+    """Rewrite the CHECK of submissions.lang from SUBMISSION_LANGS on PostgreSQL.
+
+    create_all keeps the CHECK of an existing table, so a variant added to langs.py
+    would fail every insert with it; the list only grows, old rows still pass."""
+    if conn.dialect.name != "postgresql":
+        return  # SQLite: tests and local runs create the table anew
+    values = ", ".join(f"'{v}'" for v in SUBMISSION_LANGS)  # constants, not input
+    conn.execute(
+        text("ALTER TABLE submissions DROP CONSTRAINT IF EXISTS submission_lang")
+    )
+    conn.execute(
+        text(
+            "ALTER TABLE submissions ADD CONSTRAINT submission_lang"
+            f" CHECK (lang IN ({values}))"
+        )
+    )
 
 
 class TestRun(Base):

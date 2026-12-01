@@ -179,3 +179,44 @@ def test_moodle_user_id_unique(session: Session) -> None:
     session.add_all([User(moodle_user_id=7, name="A"), User(moodle_user_id=7, name="")])
     with pytest.raises(IntegrityError):
         session.commit()
+
+
+class _Conn:
+    """Records the SQL a function runs; dialect name as given."""
+
+    def __init__(self, dialect: str) -> None:
+        self.dialect = type("D", (), {"name": dialect})()
+        self.sql: list[str] = []
+
+    def execute(self, statement: object) -> None:
+        self.sql.append(str(statement))
+
+
+def test_lang_check_rewritten_on_postgres() -> None:
+    from app.models import sync_lang_check
+    from app.sandbox.langs import ALIASES, VARIANTS
+
+    conn = _Conn("postgresql")
+    sync_lang_check(conn)  # type: ignore[arg-type]
+    drop, add = conn.sql
+    assert "DROP CONSTRAINT IF EXISTS submission_lang" in drop
+    assert "ADD CONSTRAINT submission_lang CHECK (lang IN (" in add
+    # new variants and the values old rows were stored with
+    for key in [*VARIANTS, *ALIASES, "c", "cpp", "python", "go", "rust", "java"]:
+        assert f"'{key}'" in add
+
+
+def test_lang_check_untouched_on_sqlite(session: Session) -> None:
+    from app.models import sync_lang_check
+
+    conn = _Conn("sqlite")
+    sync_lang_check(conn)  # type: ignore[arg-type]
+    assert conn.sql == []
+    # and the table made by create_all takes a variant
+    practice = _practice(session)
+    user = User(name="s")
+    task = Task(practice=practice, position=1, title="t", max_score=1)
+    session.add_all([user, task])
+    session.flush()
+    session.add(Submission(user_id=user.id, task_id=task.id, lang="cpp20", source=""))
+    session.flush()

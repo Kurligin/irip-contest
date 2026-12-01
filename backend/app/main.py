@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import models  # noqa: F401  registers tables on Base.metadata
+from app import models  # registers tables on Base.metadata
 from app.api import languages, me, student, teacher
 from app.config import get_settings
 from app.db import Base, engine
@@ -18,6 +18,8 @@ from app.lti import keys, launch
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # prototype: no migrations, tables are created on start
     Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        models.sync_lang_check(conn)
     if get_settings().lti_private_key_path:
         keys.tool_key()  # create the tool key on first start, not on first launch
     yield
