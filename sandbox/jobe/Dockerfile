@@ -17,14 +17,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN curl -fsSL -o /jobe.tgz \
         "https://github.com/trampgeek/jobe/archive/${JOBE_COMMIT}.tar.gz" \
     && mkdir /jobe && tar -C /jobe --strip-components=1 -xzf /jobe.tgz
-RUN curl -fsSL -o /go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz" \
-    && eval "sum=\$GO_SHA256_${TARGETARCH}" \
-    && echo "$sum  /go.tgz" | sha256sum -c - \
-    && tar -C /usr/local -xzf /go.tgz
 # The standard library compiled once, pure Go; GoTask compiles and links against it with
 # the bare compiler and linker. Only those two tools and the archives go to the image;
 # no debug info (-dwarf=false, link -s -w): 40 MB less, a student needs no debugger.
-RUN set -e; export PATH=/usr/local/go/bin:$PATH CGO_ENABLED=0 GOCACHE=/tmp/gocache; \
+# One step that removes the toolchain: the build cache keeps 160 MB, not 700.
+RUN set -e; \
+    curl -fsSL -o /go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-${TARGETARCH}.tar.gz"; \
+    eval "sum=\$GO_SHA256_${TARGETARCH}"; \
+    echo "$sum  /go.tgz" | sha256sum -c -; \
+    tar -C /usr/local -xzf /go.tgz; \
+    export PATH=/usr/local/go/bin:$PATH CGO_ENABLED=0 GOCACHE=/tmp/gocache; \
     mkdir -p /opt/go/bin /opt/go/pkg; \
     cp "$(go env GOTOOLDIR)/compile" "$(go env GOTOOLDIR)/link" /opt/go/bin/; \
     go list -e -p 2 -export -deps -gcflags=all=-dwarf=false \
@@ -34,7 +36,8 @@ RUN set -e; export PATH=/usr/local/go/bin:$PATH CGO_ENABLED=0 GOCACHE=/tmp/gocac
         cp "$file" "$dst"; \
         echo "packagefile $pkg=$dst"; \
     done > /opt/go/importcfg; \
-    grep -q '^packagefile fmt=' /opt/go/importcfg
+    grep -q '^packagefile fmt=' /opt/go/importcfg; \
+    rm -rf /go.tgz /usr/local/go /tmp/gocache
 
 FROM ubuntu:24.04
 ENV LANG=C.UTF-8
