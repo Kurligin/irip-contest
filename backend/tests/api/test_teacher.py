@@ -478,7 +478,8 @@ def test_report_filter_flagged(
     assert full["summary"] == {"works": 2, "flagged": 1}
     row = full["rows"][0]
     assert row["prelim_score"] == 2.5
-    assert row["tasks"][0] | {"findings": None} == {
+    assert row["tasks"][0]["submitted_at"] is not None
+    assert row["tasks"][0] | {"findings": None, "submitted_at": None} == {
         "task_id": world.task.id,
         "submission_id": world.sub.id,
         "passed": 1,
@@ -493,9 +494,11 @@ def test_report_filter_flagged(
         "only_examples": False,
         "reasons": [],
         "supported": True,
+        "submitted_at": None,
     }
     absent = full["rows"][2]["tasks"][0]
     assert absent["submission_id"] is None and absent["total"] == 0
+    assert absent["submitted_at"] is None
 
     flagged = client.get(url, params={"flagged": "true"}).json()
     assert [r["user"]["name"] for r in flagged["rows"]] == ["Орлова"]

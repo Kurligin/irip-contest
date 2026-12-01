@@ -61,6 +61,7 @@ const result = (
   ai_level,
   findings: [],
   similar_to: [],
+  submitted_at: submission_id ? "2026-11-20T15:10:00Z" : null,
 });
 const row = (
   id: number,
@@ -176,13 +177,58 @@ const sent = (method: string, url: string) => {
 };
 
 describe("отчёт на живом API", () => {
-  it("сводка из API и фильтр «только с флагами»", async () => {
+  it("таблица: строки — студенты, колонки — задачи, без счётчиков над ней", async () => {
     renderAt("/teacher/practice/1/report");
-    expect(await screen.findAllByTestId("student-row")).toHaveLength(3);
-    const summary = screen.getByTestId("summary").textContent;
-    expect(summary).toContain("3 работ");
-    expect(summary).toContain("1 с флагами");
-    await userEvent.click(screen.getByLabelText("только с флагами"));
+    const rows = await screen.findAllByTestId("student-row");
+    expect(rows).toHaveLength(3);
+    const head = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(head).toEqual([
+      "Студент",
+      "Группа",
+      "1. Сумма",
+      "2. Слияние",
+      "Итог",
+      "Статус",
+      "Последнее изменение",
+      "Отзыв",
+    ]);
+    const cells = within(rows[0]).getAllByRole("cell");
+    expect(cells[0].textContent).toBe("ОПОрлова Полина");
+    expect(cells[1].textContent).toBe("ИКБО-01-26");
+    expect(cells[2].textContent).toBe("5 / 5");
+    expect(cells[2].className).toContain("ok");
+    expect(cells[3].textContent).toBe("3 / 5");
+    expect(cells[3].className).toContain("bad");
+    expect(
+      within(cells[2]).getByRole("img", {
+        name: "Подозрение на использование ИИ: сильное",
+      }),
+    ).toBeTruthy();
+    expect(cells[5].textContent).toBe("Отправлено для оценивания");
+    expect(cells[6].textContent).toMatch(/2026/);
+    expect(rows[1].textContent).toContain("Оценено");
+    expect(rows[2].textContent).toContain("Нет ответа");
+    expect(screen.queryByTestId("summary")).toBeNull();
+    expect(screen.queryByText(/с флагами/)).toBeNull();
+  });
+
+  it("строка «Среднее»: по сдавшим", async () => {
+    renderAt("/teacher/practice/1/report");
+    const mean = await screen.findByTestId("mean-row");
+    expect(
+      within(mean)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual(["Среднее", "", "4.5", "3", "8.5", ""]);
+  });
+
+  it("фильтр «С отметками проверки» — причины текстом", async () => {
+    renderAt("/teacher/practice/1/report");
+    await screen.findAllByTestId("student-row");
+    await userEvent.selectOptions(
+      screen.getByLabelText("Статус"),
+      "С отметками проверки",
+    );
     const rows = screen.getAllByTestId("student-row");
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).toContain("Орлова Полина");
@@ -191,10 +237,68 @@ describe("отчёт на живом API", () => {
     ).toBeTruthy();
   });
 
+  it("фильтр по статусу и поиск по студенту", async () => {
+    renderAt("/teacher/practice/1/report");
+    await screen.findAllByTestId("student-row");
+    await userEvent.selectOptions(screen.getByLabelText("Статус"), "Оценено");
+    expect(
+      screen.getAllByTestId("student-row").map((r) => r.textContent),
+    ).toEqual([expect.stringContaining("Петров Иван")]);
+    await userEvent.selectOptions(
+      screen.getByLabelText("Статус"),
+      "Все статусы",
+    );
+    await userEvent.type(screen.getByLabelText("Поиск студента"), "яков");
+    expect(
+      screen.getAllByTestId("student-row").map((r) => r.textContent),
+    ).toEqual([expect.stringContaining("Яковлев Олег")]);
+  });
+
+  it("фильтр по группе грузит отчёт другой группы", async () => {
+    routes["GET /api/teacher/practices/1/groups"] = {
+      body: [...groups, { ...groups[0], group_id: 6, name: "ИКБО-02-26" }],
+    };
+    routes["GET /api/teacher/practices/1/groups/6/report"] = {
+      body: {
+        summary: { works: 0, flagged: 0 },
+        rows: [
+          row(9, "Зайцева Мария", [
+            result(10, null, null),
+            result(11, null, null),
+          ]),
+        ],
+      },
+    };
+    renderAt("/teacher/practice/1/report");
+    expect(await screen.findAllByTestId("student-row")).toHaveLength(3);
+    await userEvent.selectOptions(
+      screen.getByLabelText("Группа"),
+      "ИКБО-02-26",
+    );
+    expect(await screen.findByText("Зайцева Мария")).toBeTruthy();
+    const rows = screen.getAllByTestId("student-row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("ИКБО-02-26");
+  });
+
+  it("клик по ячейке и по студенту открывает работу", async () => {
+    renderAt("/teacher/practice/1/report");
+    const row = (await screen.findAllByTestId("student-row"))[0];
+    await userEvent.click(within(row).getAllByRole("cell")[3]);
+    expect((await screen.findByRole("heading", { level: 2 })).textContent).toBe(
+      "Орлова Полина · Задача 2. Слияние",
+    );
+  });
+
   it("несданное — прочерк, сданное — ссылка на работу", async () => {
     renderAt("/teacher/practice/1/report");
     const row = (await screen.findAllByTestId("student-row"))[1];
-    expect(within(row).getAllByRole("link")).toHaveLength(1);
+    const [who, ...cells] = within(row).getAllByRole("link");
+    expect(who.textContent).toContain("Петров Иван");
+    expect(who.getAttribute("href")).toBe(
+      "/teacher/practice/1/student/2/task/1?group=5",
+    );
+    expect(cells).toHaveLength(1);
     expect(row.textContent).toContain("—");
   });
 
@@ -389,10 +493,10 @@ describe("ревью R14", () => {
     withManual();
     renderAt("/teacher/practice/1/report");
     const row = (await screen.findAllByTestId("student-row"))[0];
-    const cell = within(row).getAllByRole("link")[1].closest("td")!;
+    const cell = within(row).getAllByRole("link")[2].closest("td")!;
     expect(cell.textContent).toContain("4");
     expect(within(cell).getByTitle("Изменено вручную")).toBeTruthy();
-    await userEvent.click(within(row).getAllByRole("link")[1]);
+    await userEvent.click(within(row).getAllByRole("link")[2]);
     expect(
       ((await screen.findByLabelText("Балл задачи")) as HTMLInputElement).value,
     ).toBe("4");

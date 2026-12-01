@@ -9,11 +9,13 @@ import {
   currentTotal,
   errorText,
   getReport,
+  gradeStatus,
   hasFlags,
   lastRun,
   parseScore,
   publish,
   saveGrade,
+  type GradeStatus,
   type PublishApi,
   type ReportStudent,
   type RunApi,
@@ -28,6 +30,41 @@ const RUN: Record<RunApi["status"], [string, string]> = {
   done: ["chip ok", "Проверено"],
   failed: ["chip bad", "Прогон не удался"],
 };
+
+type Filter = GradeStatus | "all" | "flagged";
+
+const STATUS: Record<GradeStatus, [string, string]> = {
+  none: ["chip", "Нет ответа"],
+  submitted: ["chip info", "Отправлено для оценивания"],
+  graded: ["chip ok", "Оценено"],
+};
+
+const when = (iso: string | null) =>
+  iso
+    ? new Intl.DateTimeFormat("ru-RU", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date(iso))
+    : "—";
+
+/** «Орлова Полина» → «ОП» */
+const initials = (name: string) =>
+  name
+    .split(" ")
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("");
+
+/** среднее непустых значений до десятых; нет значений — прочерк */
+function mean(values: (number | null)[]) {
+  const xs = values.filter((v): v is number => v !== null);
+  return xs.length
+    ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10
+    : "—";
+}
 
 type EditProps = {
   student: ReportStudent;
@@ -120,7 +157,10 @@ export function TeacherReport() {
   const [edits, setEdits] = useState<Record<number, Partial<ReportStudent>>>(
     {},
   );
-  const [onlyFlags, setOnlyFlags] = useState(query.get("flagged") === "1");
+  const [filter, setFilter] = useState<Filter>(
+    query.get("flagged") === "1" ? "flagged" : "all",
+  );
+  const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
   const [run, setRun] = useState<RunApi | null>(null);
   const [sent, setSent] = useState<PublishApi | null>(null);
@@ -154,13 +194,21 @@ export function TeacherReport() {
   if (data === null) return null;
   if (typeof data === "string") return <p className="muted">{data}</p>;
 
-  const { practice, tasks, summary } = data;
+  const { practice, tasks } = data;
   const students = data.students.map((s) => ({ ...s, ...edits[s.id] }));
   const max = tasks.reduce((a, t) => a + t.maxScore, 0);
+  const onlyFlags = filter === "flagged";
   const workUrl = (s: ReportStudent, n: number) =>
     workPath(id, s.id, n, onlyFlags, gid);
-  const shown = onlyFlags ? students.filter(hasFlags) : students;
-  const cols = tasks.length + 3;
+  const needle = search.trim().toLowerCase();
+  const shown = students.filter(
+    (s) =>
+      s.name.toLowerCase().includes(needle) &&
+      (filter === "all" ||
+        (onlyFlags ? hasFlags(s) : gradeStatus(s) === filter)),
+  );
+  // студент, группа, задачи, итог, статус, изменение, отзыв
+  const cols = tasks.length + 6;
   const act = (call: Promise<void>) => {
     setError("");
     call.catch((e) => setError(errorText(e)));
@@ -168,9 +216,15 @@ export function TeacherReport() {
 
   return (
     <TeacherLayout practice={practice} id={id}>
-      <div className="row" style={{ marginBottom: 10 }}>
+      <div className="filters">
+        <input
+          type="search"
+          aria-label="Поиск студента"
+          placeholder="Поиск студента"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
         <select
-          style={{ width: 170 }}
           aria-label="Группа"
           value={gid ?? ""}
           onChange={(e) => {
@@ -185,10 +239,17 @@ export function TeacherReport() {
             </option>
           ))}
         </select>
-        <span style={{ fontSize: 17 }} data-testid="summary">
-          <b>{students.length} студентов</b> · {summary.works} работ ·{" "}
-          <b style={{ color: "var(--danger)" }}>{summary.flagged} с флагами</b>
-        </span>
+        <select
+          aria-label="Статус"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value as Filter)}
+        >
+          <option value="all">Все статусы</option>
+          <option value="submitted">Отправлено для оценивания</option>
+          <option value="graded">Оценено</option>
+          <option value="none">Нет ответа</option>
+          <option value="flagged">С отметками проверки</option>
+        </select>
         <span className="spacer"></span>
         {run && (
           <span className={RUN[run.status][0]}>{RUN[run.status][1]}</span>
@@ -201,7 +262,7 @@ export function TeacherReport() {
           </span>
         )}
         <button
-          className="btn lg"
+          className="btn"
           disabled={!gid || publishing || busy}
           onClick={() => {
             setPublishing(true);
@@ -215,63 +276,60 @@ export function TeacherReport() {
           Выставить в журнал
         </button>
       </div>
-      <div className="row small muted" style={{ marginBottom: 10, gap: 18 }}>
-        <label className="check" style={{ fontSize: 15, color: "var(--fg)" }}>
-          <input
-            type="checkbox"
-            checked={onlyFlags}
-            onChange={(e) => setOnlyFlags(e.target.checked)}
-          />
-          только с флагами
-        </label>
-        <span className="spacer"></span>
-        <span>
-          <span className="dot bad"></span> нарушено правило, сильное подозрение
-          на использование ИИ
-        </span>
-        <span>
-          <span className="dot warn"></span> похожесть, слабое подозрение
-        </span>
-        <span>
-          <span className="dot late"></span> после дедлайна
-        </span>
-        <span>🔒 выставлено очно</span>
-      </div>
-      <div className="card" style={{ padding: "6px 12px" }}>
-        <table className="table matrix" id="report">
-          <tbody>
+      <div className="grid-wrap">
+        <table className="grid" id="report">
+          <thead>
             <tr>
-              <th>Студент</th>
+              <th className="pin">Студент</th>
+              <th>Группа</th>
               {tasks.map((t) => (
-                <th className="c" key={t.n}>
+                <th className="c" key={t.n} title={t.title}>
                   {t.n}. {t.short}
                 </th>
               ))}
-              <th>Итог</th>
-              <th>
-                Комментарий{" "}
-                <span className="muted" style={{ fontWeight: 400 }}>
-                  — нажмите, чтобы изменить
-                </span>
-              </th>
+              <th className="c">Итог</th>
+              <th>Статус</th>
+              <th>Последнее изменение</th>
+              <th>Отзыв</th>
             </tr>
+          </thead>
+          <tbody>
             {shown.map((s) => {
               const open = () => setEditing(s.id);
+              const [chip, label] = STATUS[gradeStatus(s)];
+              // строка ведёт к первой сданной задаче
+              const first = s.submissions.findIndex((x) => x !== null) + 1;
               return (
                 <Fragment key={s.id}>
                   <tr
                     className={s.locked ? "locked" : undefined}
                     data-testid="student-row"
                   >
-                    <td className="nowrap">{s.name}</td>
-                    {s.scores.map((score, i) =>
-                      s.submissions[i] === null ? (
-                        <td className="cell muted" key={i}>
-                          —
-                        </td>
-                      ) : (
+                    <td className="pin nowrap">
+                      <Link className="who" to={workUrl(s, first || 1)}>
+                        <span className="avatar" aria-hidden="true">
+                          {initials(s.name)}
+                        </span>
+                        {s.name}
+                      </Link>
+                    </td>
+                    <td className="nowrap">{data.group?.name}</td>
+                    {s.scores.map((score, i) => {
+                      if (s.submissions[i] === null)
+                        return (
+                          <td className="cell none" key={i}>
+                            —
+                          </td>
+                        );
+                      const mark =
+                        score === null
+                          ? ""
+                          : score >= tasks[i].maxScore
+                            ? " ok"
+                            : " bad";
+                      return (
                         <td
-                          className="cell"
+                          className={`cell click${mark}`}
                           key={i}
                           title={
                             s.flags[i].map((f) => f.title).join("; ") ||
@@ -279,7 +337,10 @@ export function TeacherReport() {
                           }
                           onClick={() => navigate(workUrl(s, i + 1))}
                         >
-                          <Link to={workUrl(s, i + 1)}>{score ?? "…"}</Link>
+                          <Link to={workUrl(s, i + 1)}>
+                            {score ?? "…"}
+                            <span className="of"> / {tasks[i].maxScore}</span>
+                          </Link>
                           {s.manual[i] && (
                             <span className="edited" title="Изменено вручную">
                               {" "}
@@ -289,21 +350,23 @@ export function TeacherReport() {
                           {s.flags[i].map((f, j) => (
                             <span
                               className={`dot ${f.kind}`}
+                              role="img"
+                              aria-label={f.title}
                               title={f.title}
                               key={j}
                             ></span>
                           ))}
                         </td>
-                      ),
-                    )}
+                      );
+                    })}
                     <td
-                      className="num nowrap editable"
-                      title="Изменить балл и комментарий"
+                      className="c num nowrap click"
+                      title="Изменить итог и отзыв"
                       onClick={open}
                       data-testid="total"
                     >
-                      <b>{currentTotal(s)}</b>{" "}
-                      <span className="muted">/ {max}</span>
+                      <b>{currentTotal(s)}</b>
+                      <span className="of"> / {max}</span>
                       {s.locked && " 🔒"}
                       {s.total !== undefined && (
                         <>
@@ -314,9 +377,13 @@ export function TeacherReport() {
                         </>
                       )}
                     </td>
+                    <td className="nowrap">
+                      <span className={chip}>{label}</span>
+                    </td>
+                    <td className="nowrap muted">{when(s.changed)}</td>
                     <td
-                      className="ellipsis editable"
-                      title={s.comment}
+                      className="ellipsis click"
+                      title={s.comment || "Изменить итог и отзыв"}
                       onClick={open}
                     >
                       {s.comment}
@@ -325,7 +392,7 @@ export function TeacherReport() {
                   {onlyFlags && (
                     // причины флагов текстом, а не только во всплывающей подсказке
                     <tr className="flags-row">
-                      <td></td>
+                      <td className="pin"></td>
                       <td colSpan={cols - 1} className="small">
                         {s.flags.flatMap((fs, i) =>
                           fs.map((f, j) => (
@@ -355,6 +422,29 @@ export function TeacherReport() {
               );
             })}
           </tbody>
+          <tfoot>
+            <tr data-testid="mean-row">
+              <td className="pin">Среднее</td>
+              <td></td>
+              {tasks.map((t, i) => (
+                <td className="c num" key={t.n}>
+                  {mean(
+                    shown.map((s) =>
+                      s.submissions[i] === null ? null : s.scores[i],
+                    ),
+                  )}
+                </td>
+              ))}
+              <td className="c num">
+                {mean(
+                  shown.map((s) =>
+                    gradeStatus(s) === "none" ? null : currentTotal(s),
+                  ),
+                )}
+              </td>
+              <td colSpan={3}></td>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </TeacherLayout>

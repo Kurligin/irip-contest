@@ -40,6 +40,8 @@ type TaskResult = {
   ai_level: string | null;
   findings: unknown[];
   similar_to: unknown[];
+  /** время засчитанной отправки */
+  submitted_at?: string | null;
 };
 type ReportRow = {
   user: { id: number; name: string };
@@ -48,6 +50,7 @@ type ReportRow = {
   final_score: number | null;
   comment: string | null;
   locked_in_person: boolean;
+  published_at: string | null;
 };
 type ReportApi = {
   summary: { works: number; flagged: number };
@@ -110,6 +113,10 @@ export type ReportStudent = Student & {
   /** балл задачи правлен вручную */
   manual: boolean[];
   prelim: number | null;
+  /** итог выставлен в журнал СДО */
+  published: boolean;
+  /** последняя засчитанная отправка, ISO; null — отправок нет */
+  changed: string | null;
 };
 
 export const NO_ACCESS = "Откройте практику из курса в СДО";
@@ -178,6 +185,12 @@ const toStudent = (r: ReportRow): ReportStudent => ({
   comment: r.comment ?? "",
   total: r.final_score ?? undefined,
   prelim: r.prelim_score,
+  published: r.published_at !== null,
+  changed:
+    r.tasks
+      .map((t) => t.submitted_at ?? "")
+      .sort()
+      .at(-1) || null,
 });
 
 const toTask = (t: TaskApi, i: number): Task => ({
@@ -238,6 +251,26 @@ export async function getReport(id: string, groupId?: number) {
   const { p, groups } = await loadPractice(id);
   const group = groups.find((g) => g.group_id === groupId) ?? groups[0];
   return loadGroup(id, p, groups, group);
+}
+
+export type GradeStatus = "none" | "submitted" | "graded";
+
+/** состояние как в журнале Moodle: оценено — итог выставлен преподавателем или ушёл в журнал */
+export function gradeStatus(s: ReportStudent): GradeStatus {
+  if (s.published || s.locked || s.total !== undefined) return "graded";
+  return s.submissions.some((x) => x !== null) ? "submitted" : "none";
+}
+
+/** студентов в группе и сколько из них сдали хоть одну задачу */
+export async function groupCounts(id: string, groupId: number) {
+  const r = await api.get<ReportApi>(
+    `${BASE}/practices/${id}/groups/${groupId}/report`,
+  );
+  return {
+    students: r.rows.length,
+    submitted: r.rows.filter((x) => x.tasks.some((t) => t.submission_id))
+      .length,
+  };
 }
 
 /** последний прогон группы или null */

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { groupCounts } from "../api/report";
 import {
   errorText,
   getGroups,
@@ -47,7 +48,7 @@ const when = (iso: string | null) =>
         hour: "2-digit",
         minute: "2-digit",
       }).format(new Date(iso))
-    : "";
+    : "—";
 
 export function TeacherGroups() {
   const { id = "" } = useParams();
@@ -61,6 +62,24 @@ export function TeacherGroups() {
       ),
     [id, version],
   );
+  // счётчики из отчёта групп — отдельно, чтобы таблица не ждала отчёты
+  const counts = useLoad(
+    () =>
+      getGroups(id)
+        .then((gs) =>
+          Promise.all(
+            gs.map((g) =>
+              groupCounts(id, g.group_id).then(
+                (c) => [g.group_id, c] as const,
+                () => [g.group_id, null] as const,
+              ),
+            ),
+          ),
+        )
+        .then((pairs) => new Map(pairs))
+        .catch(() => new Map()),
+    [id, version],
+  );
   const [edits, setEdits] = useState<Record<number, Partial<GroupSettings>>>(
     {},
   );
@@ -70,6 +89,8 @@ export function TeacherGroups() {
   const rows = data.groups.map((g) => ({ ...g, ...edits[g.group_id] }));
   const edit = (gid: number, change: Partial<GroupSettings>) =>
     setEdits({ ...edits, [gid]: { ...edits[gid], ...change } });
+  const groupName = (gid: number) =>
+    data.groups.find((g) => g.group_id === gid)?.name ?? "—";
 
   async function act(run: () => Promise<unknown>) {
     setNote({ busy: true });
@@ -93,17 +114,35 @@ export function TeacherGroups() {
 
   return (
     <TeacherLayout practice={layoutPractice(data.practice)} id={id}>
-      <div className="card" style={{ padding: "6px 12px" }}>
-        <table className="table">
-          <tbody>
+      <div className="filters">
+        <span className="spacer"></span>
+        {note.error && <span className="bad-text">{note.error}</span>}
+        <button
+          className="btn secondary"
+          disabled={note.busy}
+          onClick={() => act(() => syncGroups(id))}
+        >
+          Обновить из СДО
+        </button>
+        <button className="btn" disabled={note.busy} onClick={save}>
+          Сохранить
+        </button>
+      </div>
+      <div className="grid-wrap">
+        <table className="grid" data-testid="groups">
+          <thead>
             <tr>
-              <th>Группа</th>
+              <th className="pin">Группа</th>
+              <th className="c">Студентов</th>
+              <th className="c">Сдали</th>
               <th>Дедлайн</th>
               <th>Строгость</th>
               <th>Когда проверять</th>
               <th>Последний прогон</th>
               <th></th>
             </tr>
+          </thead>
+          <tbody>
             {rows.map((g) => {
               const run = data.runs.find((r) => r.group_id === g.group_id);
               const [chip, label] = run
@@ -111,12 +150,18 @@ export function TeacherGroups() {
                 : ["chip", "Не запускался"];
               const busy =
                 run?.status === "queued" || run?.status === "running";
+              const count = counts?.get(g.group_id);
               return (
-                <tr key={g.group_id}>
-                  <td style={{ fontWeight: 600, paddingTop: 16 }}>{g.name}</td>
+                <tr key={g.group_id} data-testid="group-row">
+                  <td className="pin nowrap">
+                    <b>{g.name}</b>
+                  </td>
+                  <td className="c num">{count?.students ?? "—"}</td>
+                  <td className="c num">{count?.submitted ?? "—"}</td>
                   <td>
                     <input
                       type="datetime-local"
+                      aria-label={`Дедлайн ${g.name}`}
                       value={localInput(g.deadline)}
                       onChange={(e) =>
                         edit(g.group_id, {
@@ -129,6 +174,7 @@ export function TeacherGroups() {
                   </td>
                   <td>
                     <select
+                      aria-label={`Строгость ${g.name}`}
                       value={g.strictness}
                       onChange={(e) =>
                         edit(g.group_id, {
@@ -145,6 +191,7 @@ export function TeacherGroups() {
                   </td>
                   <td>
                     <select
+                      aria-label={`Когда проверять ${g.name}`}
                       value={g.run_hour ?? ""}
                       onChange={(e) =>
                         edit(g.group_id, {
@@ -163,35 +210,34 @@ export function TeacherGroups() {
                       <option value="">вручную</option>
                     </select>
                   </td>
-                  <td>
-                    <span className={chip}>{label}</span>
+                  <td className="nowrap">
+                    <span className={chip}>{label}</span>{" "}
                     {run && (
-                      <div className="small">
-                        {run.error ??
-                          when(
-                            run.finished_at ??
-                              run.started_at ??
-                              run.scheduled_at,
-                          )}
-                      </div>
+                      <span className="muted small">
+                        {when(
+                          run.finished_at ?? run.started_at ?? run.scheduled_at,
+                        )}
+                      </span>
                     )}
                     {run?.status === "done" && (
-                      <Link
-                        className="small"
-                        to={`/teacher/practice/${id}/report?group=${g.group_id}`}
-                      >
-                        Открыть отчёт →
-                      </Link>
+                      <>
+                        {" "}
+                        <Link
+                          className="small"
+                          to={`/teacher/practice/${id}/report?group=${g.group_id}`}
+                        >
+                          Открыть отчёт →
+                        </Link>
+                      </>
                     )}
                   </td>
-                  <td>
+                  <td className="nowrap">
                     <button
-                      className="btn"
+                      className="btn secondary"
                       disabled={busy || note.busy}
-                      style={busy ? { opacity: 0.5 } : undefined}
                       onClick={() => act(() => runNow(id, g.group_id))}
                     >
-                      ▶ Запустить сейчас
+                      Запустить прогон
                     </button>
                   </td>
                 </tr>
@@ -200,19 +246,44 @@ export function TeacherGroups() {
           </tbody>
         </table>
       </div>
-      <div className="row">
-        <button className="btn lg" disabled={note.busy} onClick={save}>
-          Сохранить
-        </button>
-        <button
-          className="btn secondary"
-          disabled={note.busy}
-          onClick={() => act(() => syncGroups(id))}
-        >
-          Обновить из СДО
-        </button>
-        {note.error && <span className="bad-text">{note.error}</span>}
-      </div>
+      {data.runs.length > 0 && (
+        <>
+          <h3>История прогонов</h3>
+          <div className="grid-wrap">
+            <table className="grid" data-testid="runs">
+              <thead>
+                <tr>
+                  <th className="pin">Группа</th>
+                  <th>Запуск</th>
+                  <th>Запланирован</th>
+                  <th>Начат</th>
+                  <th>Завершён</th>
+                  <th>Статус</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.runs.map((r) => (
+                  <tr key={r.id}>
+                    <td className="pin nowrap">{groupName(r.group_id)}</td>
+                    <td>{r.nightly ? "По расписанию" : "Вручную"}</td>
+                    <td className="nowrap">{when(r.scheduled_at)}</td>
+                    <td className="nowrap">{when(r.started_at)}</td>
+                    <td className="nowrap">{when(r.finished_at)}</td>
+                    <td>
+                      <span className={CHIP[r.status][0]}>
+                        {CHIP[r.status][1]}
+                      </span>
+                      {r.error && (
+                        <span className="bad-text small"> {r.error}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </TeacherLayout>
   );
 }
