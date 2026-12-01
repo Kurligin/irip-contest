@@ -5,6 +5,8 @@ node_modules/
 dist/
 .env
 *.pem
+# public root CA, not a secret
+!backend/certs/russian_trusted_root_ca.pem
 .pytest_cache/
 .ruff_cache/
 judge0.conf

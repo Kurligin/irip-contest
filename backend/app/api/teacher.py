@@ -6,6 +6,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from functools import lru_cache
 from typing import Annotated, Any, Literal
 
 import httpx
@@ -35,7 +36,7 @@ from app.judging.testgen import (
     generate_reference,
     generate_test_inputs,
 )
-from app.llm import LLMClient, LLMUnavailable, OpenAIClient
+from app.llm import GigaChatClient, LLMClient, LLMUnavailable, OpenAIClient
 from app.lti.ags import access_token, publish_score
 from app.models import (
     LANGS,
@@ -116,8 +117,25 @@ def teacher_group(practice: PracticeDep, group_id: int, session: SessionDep) -> 
 GroupDep = Annotated[Group, Depends(teacher_group)]
 
 
+@lru_cache
+def gigachat_client() -> GigaChatClient:
+    """One per process: the client caches its access token."""
+    s = get_settings()
+    return GigaChatClient(
+        s.gigachat_auth_key,
+        s.gigachat_scope,
+        s.llm_model,
+        s.gigachat_base_url,
+        s.gigachat_ca_file,
+    )
+
+
 def llm_dep() -> LLMClient:
     s = get_settings()
+    if s.llm_provider == "gigachat":
+        if not (s.gigachat_auth_key and s.llm_model):
+            raise HTTPException(503, "Нейросеть не настроена")
+        return gigachat_client()
     if not (s.llm_base_url and s.llm_model):
         raise HTTPException(503, "Нейросеть не настроена")
     return OpenAIClient(s.llm_base_url, s.llm_api_key, s.llm_model)
@@ -138,6 +156,7 @@ def _services(session: Session) -> Iterator[None]:
         yield
     except LLMUnavailable as e:
         session.rollback()
+        log.warning("model unavailable: %s", e)
         raise HTTPException(503, "Нейросеть недоступна, повторите позже") from e
     except SandboxUnavailable as e:
         session.rollback()
