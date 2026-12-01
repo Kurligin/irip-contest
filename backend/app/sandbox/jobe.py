@@ -6,8 +6,10 @@ What differs from Judge0 and shows in the results:
 - any output to stderr makes a run a runtime error, even with the right answer;
 - the memory limit is an rlimit, a program over it just fails to allocate, so a runtime
   error with an out-of-memory message is taken as mle;
-- C and C++ are compiled with no flags, as in Judge0: Jobe's default -Werror would turn
-  every warning (an unused variable) into a compile error.
+- C and C++ are compiled with the variant's -std only, as in Judge0: Jobe's default
+  -Werror would turn every warning (an unused variable) into a compile error;
+- Jobe has one version of each language: variants differ only by their flags, and the
+  versions are Jobe's own (GCC 15, not Judge0's GCC 9).
 """
 
 import asyncio
@@ -18,19 +20,20 @@ from typing import Any
 import httpx
 
 from app.sandbox.base import Limits, RunResult, RunStatus
+from app.sandbox.langs import ALIASES, VARIANTS, Variant
 
 log = logging.getLogger(__name__)
 
 RUNS_PATH = "/jobe/index.php/restapi/runs"
 LANGUAGES_PATH = "/jobe/index.php/restapi/languages"
-# our language -> Jobe language_id; Jobe has no Go and no Rust
+# base language -> Jobe language_id; Jobe has no Go and no Rust
 LANGUAGES = {"c": "c", "cpp": "cpp", "python": "python3", "java": "java"}
-# labels as Judge0 has them: "Python (3.8.1)", "C++ (GCC 9.2.0)"
+# compiler versions as Judge0 names them: "GCC 9.2.0", "OpenJDK 13.0.1"
 VERSION_LABELS = {
-    "c": "C (GCC {})",
-    "cpp": "C++ (GCC {})",
-    "python": "Python ({})",
-    "java": "Java (OpenJDK {})",
+    "c": "GCC {}",
+    "cpp": "GCC {}",
+    "python": "{}",
+    "java": "OpenJDK {}",
 }
 OUTCOMES: dict[int, RunStatus] = {
     15: "ok",
@@ -53,7 +56,7 @@ def _internal(message: str, wall_ms: int) -> RunResult:
     return RunResult("internal", "", message, "", None, None, wall_ms)
 
 
-def _parameters(lang: str, limits: Limits) -> dict[str, Any]:
+def _parameters(v: Variant, limits: Limits) -> dict[str, Any]:
     params: dict[str, Any] = {
         "cputime": limits.time_ms / 1000,
         "memorylimit": limits.memory_mb,
@@ -61,9 +64,9 @@ def _parameters(lang: str, limits: Limits) -> dict[str, Any]:
         # so an overflow comes back and becomes ole
         "streamsize": limits.output_kb // 1000 + 1,
     }
-    if lang in ("c", "cpp"):
-        params["compileargs"] = []
-    if lang == "java":
+    if v.base in ("c", "cpp"):
+        params["compileargs"] = list(v.flags)
+    if v.base == "java":
         # Jobe ignores memorylimit for Java and leaves memory to the JVM
         params["interpreterargs"] = [*JAVA_ARGS, f"-Xmx{limits.memory_mb}m"]
     return params
@@ -101,11 +104,11 @@ class JobeSandbox:
         self.parallel = parallel
 
     def languages(self) -> list[str]:
-        return list(LANGUAGES)
+        return [k for k, v in VARIANTS.items() if v.base in LANGUAGES]
 
     async def versions(self) -> dict[str, str]:
-        """Language -> label with the version, as Judge0 names them:
-        "Python (3.14.4)". Jobe gives only the numbers; {} when it does not answer."""
+        """Variant -> its name with Jobe's version: "C++ 20 (GCC 15.2.0)". Jobe gives
+        only the numbers; {} when it does not answer."""
         ours = {jobe_id: lang for lang, jobe_id in LANGUAGES.items()}
         try:
             async with httpx.AsyncClient(base_url=self.base_url, timeout=10) as client:
@@ -115,22 +118,28 @@ class JobeSandbox:
         except (httpx.HTTPError, ValueError) as exc:
             log.warning("jobe: no language versions: %r", exc)
             return {}
-        versions = {}
+        found = {}
         for item in reply if isinstance(reply, list) else []:
             if isinstance(item, list) and len(item) == 2 and item[0] in ours:
-                lang = ours[item[0]]
-                versions[lang] = VERSION_LABELS[lang].format(item[1])
-        return versions
+                base = ours[item[0]]
+                found[base] = VERSION_LABELS[base].format(item[1])
+        return {
+            key: f"{v.title} ({found[v.base]})"
+            for key, v in VARIANTS.items()
+            if v.base in found
+        }
 
     async def run_many(
         self, lang: str, source: str, stdins: list[str], limits: Limits
     ) -> list[RunResult]:
-        if lang not in LANGUAGES:
+        found = VARIANTS.get(ALIASES.get(lang, lang))
+        if found is None or found.base not in LANGUAGES:
             message = (
                 f"jobe: language {lang!r} is not supported,"
                 f" Jobe runs {', '.join(LANGUAGES)}"
             )
             return [_internal(message, 0) for _ in stdins]
+        v = found
         gate = asyncio.Semaphore(self.parallel)
         # Jobe kills a run after twice its CPU time; compiling and waiting for a free
         # Jobe user come on top
@@ -139,23 +148,23 @@ class JobeSandbox:
 
             async def one(stdin: str) -> RunResult:
                 async with gate:
-                    return await self._run(client, lang, source, stdin, limits)
+                    return await self._run(client, v, source, stdin, limits)
 
             return list(await asyncio.gather(*(one(stdin) for stdin in stdins)))
 
     async def _run(
         self,
         client: httpx.AsyncClient,
-        lang: str,
+        v: Variant,
         source: str,
         stdin: str,
         limits: Limits,
     ) -> RunResult:
         spec = {
-            "language_id": LANGUAGES[lang],
+            "language_id": LANGUAGES[v.base],
             "sourcecode": source,
             "input": stdin,
-            "parameters": _parameters(lang, limits),
+            "parameters": _parameters(v, limits),
         }
         started = time.monotonic()
         try:

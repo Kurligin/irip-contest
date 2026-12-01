@@ -64,20 +64,22 @@ def test_requires_session(session: Session) -> None:
     assert client.get("/api/languages").status_code == 401
 
 
-def test_returns_versions_of_app_languages(session: Session) -> None:
+def test_returns_variants_the_sandbox_has(session: Session) -> None:
     sandbox = FakeSandbox(
-        {
-            "python": "Python (3.8.1)",
-            "cpp": "C++ (GCC 9.2.0)",
-            "java": "Java (OpenJDK 13.0.1)",
-        }
+        {"cpp17": "C++ 17 (GCC 9.2.0)", "cpp20": "C++ 20 (GCC 9.2.0)"}
     )
     response = logged_in(session, sandbox).get("/api/languages")
     assert response.status_code == 200
-    assert response.json() == {"python": "Python (3.8.1)", "cpp": "C++ (GCC 9.2.0)"}
+    assert response.json() == {
+        "cpp17": "C++ 17 (GCC 9.2.0)",
+        "cpp20": "C++ 20 (GCC 9.2.0)",
+    }
 
 
-def test_sandbox_down_is_empty(session: Session) -> None:
+def test_sandbox_down_gives_our_table(session: Session) -> None:
     response = logged_in(session, FakeSandbox({})).get("/api/languages")
     assert response.status_code == 200
-    assert response.json() == {}
+    body = response.json()
+    assert list(body) == ["c", "cpp17", "cpp20", "python", "go", "rust", "java"]
+    assert body["cpp20"] == "C++ 20 (GCC 9.2.0)"
+    assert body["python"] == "Python (3.8.1)"

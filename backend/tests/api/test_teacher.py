@@ -266,6 +266,21 @@ def test_task_limits_over_sandbox_maximum_are_422(
     assert client.put(url, json=task_body(time_limit_ms=0)).status_code == 422
 
 
+def test_task_languages_are_variants(
+    client: TestClient, world: World, session: Session
+) -> None:
+    login(client, world.teacher)
+    url = f"/api/teacher/tasks/{world.task.id}"
+    r = client.put(url, json=task_body(languages=["cpp", "cpp20", "cpp17"]))
+    assert r.status_code == 200
+    assert r.json()["languages"] == ["cpp17", "cpp20"]  # old "cpp" is C++ 17
+    assert client.put(url, json=task_body(languages=["cpp99"])).status_code == 422
+    world.task.languages = ["python", "cpp"]  # stored before the variants
+    session.commit()
+    tasks = client.get(f"/api/teacher/practices/{world.practice.id}").json()["tasks"]
+    assert tasks[0]["languages"] == ["python", "cpp17"]
+
+
 def test_limit_change_invalidates_runs(
     client: TestClient, world: World, session: Session
 ) -> None:

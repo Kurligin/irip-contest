@@ -14,6 +14,7 @@ import {
   type ApiTask,
   type TaskBody,
 } from "../api/tasks";
+import { LanguagePicker } from "../LanguagePicker";
 import { useLoad } from "../useLoad";
 import { LoadError, TaskStrip, TeacherLayout } from "./TeacherLayout";
 
@@ -91,8 +92,6 @@ export function RuleChips({
   );
 }
 
-const SHOWN_LANGS = ["cpp", "python", "go"];
-
 /** поля формы → тело PUT /api/teacher/tasks/{id} */
 function taskBody(form: HTMLFormElement, task: ApiTask): TaskBody {
   const f = new FormData(form);
@@ -110,11 +109,7 @@ function taskBody(form: HTMLFormElement, task: ApiTask): TaskBody {
     time_limit_ms: Math.round(Number(text("time")) * 1000),
     memory_mb: Number(text("memory")),
     max_score: Number(text("max_score")),
-    // языки вне флажков (c, rust, java) не теряем
-    languages: [
-      ...task.languages.filter((l) => !SHOWN_LANGS.includes(l)),
-      ...all("lang"),
-    ],
+    languages: all("lang"),
     scoring: text("score") as TaskBody["scoring"],
     starred: f.has("starred"),
     rules: {
@@ -350,17 +345,11 @@ export function TeacherTaskEdit() {
             <div className="field">
               <span style={{ fontWeight: 600 }}>Языки</span>
               <br />
-              {SHOWN_LANGS.map((l) => (
-                <label className="check" key={l}>
-                  <input
-                    type="checkbox"
-                    name="lang"
-                    value={l}
-                    defaultChecked={task.languages.includes(l)}
-                  />
-                  {LANG_LABEL[l]}
-                </label>
-              ))}
+              <LanguagePicker
+                multiple
+                name="lang"
+                defaultValue={task.languages}
+              />
             </div>
             <div className="field">
               <span style={{ fontWeight: 600 }}>Подсчёт балла</span>

@@ -65,13 +65,18 @@ const task: TaskOut = {
   memory_mb: 256,
   max_score: 10,
   starred: true,
-  languages: ["cpp", "python"],
+  languages: ["cpp17", "cpp20", "python"],
+  variants: [
+    { key: "cpp17", name: "C++ 17 (GCC 9.2.0)", base: "cpp" },
+    { key: "cpp20", name: "C++ 20 (GCC 9.2.0)", base: "cpp" },
+    { key: "python", name: "Python (3.8.1)", base: "python" },
+  ],
 };
 
 const waiting = {
   id: 100,
   created_at: "2026-11-26T18:40:00Z",
-  lang: "cpp",
+  lang: "cpp17",
   filename: "",
   late: false,
   status_text: "Ожидает проверки",
@@ -220,7 +225,7 @@ describe("задача студента на API", () => {
       ([, i]) => i?.method === "POST",
     )!;
     expect(JSON.parse(init!.body as string)).toEqual({
-      lang: "cpp",
+      lang: "cpp17",
       source: "int main();",
     });
   });
@@ -251,7 +256,7 @@ describe("задача студента на API", () => {
     renderAt("/practice/7/task/2");
     await screen.findByText("Задача 2. Максимум");
     const select = screen.getByLabelText<HTMLSelectElement>("Язык");
-    expect(select.value).toBe("cpp");
+    expect(select.value).toBe("cpp17");
     const notebook = new File(["{}"], "solution.ipynb");
     fireEvent.change(screen.getByLabelText("Файл решения"), {
       target: { files: [notebook] },
@@ -263,7 +268,42 @@ describe("задача студента на API", () => {
       ([, i]) => i?.method === "POST",
     )!;
     expect((init!.body as FormData).get("file")).toBe(notebook);
-    expect(screen.getAllByText("Python")).toHaveLength(2); // опция и новая строка
+    expect((init!.body as FormData).get("lang")).toBe("python");
+    // опция и новая строка
+    expect(screen.getAllByText("Python (3.8.1)")).toHaveLength(2);
+  });
+
+  it("вариант с версией: C++ 20 уходит C++ 20, файл .cpp его не сбрасывает", async () => {
+    serve({
+      "POST /api/tasks/42/submissions": json(
+        {
+          id: 101,
+          created_at: "2026-11-27T10:00:00Z",
+          status_text: "Ожидает проверки",
+        },
+        201,
+      ),
+    });
+    renderAt("/practice/7/task/2");
+    await screen.findByText("Задача 2. Максимум");
+    const select = screen.getByLabelText<HTMLSelectElement>("Язык");
+    expect([...select.options].map((o) => o.text)).toEqual([
+      "C++ 17 (GCC 9.2.0)",
+      "C++ 20 (GCC 9.2.0)",
+      "Python (3.8.1)",
+    ]);
+    await userEvent.selectOptions(select, "cpp20");
+    fireEvent.change(screen.getByLabelText("Файл решения"), {
+      target: { files: [new File(["int main(){}"], "a.cpp")] },
+    });
+    expect(select.value).toBe("cpp20");
+    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    await screen.findByText("Загружено, будет проверено");
+    const [, init] = fetchMock.mock.calls.find(
+      ([, i]) => i?.method === "POST",
+    )!;
+    expect((init!.body as FormData).get("lang")).toBe("cpp20");
+    expect(historyRows()[1].textContent).toContain("C++ 20 (GCC 9.2.0)");
   });
 
   it("до публикации вердикты и баллы не рендерятся", async () => {

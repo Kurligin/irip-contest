@@ -184,7 +184,7 @@ def test_submit_cp1251_file(client: TestClient, session: Session, world: World) 
     assert code == 201
     sub = session.get(Submission, body["id"])
     assert sub is not None
-    assert sub.lang == "cpp"
+    assert sub.lang == "cpp17"  # old "cpp" of the task is C++ 17
     assert sub.source.startswith("// решение")
 
 
@@ -397,7 +397,11 @@ def test_task_hides_tests_and_reference(client: TestClient, world: World) -> Non
     login(client, world.student)
     body = client.get(f"/api/tasks/{world.task.id}").json()
     assert body["title"] == "Сумма"
-    assert body["languages"] == ["python", "cpp"]
+    assert body["languages"] == ["python", "cpp17"]
+    assert body["variants"] == [
+        {"key": "python", "name": "Python (3.8.1)", "base": "python"},
+        {"key": "cpp17", "name": "C++ 17 (GCC 9.2.0)", "base": "cpp"},
+    ]
     assert body["examples"] == [{"input": "1 2", "output": "3"}]
     assert body["time_limit_ms"] == 1000
     text = json.dumps(body, ensure_ascii=False)
@@ -538,3 +542,70 @@ def test_practice_task_score_only_after_publish(
     assert [t["score"] for t in body["tasks"]] == [4.5, None]
     assert [t["solved"] for t in body["tasks"]] == [False, False]
     assert body["published"]["comment"] == "Разберите пустой ввод"
+
+
+def _only(session: Session, task: Task, *langs: str) -> None:
+    task.languages = list(langs)
+    session.commit()
+
+
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [("cpp20", "cpp20"), ("cpp", "cpp20")],  # an old client sends the base
+)
+def test_submit_takes_variant(
+    client: TestClient, session: Session, world: World, sent: str, stored: str
+) -> None:
+    _only(session, world.second, "cpp20")
+    login(client, world.student)
+    url = f"/api/tasks/{world.second.id}/submissions"
+    r = client.post(url, json={"lang": sent, "source": "int main() {}"})
+    assert r.status_code == 201
+    assert session.get(Submission, r.json()["id"]).lang == stored  # type: ignore[union-attr]
+    assert client.get(url).json()["submissions"][0]["lang"] == stored
+
+
+def test_variant_not_chosen_by_teacher_422(
+    client: TestClient, session: Session, world: World
+) -> None:
+    login(client, world.student)  # world.second takes old "cpp", that is C++ 17
+    r = client.post(
+        f"/api/tasks/{world.second.id}/submissions",
+        json={"lang": "cpp20", "source": "int main() {}"},
+    )
+    assert r.status_code == 422
+    assert "C++ 17 (GCC 9.2.0)" in r.json()["detail"]
+    assert session.scalars(select(Submission)).all() == []
+
+
+def test_file_goes_as_task_variant_or_the_one_picked(
+    client: TestClient, session: Session, world: World
+) -> None:
+    _only(session, world.second, "cpp17", "cpp20")
+    login(client, world.student)
+    url = f"/api/tasks/{world.second.id}/submissions"
+    by_extension = client.post(url, files={"file": ("a.cpp", b"int main(){}")})
+    picked = client.post(
+        url, files={"file": ("a.cpp", b"int main(){}")}, data={"lang": "cpp20"}
+    )
+    wrong = client.post(
+        url, files={"file": ("a.py", b"print(1)")}, data={"lang": "cpp20"}
+    )
+    assert by_extension.status_code == picked.status_code == 201
+    subs = [session.get(Submission, r.json()["id"]) for r in (by_extension, picked)]
+    assert [s.lang for s in subs if s] == ["cpp17", "cpp20"]
+    assert wrong.status_code == 422
+
+
+def test_old_submission_shows_variant(
+    client: TestClient, session: Session, world: World
+) -> None:
+    session.add(
+        Submission(
+            user_id=world.student.id, task_id=world.second.id, lang="cpp", source="x"
+        )
+    )
+    session.commit()
+    login(client, world.student)
+    history = client.get(f"/api/tasks/{world.second.id}/submissions").json()
+    assert history["submissions"][0]["lang"] == "cpp17"

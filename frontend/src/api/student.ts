@@ -1,4 +1,5 @@
 // API студента: практика, задача, отправки (backend/app/api/student.py).
+import type { LangOption } from "../LanguagePicker";
 import { api, ApiError } from "./http";
 
 export type TaskItem = {
@@ -36,6 +37,8 @@ export type TaskOut = {
   max_score: number;
   starred: boolean;
   languages: string[];
+  /** варианты задачи с версиями: «C++ 20 (GCC 9.2.0)» */
+  variants: LangOption[];
 };
 
 export type HistoryItem = {
@@ -57,11 +60,6 @@ export type Failed = { error: string };
 
 export const WAITING = "Ожидает проверки";
 export const OPEN_FROM_SDO = "Откройте практику из курса в СДО";
-
-export const LANG_LABELS: Record<string, string> = {
-  python: "Python",
-  cpp: "C++",
-};
 
 /** язык по расширению файла — как lang_from_filename на бэкенде */
 export function langOfFile(name: string): string | null {
@@ -100,7 +98,7 @@ export const getStudentTask = (id: string, n: number) =>
     return { practice, task, history };
   });
 
-/** файл уходит multipart-ом (язык по расширению), код — JSON с выбранным языком */
+/** файл уходит multipart-ом, код — JSON; оба — с выбранным вариантом языка */
 export async function submitSolution(
   taskId: number,
   lang: string,
@@ -111,6 +109,7 @@ export async function submitSolution(
   else {
     body = new FormData();
     body.append("file", source);
+    body.append("lang", lang);
   }
   const sent = await api.post<Created>(
     `/api/tasks/${taskId}/submissions`,
@@ -118,7 +117,7 @@ export async function submitSolution(
   );
   return {
     ...sent,
-    lang: typeof source === "string" ? lang : (langOfFile(source.name) ?? lang),
+    lang,
     filename: typeof source === "string" ? "" : source.name,
     late: false, // shortcut: ответ на отправку не несёт late, в таблице он не виден
     verdicts: null,

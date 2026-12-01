@@ -15,9 +15,12 @@ from sqlalchemy.ext.mutable import MutableDict, MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
+from app.sandbox.langs import VARIANTS
 
 LANGS = ("cpp", "python")
 SANDBOX_LANGS = ("c", "cpp", "python", "go", "rust", "java")
+# a submission stores the variant it is run with; old rows keep the base language
+SUBMISSION_LANGS = tuple(dict.fromkeys([*SANDBOX_LANGS, *VARIANTS]))
 
 # shortcut: only top-level changes are tracked (d[k] = v, l.append(x));
 # nested ones like rules["forbidden"].append(x) need a reassignment
@@ -209,7 +212,7 @@ class Submission(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
-    lang: Mapped[str] = mapped_column(_choice("submission_lang", *SANDBOX_LANGS))
+    lang: Mapped[str] = mapped_column(_choice("submission_lang", *SUBMISSION_LANGS))
     source: Mapped[str] = mapped_column(Text)
     filename: Mapped[str] = mapped_column(default="")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)

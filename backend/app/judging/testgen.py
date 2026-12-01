@@ -16,6 +16,7 @@ from app.llm import LLMClient
 from app.models import LANGS, AiSolution, Task, TestCase
 from app.sandbox.base import Limits, RunResult, Sandbox, SandboxUnavailable
 from app.sandbox.judge0 import MAX_CPU_S, MAX_FILE_KB
+from app.sandbox.langs import pick
 
 log = logging.getLogger("app.judging.testgen")
 
@@ -231,7 +232,8 @@ async def fill_expected(
     # (Python against a C++ limit): give it 3x, within the sandbox maximum
     limits = Limits(min(task.time_limit_ms * 3, MAX_CPU_S * 1000), task.memory_mb)
     results = await sandbox.run_many(
-        task.reference_lang,
+        # a C++ reference goes as the task's C++ variant, C++ 20 when it takes that
+        pick(task.reference_lang, task.languages) or task.reference_lang,
         task.reference_source,
         [t.input for t in tests],
         limits,

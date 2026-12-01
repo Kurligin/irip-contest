@@ -24,6 +24,7 @@ from app.models import (
     Task,
     User,
 )
+from app.sandbox.langs import ALIASES, VARIANTS, base_lang, canonical, pick
 
 router = APIRouter(prefix="/api")
 
@@ -32,14 +33,6 @@ WAITING = "Ожидает проверки"
 JUDGED = "Проверено"
 NOT_COUNTED = "Не засчитывается: есть более поздняя отправка"
 NOT_COUNTED_LATE = "Не засчитывается: сдано после дедлайна"
-LANG_NAMES = {
-    "cpp": "C++",
-    "python": "Python",
-    "c": "C",
-    "go": "Go",
-    "rust": "Rust",
-    "java": "Java",
-}
 
 UserDep = Annotated[User, Depends(current_user)]
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -76,6 +69,12 @@ class PracticeOut(BaseModel):
     published: Published | None
 
 
+class LangOut(BaseModel):
+    key: str  # variant: "cpp20"
+    name: str  # with the version: "C++ 20 (GCC 9.2.0)"
+    base: str  # language of the file extension: "cpp"
+
+
 class TaskOut(BaseModel):
     id: int
     practice_id: int
@@ -88,6 +87,9 @@ class TaskOut(BaseModel):
     max_score: float
     starred: bool
     languages: list[str]
+    # shortcut: names carry the versions of Judge0 CE 1.13.1 (langs.VARIANTS); with
+    # another sandbox /api/languages has the real ones
+    variants: list[LangOut]
 
 
 class Created(BaseModel):
@@ -136,6 +138,7 @@ async def read_upload(request: Request) -> Upload:
         file = form.get("file")
         if not isinstance(file, UploadFile):
             raise HTTPException(422, "Приложите файл с решением")
+        chosen = form.get("lang")  # the variant picked; none — by the extension
         data = await file.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise _too_large()
@@ -147,7 +150,12 @@ async def read_upload(request: Request) -> Upload:
                 text = await run_in_threadpool(notebook_to_script, text)
             except (ValueError, AttributeError, TypeError, RecursionError) as e:
                 raise HTTPException(422, "Не удалось прочитать ноутбук") from e
-        return Upload(lang_from_filename(name), text, name)
+        by_name = lang_from_filename(name)
+        if not isinstance(chosen, str) or not chosen:
+            return Upload(by_name, text, name)
+        if by_name and by_name != base_lang(chosen):
+            raise HTTPException(422, "Расширение файла не подходит к выбранному языку")
+        return Upload(chosen, text, name)
     body = b""
     async for chunk in request.stream():
         body += chunk
@@ -238,6 +246,11 @@ def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> Practi
     )
 
 
+def _lang_out(key: str) -> LangOut:
+    v = VARIANTS[key]
+    return LangOut(key=key, name=v.name, base=v.base)
+
+
 @router.get("/tasks/{task_id}")
 def get_task(task_id: int, user: UserDep, session: SessionDep) -> TaskOut:
     task, _ = _open_task(user, task_id, session)
@@ -252,7 +265,8 @@ def get_task(task_id: int, user: UserDep, session: SessionDep) -> TaskOut:
         memory_mb=task.memory_mb,
         max_score=task.max_score,
         starred=task.starred,
-        languages=list(task.languages),
+        languages=canonical(task.languages),
+        variants=[_lang_out(key) for key in canonical(task.languages)],
     )
 
 
@@ -264,12 +278,13 @@ def submit(
     session: SessionDep,
 ) -> Created:
     task, group = _open_task(user, task_id, session)
-    allowed = ", ".join(LANG_NAMES.get(lang, lang) for lang in task.languages)
+    allowed = ", ".join(VARIANTS[key].name for key in canonical(task.languages))
     if upload.lang is None:
         raise HTTPException(
             422, f"Не удалось определить язык по расширению файла. Можно: {allowed}"
         )
-    if upload.lang not in task.languages:
+    lang = pick(upload.lang, task.languages)
+    if lang is None:
         raise HTTPException(422, f"Этот язык не принимается в задаче. Можно: {allowed}")
     if not upload.source.strip():
         raise HTTPException(422, "Решение пустое")
@@ -281,7 +296,7 @@ def submit(
     sub = Submission(
         user_id=user.id,
         task_id=task.id,
-        lang=upload.lang,
+        lang=lang,
         source=upload.source,
         filename=upload.filename,
         created_at=now,
@@ -322,7 +337,7 @@ def history(task_id: int, user: UserDep, session: SessionDep) -> History:
             HistoryItem(
                 id=s.id,
                 created_at=s.created_at,
-                lang=s.lang,
+                lang=ALIASES.get(s.lang, s.lang),
                 filename=s.filename,
                 late=s.late,
                 status_text=status,
