@@ -133,7 +133,21 @@ async def test_bad_json_retried_once_with_error() -> None:
 
     assert await make_client().complete_json("s", "u", {}) == {"tests": [1]}
     retry = json.loads(chat.calls[1].request.content)["messages"][1]["content"]
-    assert "не разобран как JSON" in retry
+    assert "не подошёл" in retry
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_echoed_schema_is_retried() -> None:
+    schema = {"type": "object", "required": ["tests"]}
+    respx.post(GIGACHAT_OAUTH_URL).mock(return_value=token("t"))
+    chat = respx.post(CHAT).mock(
+        side_effect=[answer(json.dumps(schema)), answer('{"tests": [1]}')]
+    )
+
+    assert await make_client().complete_json("s", "u", schema) == {"tests": [1]}
+    retry = json.loads(chat.calls[1].request.content)["messages"][1]["content"]
+    assert "нет полей tests" in retry
 
 
 @pytest.fixture

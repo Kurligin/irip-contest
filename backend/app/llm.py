@@ -41,6 +41,14 @@ def parse_json_object(answer: str) -> dict[str, Any]:
     return data
 
 
+def _with_required(data: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    """The object itself, not the schema echoed back: GigaChat sometimes repeats it."""
+    missing = [k for k in schema.get("required", []) if k not in data]
+    if missing:
+        raise ValueError(f"нет полей {', '.join(missing)}")
+    return data
+
+
 class OpenAIClient:
     """Any OpenAI-compatible endpoint (OpenRouter, vLLM, ...)."""
 
@@ -168,18 +176,22 @@ class GigaChatClient:
     ) -> dict[str, Any]:
         # schema goes in the prompt: GigaChat's response_format is not OpenAI's
         # and json_schema is confirmed only for some models
-        system += "\nОтветь только JSON по схеме:\n" + json.dumps(
-            schema, ensure_ascii=False
+        system += (
+            "\nОтветь только JSON-объектом с данными, который соответствует этой "
+            "JSON Schema (саму схему не повторяй):\n"
+            + json.dumps(schema, ensure_ascii=False)
         )
         answer = await self._ask(system, user)
         try:
-            return parse_json_object(answer)
+            return _with_required(parse_json_object(answer), schema)
         except ValueError as e:  # JSONDecodeError included
             retry = (
-                f"{user}\n\nПрошлый ответ не разобран как JSON ({e}). "
-                "Ответь только JSON-объектом."
+                f"{user}\n\nПрошлый ответ не подошёл ({e}). "
+                "Ответь только JSON-объектом с данными."
             )
-            return parse_json_object(await self._ask(system, retry))
+            return _with_required(
+                parse_json_object(await self._ask(system, retry)), schema
+            )
 
     async def complete_code(self, system: str, user: str, lang: str) -> str:
         return strip_fence(await self._ask(system, user))
