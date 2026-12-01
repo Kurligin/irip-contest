@@ -45,8 +45,8 @@ OUT_OF_MEMORY = (
 )
 # Jobe's own Java flags; -Xmx is added with our memory limit
 JAVA_ARGS = ["-Xrs", "-Xss8m"]
-# Jobe runs as many jobs as it has users (16 in jobeinabox); the rest wait up to 10 s
-# and then fail with outcome 21
+# Jobe runs as many jobs as it has users (8 in sandbox/jobe, 16 in jobeinabox); the rest
+# wait up to 10 s and then fail with outcome 21
 PARALLEL = 4
 
 

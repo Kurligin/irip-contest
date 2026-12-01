@@ -61,11 +61,18 @@ COPY --from=fetch /opt/go /opt/go
 COPY --from=fetch /jobe /var/www/html/jobe
 COPY GoTask.php Python313Task.php /var/www/html/jobe/app/Libraries/
 
+# Runs at once: one per Jobe user, the rest wait up to 10 s. 8, not Jobe's 16: on a weak
+# server 16 runs share 2-4 cores, a run's wall time passes twice its CPU limit and Jobe
+# kills it as tle; and 16 runs of 160 MB filled the 2 GB of the container (compose.yaml).
+ARG JOBE_USERS=8
 # As in jobeinabox: logs to the container output, no server version in replies.
-# install needs the web server running to find its user; it makes the users jobe00..15
+# install needs the web server running to find its user; it makes the users jobe00..
 # (uids up to 500, below the host's own) and builds runguard (root, mode 700: www-data
 # runs it only through sudo).
-RUN ln -sf /proc/self/fd/1 /var/log/apache2/access.log \
+RUN sed -i "s/public int \$jobe_max_users = 16;/public int \$jobe_max_users = ${JOBE_USERS};/" \
+        /var/www/html/jobe/app/Config/Jobe.php \
+    && grep -q "jobe_max_users = ${JOBE_USERS};" /var/www/html/jobe/app/Config/Jobe.php \
+    && ln -sf /proc/self/fd/1 /var/log/apache2/access.log \
     && ln -sf /proc/self/fd/2 /var/log/apache2/error.log \
     && sed -i '1 i ServerName localhost' /etc/apache2/apache2.conf \
     && sed -i 's/^ServerTokens OS/ServerTokens Prod/; s/^ServerSignature On/ServerSignature Off/' \
