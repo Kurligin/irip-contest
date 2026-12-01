@@ -9,7 +9,13 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { History, PracticeOut, TaskOut } from "./api/student";
+import {
+  ACCEPT,
+  langOfFile,
+  type History,
+  type PracticeOut,
+  type TaskOut,
+} from "./api/student";
 
 // ответы в форме backend/app/api/student.py
 const practice = (over: Partial<PracticeOut> = {}): PracticeOut => ({
@@ -77,6 +83,7 @@ const waiting = {
   id: 100,
   created_at: "2026-11-26T18:40:00Z",
   lang: "cpp17",
+  lang_name: "C++ 17 (GCC 9.2.0)",
   filename: "",
   late: false,
   status_text: "Ожидает проверки",
@@ -211,6 +218,8 @@ describe("задача студента на API", () => {
           id: 101,
           created_at: "2026-11-27T10:00:00Z",
           status_text: "Ожидает проверки",
+          lang: "cpp17",
+          lang_name: "C++ 17 (GCC 9.2.0)",
         },
         201,
       ),
@@ -229,6 +238,29 @@ describe("задача студента на API", () => {
       lang: "cpp17",
       source: "int main();",
     });
+  });
+
+  it("файлом принимаются все языки сервера, язык — по расширению", () => {
+    for (const ext of [".cpp", ".py", ".ipynb", ".c", ".go", ".rs", ".java"])
+      expect(ACCEPT.split(",")).toContain(ext);
+    expect(langOfFile("Main.JAVA")).toBe("java");
+    expect(langOfFile("lib.rs")).toBe("rust");
+    expect(langOfFile("a.c")).toBe("c");
+    expect(langOfFile("notes.txt")).toBeNull();
+    expect(langOfFile("c")).toBeNull();
+  });
+
+  it("язык отправки — имя с версией с сервера, даже если задача его уже не берёт", async () => {
+    serve({
+      "GET /api/tasks/42/submissions": json({
+        score: null,
+        submissions: [{ ...waiting, lang: "go", lang_name: "Go (1.13.5)" }],
+      } satisfies History),
+    });
+    renderAt("/practice/7/task/2");
+    await waitFor(() =>
+      expect(historyRows()[1].textContent).toContain("Go (1.13.5)"),
+    );
   });
 
   it("ошибка отправки — текст detail рядом с кнопкой", async () => {
@@ -250,6 +282,8 @@ describe("задача студента на API", () => {
           id: 101,
           created_at: "2026-11-27T10:00:00Z",
           status_text: "Ожидает проверки",
+          lang: "python",
+          lang_name: "Python (3.8.1)",
         },
         201,
       ),
@@ -281,6 +315,8 @@ describe("задача студента на API", () => {
           id: 101,
           created_at: "2026-11-27T10:00:00Z",
           status_text: "Ожидает проверки",
+          lang: "cpp20",
+          lang_name: "C++ 20 (GCC 9.2.0)",
         },
         201,
       ),
@@ -369,6 +405,8 @@ describe("отправка решения (R14)", () => {
           id: 101,
           created_at: "2026-11-27T10:00:00Z",
           status_text: "Ожидает проверки",
+          lang: "cpp17",
+          lang_name: "C++ 17 (GCC 9.2.0)",
         }),
         { status: 201 },
       ),

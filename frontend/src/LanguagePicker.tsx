@@ -10,10 +10,6 @@ export type LangOption = { key: string; name: string; base?: string };
 export const getLanguages = () =>
   api.get<Record<string, string>>("/api/languages");
 
-/** имя варианта для таблиц; неизвестный — ключом */
-export const langName = (key: string, options: LangOption[]) =>
-  options.find((o) => o.key === key)?.name ?? key;
-
 type One = {
   multiple?: false;
   options: LangOption[];

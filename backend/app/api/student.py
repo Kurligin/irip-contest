@@ -24,7 +24,14 @@ from app.models import (
     Task,
     User,
 )
-from app.sandbox.langs import ALIASES, VARIANTS, base_lang, canonical, pick
+from app.sandbox.langs import (
+    ALIASES,
+    VARIANTS,
+    base_lang,
+    canonical,
+    display_name,
+    pick,
+)
 
 router = APIRouter(prefix="/api")
 
@@ -96,12 +103,15 @@ class Created(BaseModel):
     id: int
     created_at: datetime
     status_text: str
+    lang: str  # the variant it is run with
+    lang_name: str  # "C++ 20 (GCC 9.2.0)"
 
 
 class HistoryItem(BaseModel):
     id: int
     created_at: datetime
     lang: str
+    lang_name: str  # "C++ 20 (GCC 9.2.0)"
     filename: str
     late: bool
     status_text: str
@@ -304,7 +314,13 @@ def submit(
     )
     session.add(sub)
     session.commit()
-    return Created(id=sub.id, created_at=sub.created_at, status_text=WAITING)
+    return Created(
+        id=sub.id,
+        created_at=sub.created_at,
+        status_text=WAITING,
+        lang=lang,
+        lang_name=display_name(lang),
+    )
 
 
 @router.get("/tasks/{task_id}/submissions")
@@ -338,6 +354,7 @@ def history(task_id: int, user: UserDep, session: SessionDep) -> History:
                 id=s.id,
                 created_at=s.created_at,
                 lang=ALIASES.get(s.lang, s.lang),
+                lang_name=display_name(s.lang),
                 filename=s.filename,
                 late=s.late,
                 status_text=status,

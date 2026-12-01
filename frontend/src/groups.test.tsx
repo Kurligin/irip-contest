@@ -13,12 +13,19 @@ const practice = {
   tasks: [],
   rule_catalog: {},
 };
-const group = (group_id: number, name: string) => ({
+const group = (
+  group_id: number,
+  name: string,
+  students = 0,
+  submitted = 0,
+) => ({
   group_id,
   name,
   deadline: null,
   strictness: "normal",
   run_hour: null,
+  students,
+  submitted,
 });
 const run = (id: number, group_id: number, status: string, extra = {}) => ({
   id,
@@ -31,11 +38,6 @@ const run = (id: number, group_id: number, status: string, extra = {}) => ({
   error: null,
   ...extra,
 });
-const reportRow = (id: number, submitted: boolean) => ({
-  user: { id, name: `Студент ${id}` },
-  tasks: [{ task_id: 10, submission_id: submitted ? id : null }],
-});
-
 let routes: Record<string, unknown>;
 let calls: string[];
 
@@ -44,16 +46,11 @@ beforeEach(() => {
   routes = {
     "GET /api/me": { name: "Препод", role: "teacher" },
     [`GET ${T}`]: practice,
-    [`GET ${T}/groups`]: [group(4, "БСБО-01-24"), group(5, "БСБО-02-24")],
+    [`GET ${T}/groups`]: [group(4, "БСБО-01-24", 3, 2), group(5, "БСБО-02-24")],
     [`GET ${T}/runs`]: [
       run(2, 5, "failed", { error: "Песочница недоступна" }),
       run(1, 4, "done", { nightly: true }),
     ],
-    [`GET ${T}/groups/4/report`]: {
-      summary: { works: 2, flagged: 0 },
-      rows: [reportRow(1, true), reportRow(2, true), reportRow(3, false)],
-    },
-    [`GET ${T}/groups/5/report`]: { summary: {}, rows: [] },
     [`POST ${T}/groups/4/run`]: run(3, 4, "queued"),
   };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -87,6 +84,8 @@ describe("группы и прогон", () => {
     );
     expect(rows[0].textContent).toContain("Готово");
     expect(rows[1].textContent).toContain("Ошибка");
+    // счётчики приходят со списком групп, отчёты групп не запрашиваются
+    expect(calls.filter((c) => c.endsWith("/report"))).toEqual([]);
   });
 
   it("история прогонов — таблицей, с текстом ошибки", async () => {
@@ -98,6 +97,15 @@ describe("группы и прогон", () => {
     ).toEqual(["БСБО-02-24", "БСБО-01-24"]);
     expect(rows[0].textContent).toContain("Песочница недоступна");
     expect(rows[1].textContent).toContain("По расписанию");
+  });
+
+  it("история прогонов — последние 20", async () => {
+    routes[`GET ${T}/runs`] = Array.from({ length: 25 }, (_, i) =>
+      run(25 - i, 4, "done"),
+    );
+    renderAt("/teacher/practice/1/groups");
+    const history = await screen.findByTestId("runs");
+    expect(within(history).getAllByRole("row")).toHaveLength(1 + 20);
   });
 
   it("«Запустить прогон» запускает прогон своей группы", async () => {

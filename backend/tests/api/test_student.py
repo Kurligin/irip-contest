@@ -144,7 +144,8 @@ def test_submit_code_returns_uploaded_text(
     assert r.status_code == 201
     body = r.json()
     assert body["status_text"] == WAITING
-    assert set(body) == {"id", "created_at", "status_text"}
+    assert set(body) == {"id", "created_at", "status_text", "lang", "lang_name"}
+    assert (body["lang"], body["lang_name"]) == ("python", "Python (3.8.1)")
     sub = session.get(Submission, body["id"])
     assert sub is not None
     assert (sub.user_id, sub.lang, sub.source, sub.late) == (
@@ -415,6 +416,8 @@ def test_history_shows_only_own_submissions(client: TestClient, world: World) ->
     login(client, world.student)
     mine = client.post(url, json={"lang": "python", "source": "print(1)"}).json()
     assert [s["id"] for s in client.get(url).json()["submissions"]] == [mine["id"]]
+    # the variant by name with its version, not the raw key
+    assert client.get(url).json()["submissions"][0]["lang_name"] == "Python (3.8.1)"
 
 
 def test_other_course_student_403(client: TestClient, world: World) -> None:

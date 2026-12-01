@@ -1,6 +1,13 @@
 import pytest
 
-from app.sandbox.langs import VARIANTS, base_lang, canonical, pick, variant
+from app.sandbox.langs import (
+    VARIANTS,
+    base_lang,
+    canonical,
+    display_name,
+    pick,
+    variant,
+)
 
 
 def test_old_values_map_to_default_variant() -> None:
@@ -41,3 +48,9 @@ def test_names_carry_versions() -> None:
         v.base in ("c", "cpp", "python", "go", "rust", "java")
         for v in VARIANTS.values()
     )
+
+
+def test_display_name() -> None:
+    assert display_name("cpp20") == "C++ 20 (GCC 9.2.0)"
+    assert display_name("cpp") == "C++ 17 (GCC 9.2.0)"  # stored before the variants
+    assert display_name("brainfuck") == "brainfuck"

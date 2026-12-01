@@ -197,10 +197,11 @@ async def generate_reference(
     """Reference source that passes every example of the statement."""
     prompt = _task_prompt(task, lang)
     stdins = [ex["input"] for ex in task.examples]
+    run_as = pick(lang, task.languages) or lang  # as fill_expected will run it
     error = ""
     for _ in range(attempts):
         source = await llm.complete_code(CODE_SYSTEM, prompt, lang)
-        results = await sandbox.run_many(lang, source, stdins, _limits(task))
+        results = await sandbox.run_many(run_as, source, stdins, _limits(task))
         if any(r.status == "internal" for r in results):
             # not the model's fault: asking it again only costs tokens
             raise SandboxUnavailable("песочница недоступна, повторите позже")

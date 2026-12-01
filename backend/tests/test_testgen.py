@@ -129,6 +129,16 @@ async def test_reference_retries_until_examples_pass() -> None:
 
 
 @pytest.mark.anyio
+async def test_reference_runs_as_task_variant() -> None:
+    """A C++ draft is checked as the task's C++ variant, as fill_expected runs it."""
+    sandbox = FakeSandbox({"cpp code": {"1 2\n": ok("3\n")}})
+    task = make_task(languages=["python", "cpp20"])
+
+    assert await generate_reference(FakeLLM(), sandbox, task, "cpp") == "cpp code"
+    assert [c[0] for c in sandbox.calls] == ["cpp20"]
+
+
+@pytest.mark.anyio
 async def test_reference_gives_up() -> None:
     llm = FakeLLM(code_answers=("v1", "v2", "v3"))
     sandbox = FakeSandbox(

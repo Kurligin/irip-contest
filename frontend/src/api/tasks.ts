@@ -76,6 +76,9 @@ export type GroupSettings = {
   deadline: string | null;
   strictness: Strictness;
   run_hour: number | null;
+  /** студентов в группе и сколько из них сдали хоть одну задачу */
+  students: number;
+  submitted: number;
 };
 
 export type Run = {
@@ -121,8 +124,10 @@ export const generateTests = (taskId: number) =>
 
 export const getGroups = (id: string) =>
   api.get<GroupSettings[]>(`${T}/practices/${id}/groups`);
-export const saveGroups = (id: string, body: Omit<GroupSettings, "name">[]) =>
-  api.put<GroupSettings[]>(`${T}/practices/${id}/groups`, body);
+export const saveGroups = (
+  id: string,
+  body: Omit<GroupSettings, "name" | "students" | "submitted">[],
+) => api.put<GroupSettings[]>(`${T}/practices/${id}/groups`, body);
 export const syncGroups = (id: string) =>
   api.post<{ groups: number }>(`${T}/practices/${id}/groups/sync`);
 export const getRuns = (id: string) =>

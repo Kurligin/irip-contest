@@ -84,6 +84,8 @@ const groups: GroupSettings[] = [
     deadline: "2026-12-01T20:59:00Z",
     strictness: "normal",
     run_hour: 3,
+    students: 0,
+    submitted: 0,
   },
 ];
 
@@ -248,6 +250,78 @@ describe("задание", () => {
     expect(
       await screen.findByText("Откройте практику из курса в СДО"),
     ).toBeTruthy();
+  });
+});
+
+describe("несохранённые правки", () => {
+  const exIn = () =>
+    [
+      ...document.querySelectorAll<HTMLTextAreaElement>(
+        'textarea[name="ex_in"]',
+      ),
+    ].map((t) => t.value);
+
+  it("правки тестов переживают смену подвкладки", async () => {
+    renderAt("/teacher/practice/1/tasks/tests");
+    await screen.findByText("✕ эталон: TLE");
+    await userEvent.click(screen.getByRole("button", { name: "+ Свой тест" }));
+    const before = screen.getAllByText("Свой тест").length;
+    await userEvent.click(screen.getByRole("link", { name: "Условие" }));
+    await userEvent.click(screen.getByRole("link", { name: "Тесты" }));
+    expect(screen.getAllByText("Свой тест")).toHaveLength(before);
+  });
+
+  it("эталон с «Тестов» не стирает правки условия и заменяет черновик", async () => {
+    const fresh = { ...task, reference_source: "print(1 + 2)" };
+    routes["POST /api/teacher/tasks/7/reference/generate?lang=python"] = () =>
+      json({
+        lang: "python",
+        source: fresh.reference_source,
+        example_outputs: [],
+      });
+    routes["PUT /api/teacher/tasks/7/reference"] = () => {
+      routes["GET /api/teacher/practices/1"] = () =>
+        json({ ...practice, tasks: [fresh] });
+      return json(fresh);
+    };
+    renderAt("/teacher/practice/1/tasks");
+    const title = await screen.findByDisplayValue("Сумма");
+    await userEvent.clear(title);
+    await userEvent.type(title, "Сумма двух");
+    await userEvent.type(screen.getByDisplayValue("print(3)"), " # черновик");
+    await userEvent.click(screen.getByRole("link", { name: "Тесты" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Сгенерировать" }),
+    );
+    await userEvent.click(screen.getByRole("link", { name: "Условие" }));
+    expect(await screen.findByDisplayValue("print(1 + 2)")).toBeTruthy();
+    expect(screen.getByDisplayValue("Сумма двух")).toBeTruthy();
+  });
+
+  it("после своего сохранения форма берёт свежие данные", async () => {
+    const saved = {
+      ...task,
+      examples: [...task.examples, { input: "5 5\n", output: "10\n" }],
+    };
+    routes["PUT /api/teacher/tasks/7"] = () => {
+      routes["GET /api/teacher/practices/1"] = () =>
+        json({ ...practice, tasks: [saved] });
+      return json(saved);
+    };
+    renderAt("/teacher/practice/1/tasks");
+    await screen.findByDisplayValue("Сумма");
+    await userEvent.click(
+      screen.getByRole("button", { name: "+ Добавить пример" }),
+    );
+    fireEvent.change(document.querySelectorAll('textarea[name="ex_in"]')[1], {
+      target: { value: "5 5\n" },
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Сохранить задание" }),
+    );
+    await screen.findByText("Сохранено");
+    // добавленный пример пришёл с сервера и не задвоился пустым полем
+    await waitFor(() => expect(exIn()).toEqual(["1 2\n", "5 5\n"]));
   });
 });
 

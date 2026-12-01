@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
+  ACCEPT,
   deadlineText,
   errorText,
   getStudentTask,
@@ -12,7 +13,7 @@ import {
   WAITING,
   type HistoryItem,
 } from "../api/student";
-import { LanguagePicker, langName } from "../LanguagePicker";
+import { LanguagePicker } from "../LanguagePicker";
 import { Layout } from "../Layout";
 import { Markdown } from "../Markdown";
 import { useLoad } from "../useLoad";
@@ -162,7 +163,7 @@ export function StudentTask() {
               📎 {file ? file.name : "Загрузить решение"}
               <input
                 type="file"
-                accept=".cpp,.cc,.cxx,.py,.ipynb"
+                accept={ACCEPT}
                 hidden
                 onChange={(e) => pick(e.target.files?.[0] ?? null)}
                 aria-label="Файл решения"
@@ -201,7 +202,7 @@ export function StudentTask() {
                 <tr key={s.id}>
                   <td>{history.length - i}</td>
                   <td className="num nowrap">{shortWhen(s.created_at)}</td>
-                  <td>{langName(s.lang, task.variants)}</td>
+                  <td>{s.lang_name}</td>
                   <td>
                     {s.verdicts ? (
                       <>

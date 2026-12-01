@@ -45,6 +45,8 @@ export type HistoryItem = {
   id: number;
   created_at: string;
   lang: string;
+  /** «C++ 20 (GCC 9.2.0)», готовым с бэкенда */
+  lang_name: string;
   filename: string;
   late: boolean;
   status_text: string;
@@ -54,19 +56,39 @@ export type HistoryItem = {
 
 export type History = { score: number | null; submissions: HistoryItem[] };
 
-type Created = { id: number; created_at: string; status_text: string };
+type Created = {
+  id: number;
+  created_at: string;
+  status_text: string;
+  lang: string;
+  lang_name: string;
+};
 
 export type Failed = { error: string };
 
 export const WAITING = "Ожидает проверки";
 export const OPEN_FROM_SDO = "Откройте практику из курса в СДО";
 
+/** расширение → язык, как _LANG_BY_SUFFIX в backend/app/judging/source.py */
+const LANG_BY_EXT = new Map([
+  [".cpp", "cpp"],
+  [".cc", "cpp"],
+  [".cxx", "cpp"],
+  [".py", "python"],
+  [".ipynb", "python"],
+  [".c", "c"],
+  [".go", "go"],
+  [".rs", "rust"],
+  [".java", "java"],
+]);
+
+/** accept поля файла: все расширения, которые принимает сервер */
+export const ACCEPT = [...LANG_BY_EXT.keys()].join(",");
+
 /** язык по расширению файла — как lang_from_filename на бэкенде */
 export function langOfFile(name: string): string | null {
-  const ext = name.toLowerCase().split(".").pop();
-  if (ext === "py" || ext === "ipynb") return "python";
-  if (ext === "cpp" || ext === "cc" || ext === "cxx") return "cpp";
-  return null;
+  const ext = /\.[^.]*$/.exec(name.toLowerCase())?.[0] ?? "";
+  return LANG_BY_EXT.get(ext) ?? null;
 }
 
 export function errorText(e: unknown): string {
@@ -117,7 +139,6 @@ export async function submitSolution(
   );
   return {
     ...sent,
-    lang,
     filename: typeof source === "string" ? "" : source.name,
     late: false, // shortcut: ответ на отправку не несёт late, в таблице он не виден
     verdicts: null,

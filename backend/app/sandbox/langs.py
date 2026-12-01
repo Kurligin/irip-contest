@@ -56,6 +56,12 @@ def base_lang(key: str) -> str:
     return v.base if v else key
 
 
+def display_name(key: str) -> str:
+    """Name with the version, "C++ 17 (GCC 9.2.0)"; an unknown key as it is."""
+    v = VARIANTS.get(ALIASES.get(key, key))
+    return v.name if v else key
+
+
 def canonical(keys: Iterable[str] | None) -> list[str]:
     """Stored task languages -> variant keys: old values mapped, unknown dropped."""
     found = [ALIASES.get(k, k) for k in keys or ()]

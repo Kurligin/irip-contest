@@ -413,6 +413,21 @@ def test_generate_reference(
     assert r.json() == {"lang": "python", "source": REF, "example_outputs": ["3\n"]}
 
 
+def test_generate_reference_runs_task_variant(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    login(client, world.teacher)
+    world.task.languages = ["cpp20"]
+    session.commit()
+    fakes.llm = FakeLLM(code_answers=(REF,))
+    fakes.sandbox = ref_sandbox()
+    url = f"/api/teacher/tasks/{world.task.id}/reference/generate?lang=cpp"
+    r = client.post(url)
+    assert r.status_code == 200
+    assert r.json()["lang"] == "cpp"  # stored as the base language, run as the variant
+    assert {c[0] for c in fakes.sandbox.calls} == {"cpp20"}
+
+
 def test_group_settings_save_plans_nightly(
     client: TestClient, world: World, session: Session
 ) -> None:
@@ -426,6 +441,8 @@ def test_group_settings_save_plans_nightly(
             "deadline": None,
             "strictness": "normal",
             "run_hour": None,
+            "students": 3,
+            "submitted": 2,
         }
     ]
     deadline = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)
@@ -439,6 +456,25 @@ def test_group_settings_save_plans_nightly(
     body = [{"group_id": world.group.id, "deadline": None}]
     assert client.put(url, json=body).status_code == 200
     assert session.scalars(select(BatchRun)).all() == []
+
+
+def test_group_counts_match_report(
+    client: TestClient, world: World, session: Session
+) -> None:
+    """students and submitted are the report's rows and rows with a submission;
+    a second submission of the same student is not counted twice."""
+    session.add(
+        Submission(
+            user_id=world.student.id, task_id=world.task.id, lang="cpp20", source=""
+        )
+    )
+    session.commit()
+    login(client, world.teacher)
+    p, g = world.practice.id, world.group.id
+    [row] = client.get(f"/api/teacher/practices/{p}/groups").json()
+    rows = client.get(f"/api/teacher/practices/{p}/groups/{g}/report").json()["rows"]
+    sent = [r for r in rows if any(t["submission_id"] for t in r["tasks"])]
+    assert (row["students"], row["submitted"]) == (len(rows), len(sent)) == (3, 2)
 
 
 def test_group_of_other_course_is_404(
@@ -568,6 +604,7 @@ def test_submission_detail(client: TestClient, world: World) -> None:
     assert r.status_code == 200
     data = r.json()
     assert data["source"] == "a" and data["user"]["name"] == "Орлова"
+    assert data["lang_name"] == "Python (3.8.1)"
     tests = data["tests"]
     assert [(t["label"], t["verdict"]) for t in tests] == [
         ("пример", "OK"),

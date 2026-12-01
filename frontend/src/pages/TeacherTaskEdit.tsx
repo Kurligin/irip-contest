@@ -121,14 +121,12 @@ type Note = { busy?: boolean; ok?: string; error?: string };
 export function TaskForm({
   task,
   catalog,
-  version,
   part,
   onRemoved,
   reload,
 }: {
   task: ApiTask;
   catalog: Catalog;
-  version: number;
   /** открытая подвкладка; на «Тестах» форма скрыта, но не теряет правок */
   part: "statement" | "tests" | "settings";
   onRemoved: () => void;
@@ -141,6 +139,21 @@ export function TaskForm({
   );
   const [refNote, setRefNote] = useState<Note>({});
   const [note, setNote] = useState<Note>({});
+  // форма без ключа от перезагрузок: reload с «Тестов» не стирает правки условия.
+  // Пересоздаётся только свежими данными после своего сохранения.
+  const [epoch, setEpoch] = useState(0);
+  const [awaiting, setAwaiting] = useState(false);
+  const [seen, setSeen] = useState(task);
+  if (seen !== task) {
+    setSeen(task);
+    if (awaiting) {
+      setAwaiting(false);
+      setEpoch(epoch + 1);
+      setExtraExamples(0); // добавленные примеры пришли в task.examples
+    }
+    // эталон сменился в другом месте (сгенерирован на «Тестах») — черновик устарел
+    if (task.reference_source !== seen.reference_source) setDraft(null);
+  }
 
   const ref = draft ?? {
     lang: task.reference_lang ?? "python",
@@ -160,7 +173,7 @@ export function TaskForm({
       if (refChanged) await saveReference(task.id, ref.lang, ref.source);
       setNote({ ok: "Сохранено" });
       setDraft(null);
-      setExtraExamples(0);
+      setAwaiting(true);
       reload();
     } catch (err) {
       setNote({ error: errorText(err) });
@@ -190,7 +203,7 @@ export function TaskForm({
 
   return (
     <div hidden={part === "tests"}>
-      <form key={`${task.id}-${version}`} onSubmit={save}>
+      <form key={epoch} onSubmit={save}>
         <section hidden={part !== "statement"}>
           <div className="card">
             <label className="field">

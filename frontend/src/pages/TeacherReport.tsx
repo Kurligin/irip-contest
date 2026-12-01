@@ -207,8 +207,8 @@ export function TeacherReport() {
       (filter === "all" ||
         (onlyFlags ? hasFlags(s) : gradeStatus(s) === filter)),
   );
-  // студент, группа, задачи, итог, статус, изменение, отзыв
-  const cols = tasks.length + 6;
+  // студент, задачи, итог, статус, изменение, отзыв
+  const cols = tasks.length + 5;
   const act = (call: Promise<void>) => {
     setError("");
     call.catch((e) => setError(errorText(e)));
@@ -268,7 +268,10 @@ export function TeacherReport() {
             setPublishing(true);
             act(
               publish(id, gid!)
-                .then(setSent)
+                .then((r) => {
+                  setSent(r);
+                  setReload((n) => n + 1); // статусы «Оценено» — по свежему отчёту
+                })
                 .finally(() => setPublishing(false)),
             );
           }}
@@ -281,7 +284,6 @@ export function TeacherReport() {
           <thead>
             <tr>
               <th className="pin">Студент</th>
-              <th>Группа</th>
               {tasks.map((t) => (
                 <th className="c" key={t.n} title={t.title}>
                   {t.n}. {t.short}
@@ -313,7 +315,6 @@ export function TeacherReport() {
                         {s.name}
                       </Link>
                     </td>
-                    <td className="nowrap">{data.group?.name}</td>
                     {s.scores.map((score, i) => {
                       if (s.submissions[i] === null)
                         return (
@@ -425,7 +426,6 @@ export function TeacherReport() {
           <tfoot>
             <tr data-testid="mean-row">
               <td className="pin">Среднее</td>
-              <td></td>
               {tasks.map((t, i) => (
                 <td className="c num" key={t.n}>
                   {mean(
@@ -447,6 +447,13 @@ export function TeacherReport() {
           </tfoot>
         </table>
       </div>
+      <p className="small muted legend">
+        <span className="dot bad"></span> нарушение правил, сильное подозрение
+        на ИИ, проходит только примеры · <span className="dot warn"></span>{" "}
+        оформление, похожесть, слабое подозрение ·{" "}
+        <span className="dot late"></span> после дедлайна · ✎ изменено вручную ·
+        🔒 выставлено очно
+      </p>
     </TeacherLayout>
   );
 }

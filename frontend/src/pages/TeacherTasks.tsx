@@ -71,7 +71,6 @@ export function TeacherTasks() {
             key={task.id}
             task={task}
             catalog={data.rule_catalog}
-            version={version}
             part={part}
             onRemoved={() => {
               select(Math.max(1, n - 1));
@@ -79,9 +78,10 @@ export function TeacherTasks() {
             }}
             reload={reload}
           />
-          {part === "tests" && (
+          {/* скрыта, а не снята: несохранённые правки тестов переживают смену подвкладки */}
+          <div hidden={part !== "tests"}>
             <TaskTests key={task.id} id={id} task={task} reload={reload} />
-          )}
+          </div>
         </>
       )}
     </TeacherLayout>

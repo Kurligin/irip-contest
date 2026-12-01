@@ -12,7 +12,7 @@ import httpx
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import delete, inspect, select
+from sqlalchemy import delete, distinct, func, inspect, select
 from sqlalchemy.orm import Session
 
 from app.analysis.constructs import CATALOG
@@ -58,7 +58,7 @@ from app.queue import plan_nightly, schedule_batch
 from app.sandbox import get_sandbox
 from app.sandbox.base import Limits, Sandbox, SandboxUnavailable
 from app.sandbox.judge0 import MAX_CPU_S, MAX_MEMORY_KB
-from app.sandbox.langs import canonical, variant
+from app.sandbox.langs import canonical, display_name, pick, variant
 
 router = APIRouter(prefix="/api/teacher")
 log = logging.getLogger("app.api.teacher")
@@ -498,7 +498,7 @@ async def generate_reference_draft(
     with _services(session):
         source = await generate_reference(llm, sandbox, task, lang)
         results = await sandbox.run_many(
-            lang,
+            pick(lang, task.languages) or lang,
             source,
             [ex["input"] for ex in task.examples],
             Limits(task.time_limit_ms, task.memory_mb),
@@ -555,11 +555,30 @@ class GroupSettingsIn(BaseModel):
 class GroupSettingsOut(GroupSettingsIn):
     name: str
     deadline: datetime | None = None
+    students: int  # members of the group, as rows of its report
+    submitted: int  # of them, sent at least one task of the practice
 
 
 def _groups_out(session: Session, practice: Practice) -> list[GroupSettingsOut]:
     groups = session.scalars(
         select(Group).where(Group.course_id == practice.course_id).order_by(Group.id)
+    ).all()
+    ids = [g.id for g in groups]
+    students = dict(
+        session.execute(
+            select(Membership.group_id, func.count())
+            .where(Membership.group_id.in_(ids))
+            .group_by(Membership.group_id)
+        ).all()
+    )
+    submitted = dict(
+        session.execute(
+            select(Membership.group_id, func.count(distinct(Membership.user_id)))
+            .join(Submission, Submission.user_id == Membership.user_id)
+            .join(Task, Task.id == Submission.task_id)
+            .where(Membership.group_id.in_(ids), Task.practice_id == practice.id)
+            .group_by(Membership.group_id)
+        ).all()
     )
     out = []
     for g in groups:
@@ -571,6 +590,8 @@ def _groups_out(session: Session, practice: Practice) -> list[GroupSettingsOut]:
                 deadline=gs.deadline if gs else None,
                 strictness=gs.strictness if gs else "normal",
                 run_hour=gs.run_hour if gs else None,
+                students=students.get(g.id, 0),
+                submitted=submitted.get(g.id, 0),
             )
         )
     return out
@@ -820,6 +841,7 @@ class SubmissionOut(BaseModel):
     user: UserRef
     task_id: int
     lang: str
+    lang_name: str  # "C++ 20 (GCC 9.2.0)"
     source: str
     filename: str
     created_at: datetime
@@ -860,6 +882,7 @@ def get_submission(
         user=UserRef(id=sub.user.id, name=sub.user.name),
         task_id=sub.task_id,
         lang=sub.lang,
+        lang_name=display_name(sub.lang),
         source=sub.source,
         filename=sub.filename,
         created_at=sub.created_at,

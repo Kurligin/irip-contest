@@ -71,7 +71,10 @@ export function TaskTests({
   const [tests, setTests] = useState<Item[] | null>(null);
   const [note, setNote] = useState<Note>({});
   const taskId = task.id;
+  const reference = task.reference_source;
 
+  // вкладка не снимается при переходах: после смены эталона ответы тестов
+  // пересчитаны сервером — перечитываем
   useEffect(() => {
     let alive = true;
     getTests(taskId).then(
@@ -81,7 +84,7 @@ export function TaskTests({
     return () => {
       alive = false;
     };
-  }, [taskId]);
+  }, [taskId, reference]);
 
   async function act(
     busy: NonNullable<Note["busy"]>,

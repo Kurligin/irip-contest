@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import {
@@ -10,6 +10,7 @@ import {
   type MockInstance,
 } from "vitest";
 import { App } from "./App";
+import { gradeStatus, type ReportStudent } from "./api/report";
 
 // ответы в форме backend/app/api/teacher.py
 const task = (id: number, position: number, title: string) => ({
@@ -61,6 +62,7 @@ const result = (
   ai_level,
   findings: [],
   similar_to: [],
+  only_examples: false,
   submitted_at: submission_id ? "2026-11-20T15:10:00Z" : null,
 });
 const row = (
@@ -121,6 +123,7 @@ const submission = {
   user: { id: 1, name: "Орлова Полина" },
   task_id: 11,
   lang: "python",
+  lang_name: "Python (3.8.1)",
   source: "import heapq\nprint(1)",
   filename: "main.py",
   created_at: "2026-11-20T15:10:00Z",
@@ -184,7 +187,6 @@ describe("отчёт на живом API", () => {
     const head = screen.getAllByRole("columnheader").map((h) => h.textContent);
     expect(head).toEqual([
       "Студент",
-      "Группа",
       "1. Сумма",
       "2. Слияние",
       "Итог",
@@ -194,18 +196,17 @@ describe("отчёт на живом API", () => {
     ]);
     const cells = within(rows[0]).getAllByRole("cell");
     expect(cells[0].textContent).toBe("ОПОрлова Полина");
-    expect(cells[1].textContent).toBe("ИКБО-01-26");
-    expect(cells[2].textContent).toBe("5 / 5");
-    expect(cells[2].className).toContain("ok");
-    expect(cells[3].textContent).toBe("3 / 5");
-    expect(cells[3].className).toContain("bad");
+    expect(cells[1].textContent).toBe("5 / 5");
+    expect(cells[1].className).toContain("ok");
+    expect(cells[2].textContent).toBe("3 / 5");
+    expect(cells[2].className).toContain("bad");
     expect(
-      within(cells[2]).getByRole("img", {
+      within(cells[1]).getByRole("img", {
         name: "Подозрение на использование ИИ: сильное",
       }),
     ).toBeTruthy();
-    expect(cells[5].textContent).toBe("Отправлено для оценивания");
-    expect(cells[6].textContent).toMatch(/2026/);
+    expect(cells[4].textContent).toBe("Отправлено для оценивания");
+    expect(cells[5].textContent).toMatch(/2026/);
     expect(rows[1].textContent).toContain("Оценено");
     expect(rows[2].textContent).toContain("Нет ответа");
     expect(screen.queryByTestId("summary")).toBeNull();
@@ -219,7 +220,7 @@ describe("отчёт на живом API", () => {
       within(mean)
         .getAllByRole("cell")
         .map((c) => c.textContent),
-    ).toEqual(["Среднее", "", "4.5", "3", "8.5", ""]);
+    ).toEqual(["Среднее", "4.5", "3", "8.5", ""]);
   });
 
   it("фильтр «С отметками проверки» — причины текстом", async () => {
@@ -278,13 +279,13 @@ describe("отчёт на живом API", () => {
     expect(await screen.findByText("Зайцева Мария")).toBeTruthy();
     const rows = screen.getAllByTestId("student-row");
     expect(rows).toHaveLength(1);
-    expect(rows[0].textContent).toContain("ИКБО-02-26");
+    expect(screen.queryByText("Орлова Полина")).toBeNull();
   });
 
   it("клик по ячейке и по студенту открывает работу", async () => {
     renderAt("/teacher/practice/1/report");
     const row = (await screen.findAllByTestId("student-row"))[0];
-    await userEvent.click(within(row).getAllByRole("cell")[3]);
+    await userEvent.click(within(row).getAllByRole("cell")[2]);
     expect((await screen.findByRole("heading", { level: 2 })).textContent).toBe(
       "Орлова Полина · Задача 2. Слияние",
     );
@@ -357,6 +358,31 @@ describe("отчёт на живом API", () => {
     ).toBeTruthy();
   });
 
+  it("после публикации отчёт перечитывается: статусы по свежим данным", async () => {
+    routes["POST /api/teacher/practices/1/groups/5/publish"] = {
+      body: { sent: 1, skipped_locked: 0, skipped_overridden: 0, failed: 0 },
+    };
+    renderAt("/teacher/practice/1/report");
+    const before = await screen.findAllByTestId("student-row");
+    expect(before[0].textContent).toContain("Отправлено для оценивания");
+    routes["GET /api/teacher/practices/1/groups/5/report"] = {
+      body: {
+        ...report,
+        rows: report.rows.map((r) =>
+          r.user.id === 1 ? { ...r, published_at: "2026-11-21T10:00:00Z" } : r,
+        ),
+      },
+    };
+    await userEvent.click(
+      screen.getByRole("button", { name: "Выставить в журнал" }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("student-row")[0].textContent).toContain(
+        "Оценено",
+      ),
+    );
+  });
+
   it("публикация 503 → текст detail", async () => {
     routes["POST /api/teacher/practices/1/groups/5/publish"] = {
       status: 503,
@@ -415,6 +441,7 @@ describe("работа студента на живом API", () => {
       "Орлова Полина · Задача 2. Слияние",
     );
     expect(screen.getByText("import heapq")).toBeTruthy();
+    expect(screen.getByText(/Python \(3\.8\.1\)/)).toBeTruthy();
     expect(screen.getByText("1 / 2")).toBeTruthy();
     expect(screen.getByText("0,05 с из 1 с")).toBeTruthy();
     expect(screen.getByText("9 МБ из 256 МБ")).toBeTruthy();
@@ -593,5 +620,54 @@ describe("ревью R14", () => {
     renderAt("/teacher/practice/1/student/1/task/2?group=5");
     await heading();
     expect(screen.getByText("Тест 1")).toBeTruthy();
+  });
+});
+
+describe("статус и отметки строки", () => {
+  const student = (extra: Partial<ReportStudent>): ReportStudent => ({
+    id: 1,
+    name: "Орлова Полина",
+    scores: [5],
+    runScores: [5],
+    manual: [false],
+    submissions: [100],
+    flags: [[]],
+    locked: false,
+    comment: "",
+    prelim: null,
+    published: null,
+    changed: "2026-11-20T15:10:00Z",
+    ...extra,
+  });
+
+  it("выставлено в журнал после последней сдачи — «Оценено»", () => {
+    expect(gradeStatus(student({ published: "2026-11-21T10:00:00Z" }))).toBe(
+      "graded",
+    );
+  });
+
+  it("сдал после выставления — снова «Отправлено для оценивания»", () => {
+    expect(gradeStatus(student({ published: "2026-11-19T10:00:00Z" }))).toBe(
+      "submitted",
+    );
+  });
+
+  it("«Проходит только примеры» — отметка, как на бэкенде", async () => {
+    routes["GET /api/teacher/practices/1/groups/5/report"] = {
+      body: {
+        ...report,
+        rows: [
+          row(3, "Яковлев Олег", [
+            { ...result(10, 103, 1), only_examples: true },
+            result(11, null, null),
+          ]),
+        ],
+      },
+    };
+    renderAt("/teacher/practice/1/report");
+    const [r] = await screen.findAllByTestId("student-row");
+    expect(
+      within(r).getByRole("img", { name: "Проходит только примеры" }),
+    ).toBeTruthy();
   });
 });

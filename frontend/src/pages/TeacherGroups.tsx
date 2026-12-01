@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { groupCounts } from "../api/report";
 import {
   errorText,
   getGroups,
@@ -30,6 +29,9 @@ const CHIP: Record<Run["status"], [string, string]> = {
   done: ["chip ok", "Готово"],
   failed: ["chip bad", "Ошибка"],
 };
+
+/** история — последние прогоны, новые сверху (API отдаёт по убыванию id) */
+const RUNS_SHOWN = 20;
 
 const pad = (x: number) => String(x).padStart(2, "0");
 
@@ -62,24 +64,6 @@ export function TeacherGroups() {
       ),
     [id, version],
   );
-  // счётчики из отчёта групп — отдельно, чтобы таблица не ждала отчёты
-  const counts = useLoad(
-    () =>
-      getGroups(id)
-        .then((gs) =>
-          Promise.all(
-            gs.map((g) =>
-              groupCounts(id, g.group_id).then(
-                (c) => [g.group_id, c] as const,
-                () => [g.group_id, null] as const,
-              ),
-            ),
-          ),
-        )
-        .then((pairs) => new Map(pairs))
-        .catch(() => new Map()),
-    [id, version],
-  );
   const [edits, setEdits] = useState<Record<number, Partial<GroupSettings>>>(
     {},
   );
@@ -107,7 +91,7 @@ export function TeacherGroups() {
     act(async () => {
       await saveGroups(
         id,
-        rows.map(({ name: _, ...g }) => g),
+        rows.map(({ name: _, students: _s, submitted: _x, ...g }) => g),
       );
       setEdits({});
     });
@@ -150,14 +134,13 @@ export function TeacherGroups() {
                 : ["chip", "Не запускался"];
               const busy =
                 run?.status === "queued" || run?.status === "running";
-              const count = counts?.get(g.group_id);
               return (
                 <tr key={g.group_id} data-testid="group-row">
                   <td className="pin nowrap">
                     <b>{g.name}</b>
                   </td>
-                  <td className="c num">{count?.students ?? "—"}</td>
-                  <td className="c num">{count?.submitted ?? "—"}</td>
+                  <td className="c num">{g.students}</td>
+                  <td className="c num">{g.submitted}</td>
                   <td>
                     <input
                       type="datetime-local"
@@ -262,7 +245,7 @@ export function TeacherGroups() {
                 </tr>
               </thead>
               <tbody>
-                {data.runs.map((r) => (
+                {data.runs.slice(0, RUNS_SHOWN).map((r) => (
                   <tr key={r.id}>
                     <td className="pin nowrap">{groupName(r.group_id)}</td>
                     <td>{r.nightly ? "По расписанию" : "Вручную"}</td>

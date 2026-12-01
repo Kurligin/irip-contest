@@ -40,6 +40,8 @@ type TaskResult = {
   ai_level: string | null;
   findings: unknown[];
   similar_to: unknown[];
+  /** все примеры проходят, все скрытые тесты — нет */
+  only_examples: boolean;
   /** время засчитанной отправки */
   submitted_at?: string | null;
 };
@@ -73,6 +75,8 @@ type SubmissionApi = {
   user: { id: number; name: string };
   task_id: number;
   lang: string;
+  /** «C++ 20 (GCC 9.2.0)» */
+  lang_name: string;
   source: string;
   created_at: string;
   late: boolean;
@@ -113,8 +117,8 @@ export type ReportStudent = Student & {
   /** балл задачи правлен вручную */
   manual: boolean[];
   prelim: number | null;
-  /** итог выставлен в журнал СДО */
-  published: boolean;
+  /** когда итог выставлен в журнал СДО, ISO; null — не выставлялся */
+  published: string | null;
   /** последняя засчитанная отправка, ISO; null — отправок нет */
   changed: string | null;
 };
@@ -146,6 +150,8 @@ function flagsOf(r: TaskResult): Flag[] {
   // shortcut: форма similar_to не определена (анализ в PR соавтора) — пока без имён и процентов
   if (r.similar_to.length)
     flags.push({ kind: "warn", title: "Похожа на другие работы группы" });
+  if (r.only_examples)
+    flags.push({ kind: "bad", title: "Проходит только примеры" });
   if (r.late) flags.push({ kind: "late", title: "После дедлайна" });
   return flags;
 }
@@ -185,7 +191,7 @@ const toStudent = (r: ReportRow): ReportStudent => ({
   comment: r.comment ?? "",
   total: r.final_score ?? undefined,
   prelim: r.prelim_score,
-  published: r.published_at !== null,
+  published: r.published_at,
   changed:
     r.tasks
       .map((t) => t.submitted_at ?? "")
@@ -255,22 +261,14 @@ export async function getReport(id: string, groupId?: number) {
 
 export type GradeStatus = "none" | "submitted" | "graded";
 
-/** состояние как в журнале Moodle: оценено — итог выставлен преподавателем или ушёл в журнал */
+/** состояние как в журнале Moodle: оценено — итог выставлен преподавателем или ушёл
+ * в журнал после последней отправки; сдал позже выставления — снова ждёт оценки */
 export function gradeStatus(s: ReportStudent): GradeStatus {
-  if (s.published || s.locked || s.total !== undefined) return "graded";
+  const fresh =
+    s.published !== null &&
+    (s.changed === null || Date.parse(s.published) >= Date.parse(s.changed));
+  if (fresh || s.locked || s.total !== undefined) return "graded";
   return s.submissions.some((x) => x !== null) ? "submitted" : "none";
-}
-
-/** студентов в группе и сколько из них сдали хоть одну задачу */
-export async function groupCounts(id: string, groupId: number) {
-  const r = await api.get<ReportApi>(
-    `${BASE}/practices/${id}/groups/${groupId}/report`,
-  );
-  return {
-    students: r.rows.length,
-    submitted: r.rows.filter((x) => x.tasks.some((t) => t.submission_id))
-      .length,
-  };
 }
 
 /** последний прогон группы или null */
@@ -291,12 +289,6 @@ const ru = (options: Intl.DateTimeFormatOptions, at: Date) =>
   new Intl.DateTimeFormat("ru-RU", options).format(at);
 const seconds = (ms: number) => `${(ms / 1000).toLocaleString("ru-RU")} с`;
 const megabytes = (kb: number) => `${Math.round(kb / 1024)} МБ`;
-const LANG: Record<string, string> = {
-  python: "Python 3",
-  cpp: "C++",
-  cpp17: "C++ 17",
-  cpp20: "C++ 20",
-};
 const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 const lineRef = (line: unknown): Ref | undefined =>
   typeof line === "number" ? { line, label: `строка ${line}` } : undefined;
@@ -325,7 +317,7 @@ function toWork(
     studentId: sub.user.id,
     task: task.n,
     header: `Отправка · ${ru({ day: "numeric", month: "short" }, at)}, ${ru({ hour: "2-digit", minute: "2-digit" }, at)}${sub.late ? " · после дедлайна" : ""}`,
-    language: LANG[sub.lang] ?? sub.lang,
+    language: sub.lang_name,
     code,
     score,
     testScore,
