@@ -9,3 +9,4 @@ dist/
 .ruff_cache/
 judge0.conf
 ws.out
+moodle/asd_moodle.json
