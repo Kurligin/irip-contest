@@ -33,7 +33,8 @@ from app.queue import (
 from app.sandbox.base import Limits, RunResult
 
 MSK = ZoneInfo("Europe/Moscow")
-DEADLINE = datetime(2026, 11, 30, 8, 0, tzinfo=MSK)
+# в будущем: прошедший срок переносит ночной прогон на завтра
+DEADLINE = datetime(2036, 11, 30, 8, 0, tzinfo=MSK)
 
 
 class FakeSandbox:
@@ -129,7 +130,7 @@ def _run(
 def test_next_run_at_after_deadline() -> None:
     # Monday 08:00 -> Tuesday 03:00
     assert next_run_at(DEADLINE, 3, "Europe/Moscow") == datetime(
-        2026, 12, 1, 3, 0, tzinfo=MSK
+        2036, 12, 1, 3, 0, tzinfo=MSK
     )
 
 
@@ -273,14 +274,14 @@ def test_plan_nightly_follows_deadline(session: Session) -> None:
     session.add(gs)
     first = plan_nightly(session, practice.id, group.id)
     assert first is not None
-    assert first.scheduled_at == datetime(2026, 12, 1, 3, 0, tzinfo=MSK)
+    assert first.scheduled_at == datetime(2036, 12, 1, 3, 0, tzinfo=MSK)
 
     gs.deadline = DEADLINE + timedelta(days=2)
     gs.run_hour = 4
     again = plan_nightly(session, practice.id, group.id)
 
     assert again is first
-    assert first.scheduled_at == datetime(2026, 12, 3, 4, 0, tzinfo=MSK)
+    assert first.scheduled_at == datetime(2036, 12, 3, 4, 0, tzinfo=MSK)
     assert len(session.scalars(select(BatchRun)).all()) == 1
 
 
