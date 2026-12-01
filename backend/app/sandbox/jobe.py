@@ -9,7 +9,9 @@ What differs from Judge0 and shows in the results:
 - C and C++ are compiled with the variant's -std only, as in Judge0: Jobe's default
   -Werror would turn every warning (an unused variable) into a compile error;
 - our Jobe image (sandbox/jobe) has one GCC: C++ variants differ only by their -std;
-  Python 3.12 and 3.13 are two Jobe languages, python3 and python313.
+  Python 3.12 and 3.13 are two Jobe languages, python3 and python313;
+- a run needs the API key (X-API-KEY), made by the Jobe container at its start;
+- a task gets at most MAX_MEMORY_MB: JOBE_USERS runs of it fit the container.
 """
 
 import asyncio
@@ -43,11 +45,30 @@ OUT_OF_MEMORY = (
     "java.lang.OutOfMemoryError",
     "runtime: out of memory",  # Go
 )
-# Jobe's own Java flags; -Xmx is added with our memory limit
-JAVA_ARGS = ["-Xrs", "-Xss8m"]
-# Jobe runs as many jobs as it has users (8 in sandbox/jobe, 16 in jobeinabox); the rest
-# wait up to 10 s and then fail with outcome 21
-PARALLEL = 4
+# Jobe's own Java flags, then ours: the JVM sees one core (as many threads as one
+# core needs) and its memory beyond the heap is capped; -Xmx is added with our limit.
+# Jobe sets no memory limit for Java, so these flags are the only bound.
+JAVA_ARGS = [
+    "-Xrs",
+    "-Xss8m",
+    "-XX:ActiveProcessorCount=1",
+    "-XX:MaxMetaspaceSize=64m",
+    "-XX:CompressedClassSpaceSize=32m",
+    "-XX:ReservedCodeCacheSize=32m",
+]
+# Jobe runs as many jobs as it has users (JOBE_USERS in compose.yaml, 4 = the stand's
+# cores); the rest wait up to JOBE_WAIT_S for a free one and then fail with outcome 21
+JOBE_WAIT_S = 60  # jobe_wait_timeout in sandbox/jobe/Jobe.php
+# Jobe's patched limits (sandbox/jobe/Dockerfile): a compilation gets at least this much
+# CPU, and a run is killed after 3x its CPU time + 1 s of wall time
+COMPILE_CPU_S = 10
+# A task's memory limit at most: JOBE_USERS runs of it plus the container's tmpfs and
+# Apache fit its mem_limit (compose.yaml, 2 GB)
+MAX_MEMORY_MB = 256
+
+
+def _kill_s(cpu_s: float) -> float:
+    return 3 * cpu_s + 1
 
 
 def _internal(message: str, wall_ms: int) -> RunResult:
@@ -96,9 +117,11 @@ def _result(reply: dict[str, Any], limits: Limits, wall_ms: int) -> RunResult:
 
 class JobeSandbox:
     name = "jobe"
+    max_memory_mb = MAX_MEMORY_MB
 
-    def __init__(self, base_url: str, parallel: int = PARALLEL) -> None:
+    def __init__(self, base_url: str, api_key: str = "", parallel: int = 1) -> None:
         self.base_url = base_url.rstrip("/")
+        self.headers = {"X-API-KEY": api_key} if api_key else {}
         self.parallel = parallel
 
     def languages(self) -> list[str]:
@@ -139,11 +162,19 @@ class JobeSandbox:
                 f" Jobe runs {', '.join(self.languages())}"
             )
             return [_internal(message, 0) for _ in stdins]
+        if limits.memory_mb > MAX_MEMORY_MB:
+            raise ValueError(
+                f"memory limit {limits.memory_mb} MB is over the sandbox maximum"
+                f" {MAX_MEMORY_MB} MB"
+            )
         gate = asyncio.Semaphore(self.parallel)
-        # Jobe kills a run after twice its CPU time; compiling and waiting for a free
-        # Jobe user come on top
-        timeout = 2 * limits.time_ms / 1000 + 60
-        async with httpx.AsyncClient(base_url=self.base_url, timeout=timeout) as client:
+        # the longest a request takes: waiting for a free Jobe user, the compilation
+        # and the run, each to its kill time
+        cpu_s = limits.time_ms / 1000
+        timeout = JOBE_WAIT_S + _kill_s(max(cpu_s, COMPILE_CPU_S)) + _kill_s(cpu_s) + 10
+        async with httpx.AsyncClient(
+            base_url=self.base_url, headers=self.headers, timeout=timeout
+        ) as client:
 
             async def one(stdin: str) -> RunResult:
                 async with gate:

@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -194,6 +195,9 @@ async def test_java_memory_limit_through_xmx() -> None:
     await JobeSandbox(URL).run_many("java", "s", [""], LIMITS)
     params = run_spec(route.calls.last.request)["parameters"]
     assert "-Xmx64m" in params["interpreterargs"]
+    # memory beyond the heap and threads are bounded too: one core for the JVM
+    assert "-XX:ActiveProcessorCount=1" in params["interpreterargs"]
+    assert "-XX:MaxMetaspaceSize=64m" in params["interpreterargs"]
 
 
 @respx.mock
@@ -298,10 +302,63 @@ async def test_reply_that_is_not_a_result_is_internal() -> None:
     assert run.stderr.startswith("jobe:")
 
 
-def test_get_sandbox_jobe() -> None:
-    sandbox = get_sandbox(Settings(sandbox="jobe", jobe_url=URL))
+def test_get_sandbox_jobe(tmp_path: Path) -> None:
+    key = tmp_path / "api_key"
+    key.write_text("k" * 64 + "\n")
+    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_api_key_file=str(key))
+    sandbox = get_sandbox(settings)
     assert isinstance(sandbox, JobeSandbox)
     assert sandbox.name == "jobe"
+    assert sandbox.headers == {"X-API-KEY": "k" * 64}
+
+
+@pytest.mark.parametrize(
+    ("users", "max_parallel", "parallel"), [(4, 4, 1), (8, 4, 2), (16, 4, 4), (4, 8, 1)]
+)
+def test_runs_at_once_fit_jobe_users(
+    users: int, max_parallel: int, parallel: int
+) -> None:
+    # max_parallel submissions at once, each with `parallel` runs: no more runs than
+    # Jobe has users, or the rest wait and fail with outcome 21
+    settings = Settings(
+        sandbox="jobe", jobe_url=URL, jobe_users=users, max_parallel=max_parallel
+    )
+    sandbox = get_sandbox(settings)
+    assert isinstance(sandbox, JobeSandbox)
+    assert sandbox.parallel == parallel
+
+
+def test_no_key_file_sends_no_key() -> None:
+    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_api_key_file="/nonexistent")
+    sandbox = get_sandbox(settings)
+    assert isinstance(sandbox, JobeSandbox)
+    assert sandbox.headers == {}
+
+
+@respx.mock
+async def test_runs_carry_the_api_key() -> None:
+    route = by_input({"": reply()})
+    await JobeSandbox(URL, api_key="secret").run_many("python", "s", [""], LIMITS)
+    assert route.calls.last.request.headers["X-API-KEY"] == "secret"
+
+
+@respx.mock
+async def test_memory_over_jobe_maximum_is_refused() -> None:
+    route = by_input({"": reply()})
+    with pytest.raises(ValueError, match="256 MB"):
+        await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(1000, 257))
+    assert not route.called
+    [run] = await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(1000, 256))
+    assert run.status == "ok"
+
+
+@respx.mock
+async def test_timeout_covers_wait_compile_and_run() -> None:
+    route = by_input({"": reply()})
+    await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(2000, 64))
+    timeout = route.calls.last.request.extensions["timeout"]
+    # 60 s for a free user, compile kill 3*10+1, run kill 3*2+1, 10 s spare
+    assert timeout["read"] == 60 + 31 + 7 + 10
 
 
 LANGUAGES_URL = f"{URL}/jobe/index.php/restapi/languages"

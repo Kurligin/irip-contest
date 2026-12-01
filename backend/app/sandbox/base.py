@@ -28,6 +28,7 @@ class SandboxUnavailable(Exception):
 
 class Sandbox(Protocol):
     name: str
+    max_memory_mb: int  # a task's memory limit at most
 
     def languages(self) -> list[str]: ...
 

@@ -15,17 +15,21 @@ LIMITS = Limits(time_ms=1000, memory_mb=128)
 
 pytestmark = [pytest.mark.stand, pytest.mark.anyio]
 
-# evil tests Jobe fails by design, not because of the adapter
-JOBE_XFAIL = {
-    "test_no_network": "Jobe does not cut the network itself: its README leaves that to"
-    " the host firewall; compose.yaml keeps it on an internal network, a plain"
-    " `docker run -p` is online",
-}
-
 
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+def jobe_from_env(parallel: int = 1) -> JobeSandbox:
+    """Jobe of the stand, as app and worker see it: JOBE_URL and the key in
+    JOBE_API_KEY_FILE (compose.yaml mounts it there)."""
+    url = os.environ.get("JOBE_URL")
+    if not url:
+        pytest.skip("JOBE_URL not set")
+    key_file = Path(os.environ.get("JOBE_API_KEY_FILE", "/run/jobe-key/api_key"))
+    key = key_file.read_text().strip() if key_file.exists() else ""
+    return JobeSandbox(url, api_key=key, parallel=parallel)
 
 
 @pytest.fixture(params=["judge0", "jobe"])
@@ -36,13 +40,7 @@ def sandbox(request: pytest.FixtureRequest) -> Sandbox:
         if not url:
             pytest.skip("JUDGE0_URL not set")
         return Judge0Sandbox(url, auth_token=os.environ.get("JUDGE0_AUTH_TOKEN", ""))
-    url = os.environ.get("JOBE_URL")
-    if not url:
-        pytest.skip("JOBE_URL not set")
-    reason = JOBE_XFAIL.get(request.node.originalname)
-    if reason:
-        request.applymarker(pytest.mark.xfail(reason=reason))
-    return JobeSandbox(url)
+    return jobe_from_env()
 
 
 def evil(name: str) -> str:
@@ -78,7 +76,7 @@ async def test_memory_limit(sandbox: Sandbox) -> None:
 
 
 async def test_stand_maximum_limits_accepted(sandbox: Sandbox) -> None:
-    limits = Limits(time_ms=15000, memory_mb=500, output_kb=4095)
+    limits = Limits(time_ms=15000, memory_mb=sandbox.max_memory_mb, output_kb=4095)
     runs = await sandbox.run_many("cpp", evil("sum.cpp"), ["1 2"], limits)
     assert [r.status for r in runs] == ["ok"], runs
 
