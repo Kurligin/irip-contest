@@ -1176,12 +1176,37 @@ int main() {
 DEFAULTS = {"starred": False, "time_ms": 2000, "memory_mb": 256, "max_score": 10}
 
 
+_BLOCK = ("#", "-", "*", "|", "$$", "```")
+
+
+def unwrap(text: str) -> str:
+    """Join lines wrapped inside a paragraph: the statement renders a single newline
+    as a line break, and the sources are wrapped for the line length only."""
+    out: list[str] = []
+    for line in text.split("\n"):
+        prev = out[-1] if out else ""
+        if (
+            line
+            and prev
+            and not line.startswith(_BLOCK)
+            and not prev.startswith(_BLOCK)
+            and not line[0].isdigit()
+        ):
+            out[-1] = f"{prev} {line}"
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def tasks(key: str) -> list[dict[str, Any]]:
     """Tasks of a practice with defaults and generated test inputs (fixed seed)."""
     out = []
     for i, task in enumerate(PRACTICES[key]):
         rng = random.Random(f"{key}-{i}")
-        out.append({**DEFAULTS, **task, "tests": task["tests"](rng)})
+        statement = unwrap(task["statement"])
+        out.append(
+            {**DEFAULTS, **task, "statement": statement, "tests": task["tests"](rng)}
+        )
     return out
 
 
@@ -1474,6 +1499,7 @@ print(*d[1:])
 
 
 def _check() -> None:
+    assert unwrap("a\nb\n\n### H\nc\n$$\nx\n$$") == "a b\n\n### H\nc\n$$\nx\n$$"
     import subprocess
     import sys
     import tempfile
