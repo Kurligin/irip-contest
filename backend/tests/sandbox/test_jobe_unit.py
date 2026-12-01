@@ -164,16 +164,26 @@ async def test_streamsize_lets_overflow_through(output_kb: int) -> None:
     assert streamsize * 1000 * 1024 > output_kb * 1024
 
 
-@pytest.mark.parametrize(("lang", "jobe_id"), [("c", "c"), ("cpp", "cpp")])
+@pytest.mark.parametrize(
+    ("lang", "jobe_id", "args"),
+    [
+        ("c", "c", []),
+        ("cpp", "cpp", ["-std=gnu++17"]),  # an old value: C++ 17
+        ("cpp17", "cpp", ["-std=gnu++17"]),
+        ("cpp20", "cpp", ["-std=gnu++2a"]),
+    ],
+)
 @respx.mock
-async def test_c_and_cpp_compiled_without_werror(lang: str, jobe_id: str) -> None:
+async def test_c_and_cpp_compiled_without_werror(
+    lang: str, jobe_id: str, args: list[str]
+) -> None:
     # Jobe's default is -Wall -Werror: an unused variable would be a compile error,
-    # while Judge0 compiles with no flags at all
+    # while Judge0 compiles with the variant's -std only
     route = by_input({"": reply()})
     await JobeSandbox(URL).run_many(lang, "s", [""], LIMITS)
     spec = run_spec(route.calls.last.request)
     assert spec["language_id"] == jobe_id
-    assert spec["parameters"]["compileargs"] == []
+    assert spec["parameters"]["compileargs"] == args
 
 
 @respx.mock
@@ -222,7 +232,7 @@ async def test_unsupported_language_is_internal_without_request(lang: str) -> No
 
 
 def test_languages() -> None:
-    assert JobeSandbox(URL).languages() == ["c", "cpp", "python", "java"]
+    assert JobeSandbox(URL).languages() == ["c", "cpp17", "cpp20", "python", "java"]
 
 
 @respx.mock
@@ -276,7 +286,8 @@ async def test_versions_from_jobe() -> None:
     )
     assert await JobeSandbox(URL).versions() == {
         "c": "C (GCC 15.2.0)",
-        "cpp": "C++ (GCC 15.2.0)",
+        "cpp17": "C++ 17 (GCC 15.2.0)",
+        "cpp20": "C++ 20 (GCC 15.2.0)",
         "java": "Java (OpenJDK 25.0.4.1)",
         "python": "Python (3.14.4)",
     }

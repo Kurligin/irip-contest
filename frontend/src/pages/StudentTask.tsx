@@ -4,7 +4,6 @@ import {
   deadlineText,
   errorText,
   getStudentTask,
-  LANG_LABELS,
   langOfFile,
   num,
   sentWhen,
@@ -13,6 +12,7 @@ import {
   WAITING,
   type HistoryItem,
 } from "../api/student";
+import { LanguagePicker, langName } from "../LanguagePicker";
 import { Layout } from "../Layout";
 import { Markdown } from "../Markdown";
 import { useLoad } from "../useLoad";
@@ -67,8 +67,11 @@ export function StudentTask() {
 
   function pick(chosen: File | null) {
     setFile(chosen);
-    const lang = chosen && langOfFile(chosen.name);
-    if (lang) setLanguage(lang);
+    // файл .cpp при выбранном C++ 20 остаётся C++ 20, иначе — первый вариант его языка
+    const base = chosen && langOfFile(chosen.name);
+    const current = task?.variants.find((v) => v.key === language);
+    const first = task?.variants.find((v) => v.base === base);
+    if (base && current?.base !== base && first) setLanguage(first.key);
   }
 
   async function send(e: FormEvent) {
@@ -149,18 +152,11 @@ export function StudentTask() {
         </section>
         <form className="card" onSubmit={send}>
           <div className="row" style={{ marginBottom: 10 }}>
-            <select
-              style={{ width: 150 }}
+            <LanguagePicker
+              options={task.variants}
               value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              aria-label="Язык"
-            >
-              {task.languages.map((l) => (
-                <option key={l} value={l}>
-                  {LANG_LABELS[l] ?? l}
-                </option>
-              ))}
-            </select>
+              onChange={setLanguage}
+            />
             <span className="spacer"></span>
             <label className="btn secondary">
               📎 {file ? file.name : "Загрузить решение"}
@@ -205,7 +201,7 @@ export function StudentTask() {
                 <tr key={s.id}>
                   <td>{history.length - i}</td>
                   <td className="num nowrap">{shortWhen(s.created_at)}</td>
-                  <td>{LANG_LABELS[s.lang] ?? s.lang}</td>
+                  <td>{langName(s.lang, task.variants)}</td>
                   <td>
                     {s.verdicts ? (
                       <>

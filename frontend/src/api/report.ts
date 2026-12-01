@@ -291,7 +291,12 @@ const ru = (options: Intl.DateTimeFormatOptions, at: Date) =>
   new Intl.DateTimeFormat("ru-RU", options).format(at);
 const seconds = (ms: number) => `${(ms / 1000).toLocaleString("ru-RU")} с`;
 const megabytes = (kb: number) => `${Math.round(kb / 1024)} МБ`;
-const LANG: Record<string, string> = { python: "Python 3", cpp: "C++" };
+const LANG: Record<string, string> = {
+  python: "Python 3",
+  cpp: "C++",
+  cpp17: "C++ 17",
+  cpp20: "C++ 20",
+};
 const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 const lineRef = (line: unknown): Ref | undefined =>
   typeof line === "number" ? { line, label: `строка ${line}` } : undefined;

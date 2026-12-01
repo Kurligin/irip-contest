@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 import httpx
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import delete, inspect, select
 from sqlalchemy.orm import Session
 
@@ -58,6 +58,7 @@ from app.queue import plan_nightly, schedule_batch
 from app.sandbox import get_sandbox
 from app.sandbox.base import Limits, Sandbox, SandboxUnavailable
 from app.sandbox.judge0 import MAX_CPU_S, MAX_MEMORY_KB
+from app.sandbox.langs import canonical, variant
 
 router = APIRouter(prefix="/api/teacher")
 log = logging.getLogger("app.api.teacher")
@@ -65,6 +66,20 @@ log = logging.getLogger("app.api.teacher")
 SessionDep = Annotated[Session, Depends(get_session)]
 UserDep = Annotated[User, Depends(current_user)]
 SandboxLang = Literal["c", "cpp", "python", "go", "rust", "java"]
+
+
+def _variant_key(key: str) -> str:
+    """A language variant; an old value ("cpp") becomes its default variant."""
+    try:
+        return variant(key).key
+    except KeyError:
+        raise ValueError(f"unknown language: {key}") from None
+
+
+VariantKeys = Annotated[
+    list[Annotated[str, AfterValidator(_variant_key)]],
+    AfterValidator(lambda keys: list(dict.fromkeys(keys))),
+]
 TestKind = Literal["example", "killer", "easy", "medium", "edge", "custom"]
 
 
@@ -193,7 +208,7 @@ class TaskIn(BaseModel):
     time_limit_ms: int = Field(1000, gt=0, le=MAX_CPU_S * 1000)
     memory_mb: int = Field(256, gt=0, le=MAX_MEMORY_KB // 1024)
     max_score: float = Field(gt=0)
-    languages: list[SandboxLang] = Field(default_factory=lambda: list(LANGS))
+    languages: VariantKeys = Field(default_factory=lambda: list(LANGS))
     scoring: Literal["proportional", "all_or_nothing"] = "proportional"
     starred: bool = False
     rules: dict[str, Any] | None = None
@@ -210,7 +225,7 @@ class TaskOut(BaseModel):
     time_limit_ms: int
     memory_mb: int
     max_score: float
-    languages: list[str]
+    languages: Annotated[list[str], AfterValidator(canonical)]
     scoring: str
     starred: bool
     reference_lang: str | None

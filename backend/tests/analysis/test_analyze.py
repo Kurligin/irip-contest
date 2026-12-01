@@ -243,6 +243,17 @@ def test_rerun_overwrites_the_same_row(session: Session, world: World) -> None:
     assert count == 1
 
 
+def test_cpp_variants_are_analysed_as_cpp(session: Session, world: World) -> None:
+    code = (
+        "#include <algorithm>\nint main() { int a[2] = {2, 1}; std::sort(a, a + 2); }\n"
+    )
+    mine = submit(session, world.s1, world.task, code, lang="cpp20")
+    submit(session, world.s2, world.task, code, lang="cpp")  # stored before variants
+    analysis = analyze_submission(session, mine)
+    assert analysis.supported is True
+    assert [peer["name"] for peer in analysis.similar_to] == ["Студент 2"]
+
+
 def test_other_languages_are_not_analyzed(session: Session, world: World) -> None:
     java = "class Main { public static void main(String[] a) { } }  // x\u00a0y\n"
     mine = submit(session, world.s1, world.task, java, lang="java")

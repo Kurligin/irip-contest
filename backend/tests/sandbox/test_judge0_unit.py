@@ -92,6 +92,21 @@ async def test_request_is_base64_with_limits() -> None:
     assert sub["max_file_size"] == 2
     assert sub["wall_time_limit"] == 3.0
     assert "X-Auth-Token" not in request.headers
+    assert "compiler_options" not in sub
+
+
+@pytest.mark.parametrize(
+    ("lang", "options"),
+    [("cpp", "-std=gnu++17"), ("cpp17", "-std=gnu++17"), ("cpp20", "-std=gnu++2a")],
+)
+@pytest.mark.anyio
+@respx.mock
+async def test_cpp_variant_goes_with_its_standard(lang: str, options: str) -> None:
+    mock_judge0([done(3)])
+    await Judge0Sandbox(URL).run_many(lang, "int main(){}", [""], LIMITS)
+    sub = json.loads(respx.calls[0].request.content)["submissions"][0]
+    assert sub["language_id"] == 54
+    assert sub["compiler_options"] == options
 
 
 @pytest.mark.anyio
@@ -259,7 +274,15 @@ def test_get_sandbox_judge0() -> None:
     sandbox = get_sandbox(settings)
     assert isinstance(sandbox, Judge0Sandbox)
     assert sandbox.name == "judge0"
-    assert set(sandbox.languages()) == {"c", "cpp", "python", "go", "rust", "java"}
+    assert sandbox.languages() == [
+        "c",
+        "cpp17",
+        "cpp20",
+        "python",
+        "go",
+        "rust",
+        "java",
+    ]
 
 
 @pytest.mark.anyio
@@ -278,7 +301,11 @@ async def test_versions_from_judge0() -> None:
         )
     )
     versions = await Judge0Sandbox(URL, auth_token="tok").versions()
-    assert versions == {"python": "Python (3.8.1)", "cpp": "C++ (GCC 9.2.0)"}
+    assert versions == {
+        "cpp17": "C++ 17 (GCC 9.2.0)",
+        "cpp20": "C++ 20 (GCC 9.2.0)",
+        "python": "Python (3.8.1)",
+    }
     assert route.calls.last.request.headers["X-Auth-Token"] == "tok"
 
 

@@ -1,13 +1,14 @@
 import asyncio
 import base64
 import logging
+import re
 import time
 from typing import Any
 
 import httpx
 
 from app.sandbox.base import Limits, RunResult, RunStatus
-from app.sandbox.langs import JUDGE0_IDS
+from app.sandbox.langs import VARIANTS, variant
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +23,8 @@ MAX_CPU_S = 15
 MAX_WALL_S = 20
 MAX_MEMORY_KB = 512000
 MAX_FILE_KB = 4096
+# "C++ (GCC 9.2.0)" -> "GCC 9.2.0"
+IN_PARENS = re.compile(r"\((.+)\)\s*$")
 
 
 def _b64(text: str) -> str:
@@ -120,11 +123,11 @@ class Judge0Sandbox:
         self.batch_timeout_s = batch_timeout_s
 
     def languages(self) -> list[str]:
-        return list(JUDGE0_IDS)
+        return list(VARIANTS)
 
     async def versions(self) -> dict[str, str]:
-        """Language -> Judge0's own name with the version: "Python (3.8.1)"."""
-        ours = {judge0_id: lang for lang, judge0_id in JUDGE0_IDS.items()}
+        """Variant -> its name with the version Judge0 reports: "C++ 20 (GCC 9.2.0)".
+        Variants whose id Judge0 does not have are left out."""
         try:
             async with httpx.AsyncClient(
                 base_url=self.base_url, headers=self.headers, timeout=10
@@ -135,10 +138,21 @@ class Judge0Sandbox:
         except (httpx.HTTPError, ValueError) as exc:
             log.warning("judge0: no language versions: %r", exc)
             return {}
+        names = {
+            item["id"]: str(item["name"])
+            for item in (reply if isinstance(reply, list) else [])
+            if isinstance(item, dict)
+            and isinstance(item.get("id"), int)
+            and item.get("name")
+        }
         versions = {}
-        for item in reply if isinstance(reply, list) else []:
-            if isinstance(item, dict) and item.get("id") in ours and item.get("name"):
-                versions[ours[item["id"]]] = str(item["name"])
+        for key, v in VARIANTS.items():
+            if v.judge0_id in names:
+                found = IN_PARENS.search(names[v.judge0_id])
+                versions[key] = f"{v.title} ({found[1] if found else v.compiler})"
+        missing = [k for k, v in VARIANTS.items() if names and k not in versions]
+        if missing:
+            log.warning("judge0: no language ids for %s", ", ".join(missing))
         return versions
 
     async def run_many(
@@ -170,9 +184,12 @@ class Judge0Sandbox:
         limits: Limits,
     ) -> list[RunResult]:
         started = time.monotonic()
+        v = variant(lang)
+        options = {"compiler_options": " ".join(v.flags)} if v.flags else {}
         submissions = [
             {
-                "language_id": JUDGE0_IDS[lang],
+                "language_id": v.judge0_id,
+                **options,
                 "source_code": _b64(source),
                 "stdin": _b64(stdin),
                 "cpu_time_limit": limits.time_ms / 1000,

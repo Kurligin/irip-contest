@@ -19,8 +19,10 @@ from app.analysis.similarity import common_prints, fingerprint, similarity
 from app.analysis.thresholds import PEER_SIMILAR
 from app.judging.grade import primary_group_id, primary_groups
 from app.models import AiSolution, Analysis, Group, GroupSettings, Submission
+from app.sandbox.langs import base_lang
 
-# the languages the analysis is made for
+# the languages the analysis is made for; a work goes by its base language, C++ 17
+# and C++ 20 alike
 ANALYSED_LANGS = ("python", "cpp")
 # fingerprints the worker keeps between works; the oldest go first
 MAX_PRINTS = 5000
@@ -37,7 +39,7 @@ class Prints(OrderedDict[int, frozenset[int]]):
         if sub.id in self:
             self.move_to_end(sub.id)
             return self[sub.id]
-        self[sub.id] = fingerprint(sub.lang, sub.source)
+        self[sub.id] = fingerprint(base_lang(sub.lang), sub.source)
         while len(self) > self.limit:
             self.popitem(last=False)
         return self[sub.id]
@@ -109,7 +111,7 @@ def _similar(
     scores = {
         peer.id: similarity(mine, prints.of(peer))
         for peer in others
-        if peer.lang == sub.lang
+        if base_lang(peer.lang) == base_lang(sub.lang)
     }
     if not scores and not is_latest:
         return []
@@ -151,9 +153,10 @@ def _base(sub: Submission, works: list[Submission], prints: Prints) -> frozenset
     """The reference and the code most works of the task share: taken away before the
     match with the neural network's solution."""
     task = sub.task
-    base = common_prints([prints.of(w) for w in works if w.lang == sub.lang])
-    if task.reference_source and task.reference_lang == sub.lang:
-        base |= fingerprint(sub.lang, task.reference_source)
+    lang = base_lang(sub.lang)
+    base = common_prints([prints.of(w) for w in works if base_lang(w.lang) == lang])
+    if task.reference_source and task.reference_lang == lang:
+        base |= fingerprint(lang, task.reference_source)
     return base
 
 
@@ -163,7 +166,8 @@ def analyze_submission(
     prints = Prints() if prints is None else prints
     analysis = session.get(Analysis, sub.id) or Analysis(submission_id=sub.id)
     session.add(analysis)
-    analysis.supported = sub.lang in ANALYSED_LANGS
+    lang = base_lang(sub.lang)
+    analysis.supported = lang in ANALYSED_LANGS
     if not analysis.supported:
         analysis.findings = []
         analysis.similar_to = []
@@ -178,18 +182,18 @@ def analyze_submission(
     strictness = _strictness(session, sub)
     ai_solutions = session.scalars(
         select(AiSolution.source).where(
-            AiSolution.task_id == task.id, AiSolution.lang == sub.lang
+            AiSolution.task_id == task.id, AiSolution.lang == lang
         )
     ).all()
     ai = detect_ai(
-        sub.lang,
+        lang,
         sub.source,
         ai_solutions,
         statement=_statement(sub),
         base=_base(sub, list(latest.values()), prints),
         style=strictness != "soft",
     )
-    findings = check_rules(sub.lang, sub.source, task.rules or {}, strictness)
+    findings = check_rules(lang, sub.source, task.rules or {}, strictness)
     analysis.findings = [asdict(f) for f in findings]
     analysis.similar_to = _similar(session, sub, others, prints, is_latest)
     analysis.ai_level = ai.level
