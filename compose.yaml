@@ -1,5 +1,5 @@
-# Test stand: Jobe (sandbox, sandbox/jobe) + Moodle 4.5 LTS copy + the contest service (app).
-# Judge0 CE 1.13.1 stays as the second sandbox (SANDBOX=judge0 in .env): its part follows the
+# Test stand: Jobe (sandbox/jobe) and Judge0 CE 1.13.1 (sandboxes, SANDBOX picks one) + Moodle 4.5 LTS copy + the contest service (app).
+# Judge0 part follows the official v1.13.1 release docker-compose.yml and needs cgroup v1 on the host.
 # official v1.13.1 release docker-compose.yml and needs cgroup v1 on the host.
 # Secrets: ./judge0.conf (Judge0) and ./.env (Moodle), both stay on the host. See moodle/README.md.
 # Port 2358 is open to the LAN, so judge0.conf sets AUTHN_TOKEN (header X-Auth-Token).
@@ -125,7 +125,7 @@ services:
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
       JUDGE0_URL: ${JUDGE0_URL:-}
       JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
-      SANDBOX: ${SANDBOX:-jobe}
+      SANDBOX: ${SANDBOX:-judge0}
       JOBE_URL: ${JOBE_URL:-http://jobe}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://openrouter.ai/api/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
