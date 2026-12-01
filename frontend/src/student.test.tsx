@@ -192,9 +192,10 @@ describe("задача студента на API", () => {
     renderAt("/practice/7/task/2");
     expect(await screen.findByText("Задача 2. Максимум")).toBeTruthy();
     expect(screen.getByText("1 секунда")).toBeTruthy();
-    expect(screen.getByText("Найдите максимум массива").style.whiteSpace).toBe(
-      "pre-wrap",
-    );
+    // условие — Markdown: абзац внутри блока .md
+    expect(
+      screen.getByText("Найдите максимум массива").closest(".md"),
+    ).not.toBeNull();
     expect(fetchMock).toHaveBeenCalledWith("/api/tasks/42", expect.anything());
   });
 

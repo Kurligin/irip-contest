@@ -14,6 +14,7 @@ import {
   type HistoryItem,
 } from "../api/student";
 import { Layout } from "../Layout";
+import { Markdown } from "../Markdown";
 import { useLoad } from "../useLoad";
 import { LoadFailed } from "./StudentLesson";
 
@@ -131,7 +132,7 @@ export function StudentTask() {
               </tr>
             </tbody>
           </table>
-          <p style={{ whiteSpace: "pre-wrap" }}>{task.statement_md}</p>
+          <Markdown text={task.statement_md} />
           {task.examples.map((ex, i) => (
             <div key={i}>
               <h3>Пример {i + 1}</h3>
