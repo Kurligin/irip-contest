@@ -125,7 +125,7 @@ services:
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
       JUDGE0_URL: ${JUDGE0_URL:-}
       JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
-      SANDBOX: ${SANDBOX:-jobe}
+      SANDBOX: ${SANDBOX:-judge0}  # jobe - after the security review fixes
       JOBE_URL: ${JOBE_URL:-http://jobe}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://openrouter.ai/api/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
