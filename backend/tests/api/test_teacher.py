@@ -1343,3 +1343,15 @@ def test_answer_choice_during_running_batch_is_409(
     login(client, world.teacher)
     r = client.post(f"/api/teacher/tests/{world.task.tests[2].id}/{action}")
     assert r.status_code == 409
+
+
+def test_put_tests_checks_with_the_app_session(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    """The app's sessions keep objects after commit (expire_on_commit=False): the
+    check must see the tests just saved, not the list loaded before."""
+    session.expire_on_commit = False
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    test = put_one(client, world, "2 3\n", "6")
+    assert test["invalid_reason"] == "ответ не совпадает с эталоном"

@@ -461,6 +461,8 @@ async def _check_own_answers(
     save tries again), a change or a run started meanwhile leaves them as they are."""
     task = session.get(Task, task_id)
     assert task is not None
+    # the app's sessions keep objects after commit: drop the list loaded before
+    session.expire(task, ["tests"])
     before, copy = _fingerprint(task), _detached(task)
     by_id = {t.id: t for t in task.tests}
     copies = [_test_copy(by_id[i]) for i in ids]
