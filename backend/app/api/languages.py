@@ -24,6 +24,7 @@ async def languages(
 ) -> dict[str, str]:
     """What the work is checked with: language variant -> its name with the version,
     as the sandbox reports it ("C++ 20 (GCC 9.2.0)"), only the variants it has. When
-    the sandbox does not answer, every variant with the versions of our table."""
+    the sandbox does not answer, the variants it runs with the versions of our table."""
     versions = await language_versions(sandbox)
-    return versions or {key: v.name for key, v in VARIANTS.items()}
+    runs = sandbox.languages()
+    return versions or {key: v.name for key, v in VARIANTS.items() if key in runs}

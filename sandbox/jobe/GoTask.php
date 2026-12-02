@@ -17,9 +17,16 @@ class GoTask extends LanguageTask
     const IMPORTCFG = '/opt/go/importcfg';
     // Jobe's memory limit is a limit of address space, and the Go runtime reserves
     // a lot of it at start (page summaries for the whole heap range) without using it:
-    // a run gets this much on top of the memory limit, the compiler a fixed amount
-    const RESERVED_MB = 800;
-    const COMPILE_MB = 2000;
+    // a run gets this much on top of the memory limit, the compiler a fixed amount.
+    // Measured on the stand (amd64, Go 1.27.4, 2026-12-01): a Go program starts with
+    // 686 MB of address space and runs from 688 MB on; its heap grows by 64 MB arenas.
+    // With 750 on top a program allocates up to its limit: 256 MB at 256, 128 at 128,
+    // 64 at 64 (C++: 243, 118, 56); with 800 it got 320 at 256, with 700 only 192.
+    // Go fails to start between 1100 and 1250 MB of address space, so a run stays
+    // below (jobe.py caps the limit at 256 MB) and the compiler gets 1000: a
+    // 300-function program compiles and links in 900.
+    const RESERVED_MB = 750;
+    const COMPILE_MB = 1000;
 
     public function __construct($filename, $input, $params)
     {
@@ -60,7 +67,15 @@ class GoTask extends LanguageTask
 
     public function getExecutablePath()
     {
-        return "./" . $this->executableFileName;
+        // One OS thread runs Go code, as one core is a run's share (Jobe users = cores).
+        // GOMEMLIMIT makes the collector work harder near the limit before the heap
+        // grows past it.
+        $env = 'GOMAXPROCS=1';
+        $limit = parent::getParam('memorylimit');
+        if ($limit > 0) {
+            $env .= ' GOMEMLIMIT=' . intval($limit) . 'MiB';
+        }
+        return "$env ./" . $this->executableFileName;
     }
 
     public function getTargetFile()

@@ -286,7 +286,7 @@ def requeue_interrupted(session: Session) -> None:
 
 
 async def _loop() -> None:
-    sandbox = get_sandbox(get_settings())
+    sandbox = get_sandbox(get_settings(), worker=True)
     # rules, similar works and AI signs for the report, after judging
     analyze = Analyzer()
     requeued = False

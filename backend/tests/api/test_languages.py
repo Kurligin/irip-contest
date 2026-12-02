@@ -11,14 +11,19 @@ from app.config import get_settings
 from app.db import get_session
 from app.main import app
 from app.models import User
+from app.sandbox.langs import VARIANTS
 from app.sandbox.versions import clear_cache
 
 
 class FakeSandbox:
     name = "fake"
 
-    def __init__(self, versions: dict[str, str]) -> None:
+    def __init__(self, versions: dict[str, str], runs: list[str] | None = None) -> None:
         self.reply = versions
+        self.runs = list(VARIANTS) if runs is None else runs
+
+    def languages(self) -> list[str]:
+        return self.runs
 
     async def versions(self) -> dict[str, str]:
         return self.reply
@@ -93,3 +98,14 @@ def test_sandbox_down_gives_our_table(session: Session) -> None:
     ]
     assert body["cpp20"] == "C++ 20 (GCC 14.2.0)"
     assert body["python312"] == "Python 3.12 (3.12.3)"
+
+
+def test_sandbox_down_gives_only_variants_it_runs(session: Session) -> None:
+    # Jobe has no Rust: the fallback must not offer it, a task with it would not run
+    sandbox = FakeSandbox({}, runs=["cpp17", "python313", "go"])
+    response = logged_in(session, sandbox).get("/api/languages")
+    assert response.json() == {
+        "cpp17": "C++ 17 (GCC 14.2.0)",
+        "python313": "Python 3.13 (3.13.18)",
+        "go": "Go (1.27.4)",
+    }

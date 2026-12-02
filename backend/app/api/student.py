@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from app.api.deps import current_user
+from app.api.languages import sandbox_dep
 from app.db import get_session
 from app.judging.grade import pick_counted, primary_group_id
 from app.judging.source import decode_source, lang_from_filename, notebook_to_script
@@ -24,6 +25,7 @@ from app.models import (
     Task,
     User,
 )
+from app.sandbox.base import Sandbox
 from app.sandbox.langs import (
     ALIASES,
     VARIANTS,
@@ -286,6 +288,7 @@ def submit(
     user: UserDep,  # before upload: anonymous bodies are not read
     upload: Annotated[Upload, Depends(read_upload)],
     session: SessionDep,
+    sandbox: Annotated[Sandbox, Depends(sandbox_dep)],
 ) -> Created:
     task, group = _open_task(user, task_id, session)
     allowed = ", ".join(VARIANTS[key].name for key in canonical(task.languages))
@@ -296,6 +299,15 @@ def submit(
     lang = pick(upload.lang, task.languages)
     if lang is None:
         raise HTTPException(422, f"Этот язык не принимается в задаче. Можно: {allowed}")
+    runs = sandbox.languages()
+    if lang not in runs:
+        # a task saved for another sandbox (Judge0's Rust under Jobe)
+        left = [VARIANTS[key].name for key in canonical(task.languages) if key in runs]
+        raise HTTPException(
+            422,
+            f"{VARIANTS[lang].name} сейчас не проверяется: песочница его не запускает."
+            f" Можно: {', '.join(left) or 'ничего, сообщите преподавателю'}",
+        )
     if not upload.source.strip():
         raise HTTPException(422, "Решение пустое")
     settings = (

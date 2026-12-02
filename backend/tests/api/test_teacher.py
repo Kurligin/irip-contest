@@ -266,6 +266,44 @@ def test_task_limits_over_sandbox_maximum_are_422(
     assert client.put(url, json=task_body(time_limit_ms=0)).status_code == 422
 
 
+def test_task_over_the_current_sandbox_is_422(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    # Jobe: 256 MB at most and no Rust; Judge0: no C++ 23
+    login(client, world.teacher)
+    url = f"/api/teacher/tasks/{world.task.id}"
+    fakes.sandbox.max_memory_mb = 256
+    fakes.sandbox.runs = ["python312", "cpp17"]
+    assert client.put(url, json=task_body(memory_mb=256)).status_code == 200
+    r = client.put(url, json=task_body(memory_mb=257))
+    assert r.status_code == 422
+    assert "256 МБ" in r.json()["detail"]
+    r = client.put(url, json=task_body(languages=["python312", "cpp23"]))
+    assert r.status_code == 422
+    assert "C++ 23" in r.json()["detail"]
+    new = f"/api/teacher/practices/{world.practice.id}/tasks"
+    assert client.post(new, json=task_body(languages=["rust"])).status_code == 422
+    assert client.post(new, json=task_body(memory_mb=300)).status_code == 422
+    # Jobe: 10 s at most, a run holds one of its users up to 3x that
+    fakes.sandbox.max_time_ms = 10_000
+    assert client.put(url, json=task_body(time_limit_ms=10_000)).status_code == 200
+    r = client.put(url, json=task_body(time_limit_ms=10_001))
+    assert r.status_code == 422
+    assert r.json()["detail"] == "Время — не больше 10 с: это предел песочницы"
+    assert client.post(new, json=task_body()).status_code == 201
+
+
+def test_reference_in_a_language_the_sandbox_lacks_is_422(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    login(client, world.teacher)
+    fakes.sandbox.runs = ["python312", "cpp17"]  # Jobe: no Rust
+    url = f"/api/teacher/tasks/{world.task.id}/reference"
+    r = client.put(url, json={"lang": "rust", "source": "fn main() {}"})
+    assert r.status_code == 422
+    assert "Rust" in r.json()["detail"]
+
+
 def test_task_languages_are_variants(
     client: TestClient, world: World, session: Session
 ) -> None:

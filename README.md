@@ -29,7 +29,9 @@ flowchart LR
 - **worker** — тот же образ, процесс `python -m app.queue`. Раз в 10 секунд берёт из таблицы
   `batch_runs` прогон, у которого подошло время, гоняет работы группы и пишет предварительные баллы.
 - **Postgres** — база приложения. Для разработки и тестов подходит SQLite.
-- **Judge0 CE 1.13.1** — песочница: компиляция и запуск с лимитами, без сети.
+- **Jobe** (`sandbox/jobe`, движок плагина CodeRunner) — песочница по умолчанию: компиляция и
+  запуск с лимитами, без сети. Свежие версии языков: GCC 14, Python 3.12 и 3.13, Go 1.27,
+  OpenJDK 21. Вторая песочница — **Judge0 CE 1.13.1**, включается `SANDBOX=judge0`.
 
 ## Что работает и что в работе
 
@@ -100,10 +102,12 @@ uv run pytest -q
 uv run ruff check .
 uv run black --check .
 ```
-Тесты с маркером `stand` ходят в живой Judge0 и по умолчанию пропускаются. Запуск:
+Тесты с маркером `stand` ходят в живые Judge0 и Jobe и по умолчанию пропускаются. Judge0:
 ```sh
 JUDGE0_URL=... JUDGE0_AUTH_TOKEN=... uv run pytest -m stand
 ```
+Jobe виден только из сети `sandbox` стенда, поэтому его тесты (вместе с атаками на песочницу,
+`tests/sandbox/test_jobe_stand.py`) идут из контейнера worker — команда в шапке этого файла.
 
 Фронт:
 ```sh
@@ -131,7 +135,10 @@ Moodle, Judge0, приложение и worker поднимаются из `comp
 | `DATABASE_URL` | строка подключения SQLAlchemy (Postgres на стенде, SQLite для разработки) |
 | `SECRET_KEY` | ключ подписи сессионной куки |
 | `COOKIE_SECURE` | флаг Secure у сессионной куки, включать за https |
-| `SANDBOX` | какая песочница, сейчас только `judge0` |
+| `SANDBOX` | песочница: `jobe` (по умолчанию в `compose.yaml`) или `judge0` |
+| `JOBE_URL` | адрес Jobe, на стенде `http://jobe` |
+| `JOBE_API_KEY_FILE` | файл ключа API Jobe; ключ создаёт контейнер Jobe при старте в томе `jobe-key` |
+| `JOBE_USERS` | сколько запусков Jobe ведёт одновременно (пользователи образа, по ядрам стенда); `compose.yaml` передаёт одно значение и в сборку Jobe, и приложению |
 | `JUDGE0_URL` | адрес API Judge0 |
 | `JUDGE0_AUTH_TOKEN` | токен Judge0 (заголовок `X-Auth-Token`) |
 | `MOODLE_URL` | адрес Moodle |
@@ -145,7 +152,7 @@ Moodle, Judge0, приложение и worker поднимаются из `comp
 | `GIGACHAT_SCOPE` | `GIGACHAT_API_PERS` (физлицо, по умолчанию), `GIGACHAT_API_B2B`, `GIGACHAT_API_CORP` |
 | `GIGACHAT_BASE_URL` | по умолчанию `https://api.giga.chat/v1` |
 | `GIGACHAT_CA_FILE` | корневой сертификат Минцифры, по умолчанию `backend/certs/russian_trusted_root_ca.pem` |
-| `MAX_PARALLEL` | сколько посылок одновременно гонять в песочнице |
+| `MAX_PARALLEL` | сколько посылок одновременно гонять в песочнице; в Jobe запусков разом у worker `JOBE_USERS - 1` на все посылки, у приложения 1 |
 | `RUN_HOUR` | час ночного прогона по умолчанию |
 | `TZ` | часовой пояс для расписания прогонов |
 | `FRONTEND_DIST` | путь к собранному фронту, по умолчанию `frontend/dist` |

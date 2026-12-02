@@ -17,6 +17,7 @@ from app.llm import LLMUnavailable, OpenAIClient
 from app.models import Task, TestCase
 from app.sandbox.base import Limits, RunResult, SandboxUnavailable
 from app.sandbox.judge0 import MAX_CPU_S, MAX_FILE_KB
+from app.sandbox.langs import VARIANTS
 
 GEN = "killer generator"
 
@@ -49,13 +50,16 @@ class FakeSandbox:
     GEN, the killer generator of `items`, prints "0 0\n" unless overridden."""
 
     name = "fake"
+    max_memory_mb = 500
+    max_time_ms = MAX_CPU_S * 1000
 
     def __init__(self, programs: dict[str, dict[str, RunResult]]) -> None:
         self.programs = {GEN: {"": ok("0 0\n")}, **programs}
         self.calls: list[tuple[str, str, list[str], Limits]] = []
+        self.runs = list(VARIANTS)
 
     def languages(self) -> list[str]:
-        return ["python", "cpp"]
+        return self.runs
 
     async def run_many(
         self, lang: str, source: str, stdins: list[str], limits: Limits
