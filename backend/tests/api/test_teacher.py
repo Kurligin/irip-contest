@@ -1558,7 +1558,71 @@ def test_put_tests_writes_off_the_event_loop(
 
     with mock.patch.object(teacher, "run_in_threadpool", spy):
         put_one(client, world, "2 3\n", "6")
-    assert "_save_tests" in seen
+    # the reference's verdicts are stored and the set is read back there too: on
+    # the event loop only the sandbox call is left
+    assert seen == ["_save_tests", "_store_answers", "_tests_out"]
+
+
+def test_put_tests_reads_the_tests_no_more_than_needed(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    """A killer is up to ~4 MB. One read for the old set, one after the check to
+    see nothing changed meanwhile, one for the answer: the check takes what it
+    needs from the rows just written, not from a read of them."""
+    from sqlalchemy import event
+
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    old = [{"id": t.id, "label": t.label, "kind": t.kind} for t in world.task.tests]
+    new = {"label": "мой", "kind": "custom", "input": "2 3\n", "expected": "6"}
+    session.expire_all()  # the app reads the task as a request of its own does
+    reads: list[str] = []
+
+    def count(conn: Any, cursor: Any, sql: str, *args: Any) -> None:
+        if sql.lstrip().upper().startswith("SELECT") and "FROM test_cases" in sql:
+            reads.append(sql)
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        r = client.put(url_of_tests(world), json=[*old, new])
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert r.status_code == 200
+    assert r.json()[-1]["invalid_reason"] == "ответ не совпадает с эталоном"
+    assert len(reads) == 3
+
+
+def test_batch_finished_during_the_check_is_rerun(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    """The save drops the runs; a batch that ran and finished while the reference
+    was checking judged by the answers before the check: its runs go too."""
+
+    class BatchMeanwhile(SumSandbox):
+        async def run_many(
+            self, lang: str, source: str, stdins: list[str], limits: Any
+        ) -> list[RunResult]:
+            task = session.get(Task, world.task.id)
+            sub = session.get(Submission, world.sub.id)
+            assert task is not None and sub is not None
+            session.add_all(
+                TestRun(submission_id=sub.id, test_id=t.id, verdict="OK")
+                for t in task.tests
+            )
+            sub.status = "judged"
+            session.commit()
+            return await super().run_many(lang, source, stdins, limits)
+
+    fakes.sandbox = BatchMeanwhile()
+    login(client, world.teacher)
+    test = put_one(client, world, "2 3\n", "6")
+
+    assert test["invalid_reason"] == "ответ не совпадает с эталоном"
+    session.expire_all()
+    sub = session.get(Submission, world.sub.id)
+    assert sub is not None
+    assert (sub.status, sub.runs) == ("uploaded", [])
 
 
 def test_put_tests_invalidates_runs_once(

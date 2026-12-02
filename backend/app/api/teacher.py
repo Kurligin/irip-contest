@@ -5,6 +5,7 @@ course only, everyone else gets 403."""
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from typing import Annotated, Any, Literal
@@ -203,11 +204,15 @@ def _no_running_batch(session: Session, practice_id: int) -> None:
         raise HTTPException(409, "Идёт проверка, попробуйте после её окончания")
 
 
-def _fingerprint(task: Task, reference: bool = True) -> tuple[Any, ...]:
-    """What the awaited result depends on."""
-    tests = [(t.id, t.kind, t.input, t.expected) for t in task.tests]
+def _fingerprint(
+    task: Task, reference: bool = True, tests: list[TestCase] | None = None
+) -> tuple[Any, ...]:
+    """What the awaited result depends on; `tests`: the task's set in position
+    order when it is at hand, not read again."""
+    tests = task.tests if tests is None else tests
+    rows = [(t.id, t.kind, t.input, t.expected) for t in tests]
     ref = (task.reference_lang, task.reference_source) if reference else ()
-    return (*ref, task.time_limit_ms, task.memory_mb, task.examples, tests)
+    return (*ref, task.time_limit_ms, task.memory_mb, task.examples, rows)
 
 
 def _reread(
@@ -462,17 +467,30 @@ async def put_tests(
 ) -> list[TestPreview]:
     """Replace the whole set. The expected given here is kept as the teacher wrote
     it; a new or changed one is checked by the reference, when the task has one."""
-    # a killer is up to ~4 MB: the write goes to a worker thread, so the event loop
-    # (and student submissions) are not held up while it runs
-    to_check = await run_in_threadpool(_save_tests, session, task, body)
-    if to_check:
-        await _check_own_answers(session, sandbox, task.id, to_check)
-    return _tests_out(session, task)
+    # a killer is up to ~4 MB: reading and writing tests goes to a worker thread,
+    # so the event loop (and student submissions) are not held up while it runs;
+    # only the sandbox call stays on it
+    pending = await run_in_threadpool(_save_tests, session, task, body)
+    if pending is not None:
+        await _check_own_answers(session, sandbox, task.id, pending)
+    return await run_in_threadpool(_tests_out, session, task)
 
 
-def _save_tests(session: Session, task: Task, body: list[TestIn]) -> list[int]:
-    """The write of put_tests; ids of the saved tests whose answers wait for the
-    reference."""
+@dataclass
+class _Pending:
+    """Saved tests whose answers wait for the reference, with what the check needs:
+    taken from the rows just written, not read back."""
+
+    ids: list[int]
+    copies: list[TestCase]
+    task: Task  # detached
+    examples_pass: bool
+    fingerprint: tuple[Any, ...]
+
+
+def _save_tests(session: Session, task: Task, body: list[TestIn]) -> _Pending | None:
+    """The write of put_tests; the saved tests whose answers wait for the reference,
+    None when there are none."""
     _no_running_batch(session, task.practice_id)
     old = {t.id: t for t in task.tests}
     rows, to_check = [], []
@@ -511,41 +529,62 @@ def _save_tests(session: Session, task: Task, body: list[TestIn]) -> list[int]:
     invalidate_task_runs(session, task.id)
     session.execute(delete(TestCase).where(TestCase.task_id == task.id))
     session.add_all(rows)
+    session.flush()  # the ids, for the check
+    pending = None
+    if to_check:
+        # known from the saved examples: running them again costs a compile per input
+        examples = [r for r in rows if r.kind == "example"]
+        pending = _Pending(
+            ids=[r.id for r in to_check],
+            copies=[_test_copy(r) for r in to_check],
+            task=_detached(task),
+            examples_pass=bool(examples) and all(r.valid for r in examples),
+            fingerprint=_fingerprint(task, tests=rows),
+        )
     session.commit()
-    return [r.id for r in to_check]
+    # the app's sessions keep objects after commit: the list loaded above is stale
+    session.expire(task, ["tests"])
+    return pending
 
 
 async def _check_own_answers(
-    session: Session, sandbox: Sandbox, task_id: int, ids: list[int]
+    session: Session, sandbox: Sandbox, task_id: int, pending: _Pending
 ) -> None:
-    """Saved tests, ids given: mark what the reference says of their answers.
+    """Saved tests: mark what the reference says of their answers.
 
     The tests are saved already: a sandbox failure leaves them unchecked (the next
-    save tries again), a change or a run started meanwhile leaves them as they are."""
-    task = session.get(Task, task_id)
-    assert task is not None
-    # the app's sessions keep objects after commit: drop the list loaded before
-    session.expire(task, ["tests"])
-    before, copy = _fingerprint(task), _detached(task)
-    by_id = {t.id: t for t in task.tests}
-    copies = [_test_copy(by_id[i]) for i in ids]
-    # known from the saved examples: running them again costs a compile per input
-    examples = [t for t in task.tests if t.kind == "example"]
-    examples_pass = bool(examples) and all(t.valid for t in examples)
-    session.commit()  # the connection goes back to the pool while the sandbox works
+    save tries again), a change or a run started meanwhile leaves them as they are.
+    The session holds no connection while the sandbox works: the save committed."""
     try:
-        await check_answers(sandbox, copy, copies, examples_pass)
+        await check_answers(
+            sandbox, pending.task, pending.copies, pending.examples_pass
+        )
     except SandboxUnavailable:
         log.warning("reference check of task %s: sandbox unavailable", task_id)
         return
+    await run_in_threadpool(_store_answers, session, task_id, pending)
+
+
+def _store_answers(session: Session, task_id: int, pending: _Pending) -> None:
+    """The reference's verdicts onto the saved tests, unless they changed or a run
+    is going."""
     try:
-        task = _reread(session, task_id, before)
+        task = _reread(session, task_id, pending.fingerprint)
     except HTTPException:
         return
     by_id = {t.id: t for t in task.tests}
-    for test_id, checked in zip(ids, copies, strict=True):
+    for test_id, checked in zip(pending.ids, pending.copies, strict=True):
         _mark(by_id[test_id], checked)
-    # the runs were dropped on save, and _reread found no run started since
+    # the save dropped the runs: any there now are of a batch that ran and finished
+    # during the check, by the answers before it
+    judged = (
+        select(TestRun.submission_id)
+        .join(Submission)
+        .where(Submission.task_id == task_id)
+        .limit(1)
+    )
+    if session.scalars(judged).first() is not None:
+        invalidate_task_runs(session, task_id)
     session.commit()
 
 
@@ -677,7 +716,7 @@ async def generate_tests(
     session.add_all([*examples, *new])
     session.commit()
     background.add_task(_store_ai_solutions, task.id, llm)
-    return _tests_out(session, task)
+    return await run_in_threadpool(_tests_out, session, task)
 
 
 class ReferenceIn(BaseModel):
