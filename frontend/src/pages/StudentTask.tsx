@@ -1,9 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   ACCEPT,
   deadlineText,
   errorText,
+  examplesPending,
+  getHistory,
   getStudentTask,
   langOfFile,
   num,
@@ -32,6 +34,14 @@ function seconds(ms: number) {
   return `${s.toLocaleString("ru-RU")} ${word}`;
 }
 
+const EXAMPLES_POLL_MS = 1500;
+/** итог примеров цветом: прошли — зелёный, не прошли — красный */
+const EXAMPLES_CLASS: Record<string, string> = {
+  passed: "ok-text",
+  ce: "bad-text",
+  failed: "bad-text",
+};
+
 export function StudentTask() {
   const { id = "", n: nParam = "1" } = useParams();
   const n = Number(nParam);
@@ -53,6 +63,25 @@ export function StudentTask() {
     setJustSent(false);
     setError(null);
   }, [data]);
+
+  // примеры проверяются: перечитываем историю, пока не придёт итог (не дольше 2 мин)
+  const pendingId = examplesPending(history[0]?.examples)
+    ? history[0].id
+    : null;
+  const taskId = data && !("error" in data) ? data.task?.id : undefined;
+  const polls = useRef(0);
+  useEffect(() => {
+    if (pendingId === null || taskId === undefined) return;
+    if (polls.current >= 60) return;
+    const timer = setTimeout(() => {
+      polls.current += 1;
+      getHistory(taskId).then(
+        (h) => setHistory(h.submissions),
+        () => undefined,
+      );
+    }, EXAMPLES_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [pendingId, taskId, history]);
 
   const home = `/practice/${id}`;
   if (!data) return null;
@@ -118,6 +147,11 @@ export function StudentTask() {
                 <b>Решение отправлено</b> {sentWhen(last.created_at)} · ожидает
                 проверки
               </>
+            )}
+            {last.examples && (
+              <div className={EXAMPLES_CLASS[last.examples.state] ?? ""}>
+                {last.examples.text}
+              </div>
             )}
           </div>
         </div>
@@ -217,13 +251,22 @@ export function StudentTask() {
                         </div>
                       </>
                     ) : (
-                      <span
-                        className={
-                          s.status_text === WAITING ? "chip info" : "chip"
-                        }
-                      >
-                        {s.status_text}
-                      </span>
+                      <>
+                        <span
+                          className={
+                            s.status_text === WAITING ? "chip info" : "chip"
+                          }
+                        >
+                          {s.status_text}
+                        </span>
+                        {s.examples && (
+                          <div
+                            className={`small ${EXAMPLES_CLASS[s.examples.state] ?? "muted"}`}
+                          >
+                            {s.examples.text}
+                          </div>
+                        )}
+                      </>
                     )}
                   </td>
                 </tr>

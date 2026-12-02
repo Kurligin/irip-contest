@@ -52,7 +52,19 @@ export type HistoryItem = {
   status_text: string;
   /** только из опубликованного снимка */
   verdicts: string[] | null;
+  /** примеры из условия сразу после сдачи; null — их нет или отправка заменена */
+  examples?: Examples | null;
 };
+
+/** state: queued, running, passed, ce, failed, unavailable */
+export type Examples = { state: string; text: string };
+
+/** пока примеры проверяются, история перечитывается */
+export const examplesPending = (e?: Examples | null) =>
+  e?.state === "queued" || e?.state === "running";
+
+export const getHistory = (taskId: number) =>
+  api.get<History>(`/api/tasks/${taskId}/submissions`);
 
 export type History = { score: number | null; submissions: HistoryItem[] };
 
@@ -62,6 +74,7 @@ type Created = {
   status_text: string;
   lang: string;
   lang_name: string;
+  examples?: Examples | null;
 };
 
 export type Failed = { error: string };

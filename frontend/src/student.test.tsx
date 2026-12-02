@@ -417,3 +417,77 @@ describe("отправка решения (R14)", () => {
     expect(posts).toHaveLength(1);
   });
 });
+
+describe("примеры сразу после сдачи", () => {
+  const item = (id: number, examples: { state: string; text: string }) => ({
+    ...waiting,
+    id,
+    examples,
+  });
+
+  it("у каждой отправки — как прошли примеры", async () => {
+    serve({
+      "GET /api/tasks/42/submissions": json({
+        score: null,
+        submissions: [
+          item(3, {
+            state: "passed",
+            text: "Примеры пройдены, полная проверка — ночью",
+          }),
+          item(2, { state: "failed", text: "Не проходит пример 2" }),
+          item(1, { state: "ce", text: "Не компилируется" }),
+        ],
+      } satisfies History),
+    });
+    renderAt("/practice/7/task/2");
+    const rows = await waitFor(() => {
+      const r = historyRows();
+      expect(r).toHaveLength(4);
+      return r;
+    });
+    expect(rows[1].textContent).toContain(
+      "Примеры пройдены, полная проверка — ночью",
+    );
+    expect(rows[2].textContent).toContain("Не проходит пример 2");
+    expect(rows[3].textContent).toContain("Не компилируется");
+  });
+
+  it("после отправки ждёт итог примеров без перезагрузки", async () => {
+    serve({
+      "POST /api/tasks/42/submissions": json(
+        {
+          id: 101,
+          created_at: "2026-11-27T10:00:00Z",
+          status_text: "Ожидает проверки",
+          lang: "cpp17",
+          lang_name: "C++ 17 (GCC 9.2.0)",
+          examples: { state: "queued", text: "Проверяем примеры…" },
+        },
+        201,
+      ),
+    });
+    renderAt("/practice/7/task/2");
+    await screen.findByText("Задача 2. Максимум");
+    // пока проверка идёт, история перечитывается; вот её итог
+    routes["GET /api/tasks/42/submissions"] = json({
+      score: null,
+      submissions: [
+        item(101, { state: "failed", text: "Не проходит пример 1" }),
+      ],
+    });
+    await userEvent.type(screen.getByLabelText("Код решения"), "int main();");
+    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    expect(
+      (await screen.findAllByText("Проверяем примеры…")).length,
+    ).toBeGreaterThan(0);
+    expect(
+      (
+        await screen.findAllByText(
+          "Не проходит пример 1",
+          {},
+          { timeout: 5000 },
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+});
