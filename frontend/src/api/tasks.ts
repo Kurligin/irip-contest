@@ -51,6 +51,10 @@ export type ApiTest = {
   expected: string;
   valid: boolean;
   invalid_reason: string;
+  /** что вывел эталон, когда он не согласен с ответом преподавателя */
+  reference_output: string | null;
+  /** false — ответ ждёт эталона: песочница была недоступна */
+  ref_checked: boolean;
   /** ввод или ответ обрезаны; полный текст — getTest */
   truncated: boolean;
   input_size: number;
@@ -119,6 +123,12 @@ export const getTest = (testId: number) =>
   );
 export const saveTests = (taskId: number, body: TestBody[]) =>
   api.put<ApiTest[]>(`${T}/tasks/${taskId}/tests`, body);
+/** эталон не согласен с ответом: оставить ответ преподавателя */
+export const keepOwnAnswer = (testId: number) =>
+  api.post<ApiTest>(`${T}/tests/${testId}/keep`);
+/** эталон не согласен с ответом: взять ответ эталона */
+export const takeReferenceAnswer = (testId: number) =>
+  api.post<ApiTest>(`${T}/tests/${testId}/take-reference`);
 export const generateTests = (taskId: number) =>
   api.post<ApiTest[]>(`${T}/tasks/${taskId}/tests/generate`);
 

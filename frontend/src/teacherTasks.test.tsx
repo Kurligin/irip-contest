@@ -48,6 +48,8 @@ const test = (over: Partial<ApiTest>): ApiTest => ({
   expected: "3",
   valid: true,
   invalid_reason: "",
+  reference_output: null,
+  ref_checked: true,
   truncated: false,
   input_size: 4,
   expected_size: 1,
@@ -380,6 +382,92 @@ describe("тесты", () => {
     }[];
     expect(body.map((t) => t.id)).toEqual([1, 2, 3]);
     expect(body.every((t) => t.input === undefined)).toBe(true);
+  });
+});
+
+describe("свой тест и эталон", () => {
+  const wrong = test({
+    id: 4,
+    position: 4,
+    label: "мой",
+    kind: "custom",
+    input: "2 3\n",
+    expected: "6",
+    valid: false,
+    invalid_reason: "ответ не совпадает с эталоном",
+    reference_output: "5\n",
+  });
+
+  beforeEach(() => {
+    routes["GET /api/teacher/tasks/7/tests"] = () => json([...tests, wrong]);
+  });
+
+  it("оба ответа рядом; «Взять ответ эталона» ставит его ответ", async () => {
+    routes["POST /api/teacher/tests/4/take-reference"] = () =>
+      json({
+        ...wrong,
+        expected: "5\n",
+        valid: true,
+        invalid_reason: "",
+        reference_output: null,
+      });
+    renderAt("/teacher/practice/1/tasks/tests");
+    expect(
+      await screen.findByText("✕ ответ не совпадает с эталоном"),
+    ).toBeTruthy();
+    expect(screen.getByText("Ваш ответ")).toBeTruthy();
+    expect(screen.getByText("5", { selector: "pre" })).toBeTruthy();
+    expect(screen.getByText("6", { selector: "pre" })).toBeTruthy();
+    await userEvent.click(screen.getByText("Взять ответ эталона"));
+    await waitFor(() =>
+      expect(screen.queryByText("✕ ответ не совпадает с эталоном")).toBeNull(),
+    );
+    expect(sent("POST", "/api/teacher/tests/4/take-reference")).toHaveLength(1);
+    expect(screen.queryByText("Оставить свой")).toBeNull();
+  });
+
+  it("«Оставить свой» снимает флаг, ответ остаётся", async () => {
+    routes["POST /api/teacher/tests/4/keep"] = () =>
+      json({
+        ...wrong,
+        valid: true,
+        invalid_reason: "",
+        reference_output: null,
+      });
+    renderAt("/teacher/practice/1/tasks/tests");
+    await userEvent.click(await screen.findByText("Оставить свой"));
+    await waitFor(() =>
+      expect(screen.queryByText("✕ ответ не совпадает с эталоном")).toBeNull(),
+    );
+    expect(sent("POST", "/api/teacher/tests/4/keep")).toHaveLength(1);
+    expect(screen.getByText("6", { selector: "pre" })).toBeTruthy();
+  });
+
+  it("правка теста прячет кнопки: выбор — после сохранения", async () => {
+    renderAt("/teacher/practice/1/tasks/tests");
+    await screen.findByText("Оставить свой");
+    await userEvent.click(screen.getAllByText("Изменить")[3]);
+    fireEvent.change(screen.getByLabelText("Ожидаемый вывод"), {
+      target: { value: "5" },
+    });
+    expect(screen.queryByText("Оставить свой")).toBeNull();
+    expect(screen.queryByText("Взять ответ эталона")).toBeNull();
+  });
+
+  it("эталон не проверил ответ — так и сказано", async () => {
+    routes["GET /api/teacher/tasks/7/tests"] = () =>
+      json([
+        ...tests,
+        {
+          ...wrong,
+          valid: true,
+          invalid_reason: "",
+          reference_output: null,
+          ref_checked: false,
+        },
+      ]);
+    renderAt("/teacher/practice/1/tasks/tests");
+    expect(await screen.findByText("не проверено эталоном")).toBeTruthy();
   });
 });
 

@@ -206,6 +206,35 @@ def test_lang_check_rewritten_on_postgres() -> None:
         assert f"'{key}'" in add
 
 
+def test_test_case_columns_added_to_an_old_table() -> None:
+    """A stand made before reference_output/ref_checked gets them on start,
+    old rows count as checked; a second start changes nothing."""
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.models import sync_test_case_columns
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE test_cases (id INTEGER PRIMARY KEY, task_id INTEGER,"
+                " position INTEGER, label VARCHAR, kind VARCHAR(32), input TEXT,"
+                " expected TEXT, valid BOOLEAN, invalid_reason VARCHAR)"
+            )
+        )
+        conn.execute(
+            text("INSERT INTO test_cases VALUES (1, 1, 1, '', 'custom', '', '', 1, '')")
+        )
+        sync_test_case_columns(conn)
+        sync_test_case_columns(conn)
+        columns = {c["name"] for c in inspect(conn).get_columns("test_cases")}
+        row = conn.execute(
+            text("SELECT reference_output, ref_checked FROM test_cases")
+        ).one()
+    assert {"reference_output", "ref_checked"} <= columns
+    assert row.reference_output is None and row.ref_checked == 1
+
+
 def test_lang_check_untouched_on_sqlite(session: Session) -> None:
     from app.models import sync_lang_check
 

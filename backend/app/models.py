@@ -9,6 +9,7 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    inspect,
     text,
 )
 from sqlalchemy.engine import Connection, Dialect
@@ -189,8 +190,27 @@ class TestCase(Base):
     expected: Mapped[str] = mapped_column(Text, default="")
     valid: Mapped[bool] = mapped_column(default=True)
     invalid_reason: Mapped[str] = mapped_column(default="")  # e.g. "эталон: tle"
+    # a teacher's answer the reference disagrees with: what the reference printed
+    reference_output: Mapped[str | None] = mapped_column(Text)
+    # False: the answer is to be checked by the reference, the sandbox was down
+    ref_checked: Mapped[bool] = mapped_column(default=True)
 
     task: Mapped[Task] = relationship(back_populates="tests")
+
+
+# columns added after the stand's tables were made; create_all keeps old tables as is
+_TEST_CASE_COLUMNS = {
+    "reference_output": "TEXT",
+    "ref_checked": "BOOLEAN NOT NULL DEFAULT TRUE",
+}
+
+
+def sync_test_case_columns(conn: Connection) -> None:
+    """Add the new columns of test_cases to an existing table, once."""
+    have = {c["name"] for c in inspect(conn).get_columns("test_cases")}
+    for name, ddl in _TEST_CASE_COLUMNS.items():
+        if name not in have:  # constants, not input
+            conn.execute(text(f"ALTER TABLE test_cases ADD COLUMN {name} {ddl}"))
 
 
 class GroupSettings(Base):

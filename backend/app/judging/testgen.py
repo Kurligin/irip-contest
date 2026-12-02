@@ -220,13 +220,11 @@ async def generate_reference(
     raise ReferenceGenerationError(f"эталон не прошёл примеры: {error}")
 
 
-async def fill_expected(
-    sandbox: Sandbox, task: Task, tests: list[TestCase]
-) -> list[TestCase]:
-    """expected = output of the reference; a test it fails on becomes invalid.
-
-    An example keeps the answer from the statement and is invalid when the
-    reference prints something else."""
+async def _run_reference(
+    sandbox: Sandbox, task: Task, stdins: list[str]
+) -> list[RunResult]:
+    """The saved reference on these inputs, one batch; SandboxUnavailable when the
+    sandbox fails on any of them."""
     if not task.reference_source or not task.reference_lang:
         raise ReferenceGenerationError("у задачи нет эталона")
     # the reference may be slower than the solutions the limit is set for
@@ -236,22 +234,91 @@ async def fill_expected(
         # a C++ reference goes as the task's C++ variant, C++ 20 when it takes that
         pick(task.reference_lang, task.languages) or task.reference_lang,
         task.reference_source,
-        [t.input for t in tests],
+        stdins,
         limits,
     )
     if any(r.status == "internal" for r in results):
         raise SandboxUnavailable("песочница недоступна, повторите позже")
+    return results
+
+
+def _apply_fill(test: TestCase, result: RunResult) -> None:
+    """expected = what the reference printed; an example keeps its statement answer."""
+    test.valid = result.status == "ok"
+    reason = "" if test.valid else f"эталон: {result.status.upper()}"
+    if test.kind == "example":
+        if test.valid and not outputs_match(test.expected, result.stdout):
+            test.valid = False
+            reason = "эталон не совпал с ответом из условия"
+    else:
+        test.expected = result.stdout if test.valid else ""
+    test.invalid_reason = reason
+    # the answer is the reference's now: nothing left to choose between
+    test.reference_output, test.ref_checked = None, True
+
+
+async def fill_expected(
+    sandbox: Sandbox, task: Task, tests: list[TestCase]
+) -> list[TestCase]:
+    """expected = output of the reference; a test it fails on becomes invalid.
+
+    An example keeps the answer from the statement and is invalid when the
+    reference prints something else."""
+    results = await _run_reference(sandbox, task, [t.input for t in tests])
     for test, result in zip(tests, results, strict=True):
-        test.valid = result.status == "ok"
-        reason = "" if test.valid else f"эталон: {result.status.upper()}"
-        if test.kind == "example":
-            if test.valid and not outputs_match(test.expected, result.stdout):
-                test.valid = False
-                reason = "эталон не совпал с ответом из условия"
-        else:
-            test.expected = result.stdout if test.valid else ""
-        test.invalid_reason = reason
+        _apply_fill(test, result)
     return tests
+
+
+# what the teacher is shown next to their answer; GET is cut further for the page
+REFERENCE_OUTPUT_MAX = 64 * 1024
+MISMATCH = "ответ не совпадает с эталоном"
+FORMAT_HINT = " — вход, вероятно, не по формату условия"
+
+
+def _apply_check(test: TestCase, result: RunResult, examples_pass: bool) -> None:
+    """The reference's verdict on a person's answer; the answer stays theirs."""
+    test.ref_checked = True
+    test.reference_output = None
+    if result.status != "ok":
+        test.valid = False
+        test.invalid_reason = f"эталон: {result.status.upper()}"
+        if result.status == "re" and examples_pass:
+            test.invalid_reason += FORMAT_HINT
+    elif outputs_match(test.expected, result.stdout):
+        test.valid, test.invalid_reason = True, ""
+    else:
+        test.valid, test.invalid_reason = False, MISMATCH
+        test.reference_output = result.stdout[:REFERENCE_OUTPUT_MAX]
+
+
+async def check_answers(
+    sandbox: Sandbox, task: Task, tests: list[TestCase], examples_pass: bool = False
+) -> list[TestCase]:
+    """Check answers a person wrote against the reference; expected stays theirs.
+
+    A test the reference disagrees with becomes invalid and keeps what the
+    reference printed, for the teacher to choose. examples_pass: the reference
+    passes the statement examples (known from the saved example tests, not run
+    again); then a crash on a test points at the test's input."""
+    results = await _run_reference(sandbox, task, [t.input for t in tests])
+    for test, result in zip(tests, results, strict=True):
+        _apply_check(test, result, examples_pass)
+    return tests
+
+
+async def refill_and_check(
+    sandbox: Sandbox, task: Task, refill: list[TestCase], own: list[TestCase]
+) -> None:
+    """A new reference in one run: `refill` (generated tests and examples) as
+    fill_expected does, `own` (answers a person wrote) as check_answers does."""
+    results = await _run_reference(sandbox, task, [t.input for t in (*refill, *own)])
+    for test, result in zip(refill, results, strict=False):
+        _apply_fill(test, result)
+    examples = [t for t in refill if t.kind == "example"]
+    examples_pass = bool(examples) and all(t.valid for t in examples)
+    for test, result in zip(own, results[len(refill) :], strict=True):
+        _apply_check(test, result, examples_pass)
 
 
 async def generate_ai_solutions(

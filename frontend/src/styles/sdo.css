@@ -199,6 +199,8 @@ details.test > summary:hover { background: var(--bg-soft); }
 details.test > summary .n::before { content: "▸ "; color: var(--fg-muted); }
 details.test[open] > summary .n::before { content: "▾ "; }
 details.test .io { margin: 0 4px 12px 44px; }
+details.test .io.three { grid-template-columns: 1fr 1fr 1fr; }
+details.test .choice { margin: 0 4px 12px 44px; }
 details.test pre { max-height: 140px; overflow: auto; }
 .group-head { display: flex; gap: 10px; align-items: baseline; margin: 18px 0 4px; font-weight: 700; }
 .ok-text { color: var(--success); }

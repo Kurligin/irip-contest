@@ -7,11 +7,14 @@ import openai
 import pytest
 
 from app.judging.testgen import (
+    REFERENCE_OUTPUT_MAX,
     ReferenceGenerationError,
+    check_answers,
     fill_expected,
     generate_ai_solutions,
     generate_reference,
     generate_test_inputs,
+    refill_and_check,
 )
 from app.llm import LLMUnavailable, OpenAIClient
 from app.models import Task, TestCase
@@ -195,6 +198,135 @@ async def test_fill_expected_raises_when_sandbox_is_down() -> None:
     with pytest.raises(SandboxUnavailable):
         await fill_expected(sandbox, task, tests)
     assert tests[0].expected == "2\n" and tests[0].valid is not False
+
+
+def custom(stdin: str, expected: str) -> TestCase:
+    return TestCase(position=0, kind="custom", input=stdin, expected=expected)
+
+
+@pytest.mark.anyio
+async def test_check_keeps_a_matching_answer() -> None:
+    task = make_task(reference_lang="python", reference_source="ref")
+    sandbox = FakeSandbox({"ref": {"1 2\n": ok("3\n"), "2 2\n": ok("4\n")}})
+    test = custom("2 2\n", "4")
+
+    await check_answers(sandbox, task, [test])
+
+    assert (test.expected, test.valid, test.invalid_reason) == ("4", True, "")
+    assert test.reference_output is None and test.ref_checked
+
+
+@pytest.mark.anyio
+async def test_check_flags_a_wrong_answer_and_keeps_it() -> None:
+    task = make_task(reference_lang="python", reference_source="ref")
+    sandbox = FakeSandbox({"ref": {"1 2\n": ok("3\n"), "2 2\n": ok("4\n")}})
+    test = custom("2 2\n", "5")
+
+    await check_answers(sandbox, task, [test])
+
+    assert test.expected == "5" and test.valid is False
+    assert test.invalid_reason == "ответ не совпадает с эталоном"
+    assert test.reference_output == "4\n" and test.ref_checked
+
+
+@pytest.mark.anyio
+async def test_check_reference_out_of_limits() -> None:
+    task = make_task(reference_lang="python", reference_source="ref")
+    sandbox = FakeSandbox({"ref": {"1 2\n": ok("3\n"), "9 9\n": tle()}})
+    test = custom("9 9\n", "18")
+
+    await check_answers(sandbox, task, [test])
+
+    assert test.valid is False and test.invalid_reason == "эталон: TLE"
+    assert test.expected == "18" and test.reference_output is None
+
+
+@pytest.mark.anyio
+async def test_check_raises_when_sandbox_is_down() -> None:
+    task = make_task(reference_lang="python", reference_source="ref")
+    down = RunResult("internal", "", "", "", None, None, 0)
+    sandbox = FakeSandbox({"ref": {"1 2\n": ok("3\n"), "2 2\n": down}})
+    test = custom("2 2\n", "5")
+
+    with pytest.raises(SandboxUnavailable):
+        await check_answers(sandbox, task, [test])
+    assert test.valid is not False and test.reference_output is None
+
+
+@pytest.mark.anyio
+async def test_check_hints_at_input_format() -> None:
+    """The reference fails on the test but passes the examples: the input, not the
+    reference, is likely wrong. Whether the examples pass is known without a run."""
+    task = make_task(reference_lang="python", reference_source="ref")
+    crash = RunResult("re", "", "ValueError", "", 10, 1000, 20)
+    sandbox = FakeSandbox({"ref": {"1,2\n": crash}})
+    test = custom("1,2\n", "3")
+
+    await check_answers(sandbox, task, [test], examples_pass=True)
+
+    assert test.invalid_reason == "эталон: RE — вход, вероятно, не по формату условия"
+    assert [c[2] for c in sandbox.calls] == [["1,2\n"]]  # the examples do not run
+
+
+@pytest.mark.anyio
+async def test_check_no_format_hint_when_examples_fail_too() -> None:
+    task = make_task(reference_lang="python", reference_source="ref")
+    crash = RunResult("re", "", "ValueError", "", 10, 1000, 20)
+    sandbox = FakeSandbox({"ref": {"1,2\n": crash}})
+    test = custom("1,2\n", "3")
+
+    await check_answers(sandbox, task, [test], examples_pass=False)
+
+    assert test.invalid_reason == "эталон: RE"
+
+
+@pytest.mark.anyio
+async def test_refill_and_check_in_one_batch() -> None:
+    """Saving a reference: generated tests and examples get its answers, custom tests
+    are checked against it, all in one run; the hint follows the refilled examples."""
+    task = make_task(reference_lang="python", reference_source="ref")
+    crash = RunResult("re", "", "ValueError", "", 10, 1000, 20)
+    sandbox = FakeSandbox(
+        {"ref": {"1 2\n": ok("3\n"), "5 5\n": ok("10\n"), "1,2\n": crash}}
+    )
+    example = TestCase(position=1, kind="example", input="1 2\n", expected="3\n")
+    gen = TestCase(position=2, kind="easy", input="5 5\n", expected="9\n")
+    gen.reference_output = "stale\n"
+    own = custom("1,2\n", "3")
+
+    await refill_and_check(sandbox, task, [example, gen], [own])
+
+    assert [c[2] for c in sandbox.calls] == [["1 2\n", "5 5\n", "1,2\n"]]
+    assert (gen.expected, gen.valid, gen.reference_output) == ("10\n", True, None)
+    assert example.valid and own.expected == "3"
+    assert own.invalid_reason == "эталон: RE — вход, вероятно, не по формату условия"
+
+
+@pytest.mark.anyio
+async def test_check_cuts_a_long_reference_answer() -> None:
+    task = make_task(reference_lang="python", reference_source="ref")
+    long = "7" * (REFERENCE_OUTPUT_MAX + 10)
+    sandbox = FakeSandbox({"ref": {"1 2\n": ok("3\n"), "big\n": ok(long)}})
+    test = custom("big\n", "8")
+
+    await check_answers(sandbox, task, [test])
+
+    assert test.reference_output == long[:REFERENCE_OUTPUT_MAX]
+
+
+@pytest.mark.anyio
+async def test_check_runs_like_fill_expected() -> None:
+    """Same variant and limits as the expected of generated tests: one batch."""
+    task = make_task(
+        reference_lang="cpp", reference_source="ref", languages=["python", "cpp20"]
+    )
+    sandbox = FakeSandbox({"ref": {"1 2\n": ok("3\n"), "2 2\n": ok("4\n")}})
+
+    await check_answers(sandbox, task, [custom("2 2\n", "4")])
+
+    [(lang, _, stdins, limits)] = sandbox.calls
+    assert lang == "cpp20" and limits == Limits(4500, 128)
+    assert stdins == ["2 2\n"]  # the examples are not run again
 
 
 @pytest.mark.anyio

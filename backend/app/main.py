@@ -20,6 +20,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     Base.metadata.create_all(engine)
     with engine.begin() as conn:
         models.sync_lang_check(conn)
+        models.sync_test_case_columns(conn)
     if get_settings().lti_private_key_path:
         keys.tool_key()  # create the tool key on first start, not on first launch
     yield
