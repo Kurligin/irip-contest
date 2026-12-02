@@ -10,6 +10,10 @@ x-logging: &default-logging
     options:
       max-size: 100M
 
+# Users of the Jobe image = runs it does at once; the app sizes its parallel runs by it.
+# As many as the stand's cores.
+x-jobe-users: &jobe-users ${JOBE_USERS:-4}
+
 services:
   judge0-server:
     image: judge0/judge0:1.13.1
@@ -53,18 +57,61 @@ services:
     restart: unless-stopped
 
   # The sandbox: Jobe, the engine of the CodeRunner plugin, with our language versions
-  # (sandbox/jobe/Dockerfile). Jobe has no auth and does not cut the network itself (see
-  # "Securing the site" in its README), so it sits only on the internal network `sandbox`:
-  # no published port, and student programs reach nothing outside it, the internet included;
-  # only app and worker reach Jobe, at http://jobe. Inside, each run is limited by Jobe
-  # (CPU time, memory, processes, file size); the limits below cap the whole container.
+  # (sandbox/jobe/Dockerfile). It sits only on the internal network `sandbox`: no published
+  # port, only app and worker reach it, at http://jobe. Jobe itself neither cuts the network
+  # nor checks callers, so its entrypoint does both: student programs (group jobe) get every
+  # socket refused, loopback included (iptables, hence NET_ADMIN), and runs need the API key
+  # the entrypoint makes in the volume jobe-key, which app and worker read.
+  # Each run is limited by Jobe (CPU time, address space, processes, file size); the limits
+  # below cap the container, sized for JOBE_USERS = 4 (change them with it):
+  # - memory: 4 compilations at their address space cap (Jobe's 500 MB for C/C++, GoTask
+  #   1000 MB of which the Go compiler uses a fraction) or 4 runs of at most 256 MB (jobe.py,
+  #   MAX_MEMORY_MB; measured peaks: 4 compilations of <bits/stdc++.h> -std=gnu++23 1168 MiB,
+  #   4 Java runs of 240 MB 1078 MiB) + the tmpfs below when full (336 MB) + Apache;
+  #   memswap_limit = mem_limit: no swap;
+  # - processes: 4 runs of at most 65 (Go and Java, JAVA_NUMPROCS in the Dockerfile) +
+  #   Apache's workers, with room to spare;
+  # - System V shared memory: 64 MB in all (shmall, in 4 KB pages), as much as /dev/shm
+  #   (POSIX, shm_size): detached segments outlive their program until jobe-ipc-clean,
+  #   so without this cap one run could pile them up past the container's memory.
+  #   Not shm_rmid_forced: Jobe's own segment (its table of busy users) is attached only
+  #   while in use, and would be removed under it. At most 64 segments, 64 semaphore sets
+  #   and 64 message queues in the container (Jobe itself takes one segment and one set):
+  #   tens of thousands of them made the cleaning after a run take a minute.
+  # The root is read-only; what Jobe and students may write is tmpfs, emptied of a run's
+  # files when it ends (Jobe.php, clean_up_path; System V IPC by jobe-ipc-clean), so nothing
+  # passes from run to run and nothing reaches the host's disk.
   jobe:
-    build: sandbox/jobe
+    build:
+      context: sandbox/jobe
+      args:
+        JOBE_USERS: *jobe-users
     image: irip-jobe:latest
     networks: [sandbox]
-    mem_limit: 2g
-    pids_limit: 1024
+    mem_limit: 2560m
+    memswap_limit: 2560m
+    pids_limit: 1280
+    cap_add: [NET_ADMIN]
     cap_drop: [NET_RAW, MKNOD]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /var/tmp:size=32m,mode=1777
+      - /var/crash:size=8m,mode=1777
+      - /run:size=16m,mode=0755
+      - /run/lock:size=8m,mode=1777
+      - /home/jobe/runs:size=128m,exec
+      - /var/www/html/jobe/writable/cache:size=8m,uid=33,gid=33,mode=0770
+      - /var/www/html/jobe/writable/logs:size=8m,uid=33,gid=33,mode=0770
+    shm_size: 64m
+    sysctls:
+      kernel.shmmax: 67108864
+      kernel.shmall: 16384
+      kernel.shmmni: 64
+      kernel.msgmni: 64
+      kernel.sem: "250 32000 32 64"
+    volumes:
+      - jobe-key:/etc/jobe/key
     <<: *default-logging
     restart: unless-stopped
 
@@ -125,8 +172,10 @@ services:
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
       JUDGE0_URL: ${JUDGE0_URL:-}
       JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
-      SANDBOX: ${SANDBOX:-judge0}  # jobe - after the security review fixes
+      SANDBOX: ${SANDBOX:-jobe}
       JOBE_URL: ${JOBE_URL:-http://jobe}
+      JOBE_API_KEY_FILE: /run/jobe-key/api_key
+      JOBE_USERS: *jobe-users
       LLM_BASE_URL: ${LLM_BASE_URL:-https://openrouter.ai/api/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-openai/gpt-5-mini}
@@ -145,8 +194,16 @@ services:
       - "8000:8000"
     volumes:
       - app-keys:/data
+      - jobe-key:/run/jobe-key:ro
     networks: [default, sandbox]
-    depends_on: [app-db]
+    # Jobe healthy: Apache answers and the API key is in jobe-key (sandbox/jobe/Dockerfile);
+    # not required: with SANDBOX=judge0 the stand starts without it
+    depends_on:
+      app-db:
+        condition: service_started
+      jobe:
+        condition: service_healthy
+        required: false
     <<: *default-logging
     restart: unless-stopped
 
@@ -155,8 +212,17 @@ services:
     image: irip-contest:latest
     command: ["python", "-m", "app.queue"]
     environment: *app-env
+    volumes:
+      - jobe-key:/run/jobe-key:ro
     networks: [default, sandbox]
-    depends_on: [app-db, app]
+    depends_on:
+      app-db:
+        condition: service_started
+      app:
+        condition: service_started
+      jobe:
+        condition: service_healthy
+        required: false
     <<: *default-logging
     restart: unless-stopped
 
@@ -167,6 +233,7 @@ networks:
 volumes:
   app-db:
   app-keys:
+  jobe-key:
   judge0-data:
   moodle-db:
   moodledata:

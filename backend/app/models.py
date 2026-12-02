@@ -6,11 +6,13 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Text,
     TypeDecorator,
     UniqueConstraint,
     inspect,
     text,
+    update,
 )
 from sqlalchemy.engine import Connection, Dialect
 from sqlalchemy.ext.mutable import MutableDict, MutableList
@@ -144,6 +146,12 @@ class Practice(Base):
     tasks: Mapped[list["Task"]] = relationship(
         back_populates="practice", order_by="Task.position"
     )
+    # what students, runs, the report and grades see: drafts are left out
+    live_tasks: Mapped[list["Task"]] = relationship(
+        primaryjoin="and_(Task.practice_id == Practice.id, Task.draft.is_(False))",
+        order_by="Task.position",
+        viewonly=True,
+    )
 
 
 class Task(Base):
@@ -168,6 +176,9 @@ class Task(Base):
     )
     reference_source: Mapped[str | None] = mapped_column(Text)
     rules: Mapped[dict[str, Any]] = mapped_column(JSONDict, default=_default_rules)
+    # generated from course materials and not yet published by the teacher
+    draft: Mapped[bool] = mapped_column(default=False)
+    draft_note: Mapped[str] = mapped_column(Text, default="")
 
     practice: Mapped[Practice] = relationship(back_populates="tasks")
     tests: Mapped[list["TestCase"]] = relationship(
@@ -391,3 +402,88 @@ class AiSolution(Base):
     task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
     lang: Mapped[str] = mapped_column(_choice("ai_solution_lang", *LANGS))
     source: Mapped[str] = mapped_column(Text)
+
+
+class Material(Base):
+    """Text of a course material: a Moodle file or page (cache) or a teacher's upload.
+
+    Only the text is kept, never the file. A Moodle item is found by its key
+    (`<cmid>:<filepath><filename>` or `<cmid>`) and re-read when timemodified moves.
+    """
+
+    __tablename__ = "materials"
+    __table_args__ = (UniqueConstraint("course_id", "source", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id"))
+    # set for uploads: own materials belong to the practice they were added to
+    practice_id: Mapped[int | None] = mapped_column(ForeignKey("practices.id"))
+    source: Mapped[str] = mapped_column(_choice("material_source", "moodle", "upload"))
+    key: Mapped[str] = mapped_column(Text, default="")
+    timemodified: Mapped[int] = mapped_column(default=0)
+    name: Mapped[str] = mapped_column(Text, default="")
+    path: Mapped[str] = mapped_column(Text, default="")  # "Раздел / Папка"
+    text: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class GenerationJob(Base):
+    """A background run of task generation from materials, polled by the teacher."""
+
+    __tablename__ = "generation_jobs"
+    # one run per practice at a time: two clicks at once get the second a 409
+    __table_args__ = (
+        Index(
+            "generation_jobs_one_running",
+            "practice_id",
+            unique=True,
+            sqlite_where=text("status = 'running'"),
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    practice_id: Mapped[int] = mapped_column(ForeignKey("practices.id"))
+    status: Mapped[str] = mapped_column(
+        _choice("generation_status", "running", "done", "failed"), default="running"
+    )
+    stage: Mapped[str] = mapped_column(
+        Text, default=""
+    )  # "Пишу условие задачи 1 из 2…"
+    task_ids: Mapped[list[int]] = mapped_column(JSONList, default=list)
+    skipped: Mapped[list[str]] = mapped_column(JSONList, default=list)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+def sync_draft_columns(conn: Connection) -> None:
+    """Add tasks.draft and tasks.draft_note to a table created before them.
+
+    create_all never alters an existing table; both columns have defaults, so
+    old rows become published tasks."""
+    have = {c["name"] for c in inspect(conn).get_columns("tasks")}
+    if "draft" not in have:
+        conn.execute(
+            text("ALTER TABLE tasks ADD COLUMN draft BOOLEAN NOT NULL DEFAULT false")
+        )
+    if "draft_note" not in have:
+        conn.execute(
+            text("ALTER TABLE tasks ADD COLUMN draft_note TEXT NOT NULL DEFAULT ''")
+        )
+
+
+def sync_generation_jobs(conn: Connection) -> None:
+    """On app start: runs left `running` were cut by the restart (they live in the
+    app process), so they are failed; then the one-running index of an old table."""
+    conn.execute(
+        update(GenerationJob)
+        .where(GenerationJob.status == "running")
+        .values(
+            status="failed",
+            error="Прервано перезапуском, запустите ещё раз",
+            finished_at=datetime.now(UTC),
+        )
+    )
+    for index in GenerationJob.__table__.indexes:
+        index.create(conn, checkfirst=True)

@@ -318,3 +318,40 @@ ul.plain li:first-child { border-top: 0; }
 /* Работа → «Все тесты»: имя теста раскрывает ввод, ответ и вывод */
 button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
 .test-detail pre { max-height: 140px; overflow: auto; margin: 2px 0 8px; padding: 6px 8px; background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--radius); font-family: var(--font-mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
+
+/* Задачи по материалам курса: меню «+», черновики в полосе, окно с деревом, статус генерации */
+.add-menu { position: relative; display: inline-flex; }
+.add-menu-list { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 260px; padding: 4px 0;
+  background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); }
+.add-menu-list button { display: block; width: 100%; padding: 8px 14px; border: 0; background: none; font: inherit;
+  color: var(--fg); text-align: left; cursor: pointer; }
+.add-menu-list button:hover { background: var(--bg-soft); }
+.task-strip a.draft { color: var(--fg-muted); border-style: dashed; line-height: 1.1; }
+.task-strip a.draft.active { color: var(--bg); }
+.task-strip a.draft small { font-size: 11px; }
+.gen-status { margin: -8px 0 14px; }
+.gen-status ul { margin: 4px 0 0; padding-left: 20px; }
+.draft-bar { margin-bottom: 14px; }
+.btn:disabled { opacity: 0.6; cursor: default; }
+
+.modal-back { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 12px;
+  background: rgba(0, 0, 0, 0.35); }
+.modal { display: flex; flex-direction: column; width: min(880px, 100%); max-height: 100%; padding: 16px 20px;
+  background: var(--bg); border-radius: var(--radius); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2); }
+.modal h2 { margin-bottom: 12px; }
+.mt-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 300px; grid-template-rows: minmax(0, 1fr); gap: 20px; }
+.mt-col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.mt-head { font-weight: 600; margin-bottom: 4px; }
+.mt-tree { flex: 1; min-height: 140px; overflow: auto; padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); }
+.mt-tree p { margin: 4px 8px; }
+.mt-tree ul { list-style: none; margin: 0; padding: 0; }
+.mt-row { display: flex; align-items: center; padding: 2px 4px; }
+.mt-row.off { color: var(--fg-muted); }
+.mt-row label { display: flex; align-items: center; flex: 1; min-width: 0; cursor: pointer; }
+.mt-row label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mt-fold { flex: none; width: 22px; padding: 0; border: 0; background: none; font: inherit; color: var(--fg-muted); cursor: pointer; }
+.mt-del { flex: none; border: 0; background: none; font: inherit; color: var(--fg-muted); cursor: pointer; }
+.mt-del:hover { color: var(--danger); }
+.mt-upload { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.mt-actions { margin-top: 12px; }
+@media (max-width: 720px) { .mt-body { grid-template-columns: 1fr; grid-template-rows: auto; overflow: auto; } }

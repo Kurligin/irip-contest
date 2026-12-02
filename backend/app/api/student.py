@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from app.api.deps import current_user
+from app.api.languages import sandbox_dep
 from app.db import get_session
 from app.judging.examples import enqueue
 from app.judging.grade import pick_counted, primary_group_id
@@ -26,6 +27,7 @@ from app.models import (
     Task,
     User,
 )
+from app.sandbox.base import Sandbox
 from app.sandbox.langs import (
     ALIASES,
     VARIANTS,
@@ -234,7 +236,10 @@ def _open_task(user: User, task_id: int, session: Session) -> tuple[Task, Group 
     task = session.get(Task, task_id)
     if task is None:
         raise HTTPException(404, "Задача не найдена")
-    _, group = _open_practice(user, task.practice_id, session)
+    practice, group = _open_practice(user, task.practice_id, session)
+    # a draft exists for its course teachers only
+    if task.draft and not session.get(CourseTeacher, (user.id, practice.course_id)):
+        raise HTTPException(404, "Задача не найдена")
     return task, group
 
 
@@ -254,7 +259,7 @@ def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> Practi
         session.scalars(
             select(Submission.task_id).where(
                 Submission.user_id == user.id,
-                Submission.task_id.in_([t.id for t in practice.tasks]),
+                Submission.task_id.in_([t.id for t in practice.live_tasks]),
             )
         )
     )
@@ -271,7 +276,7 @@ def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> Practi
             submitted=t.id in submitted,
             score=scores.get(str(t.id)),
         )
-        for t in practice.tasks
+        for t in practice.live_tasks
     ]
     return PracticeOut(
         id=practice.id,
@@ -322,6 +327,7 @@ def submit(
     user: UserDep,  # before upload: anonymous bodies are not read
     upload: Annotated[Upload, Depends(read_upload)],
     session: SessionDep,
+    sandbox: Annotated[Sandbox, Depends(sandbox_dep)],
 ) -> Created:
     task, group = _open_task(user, task_id, session)
     allowed = ", ".join(VARIANTS[key].name for key in canonical(task.languages))
@@ -332,6 +338,15 @@ def submit(
     lang = pick(upload.lang, task.languages)
     if lang is None:
         raise HTTPException(422, f"Этот язык не принимается в задаче. Можно: {allowed}")
+    runs = sandbox.languages()
+    if lang not in runs:
+        # a task saved for another sandbox (Judge0's Rust under Jobe)
+        left = [VARIANTS[key].name for key in canonical(task.languages) if key in runs]
+        raise HTTPException(
+            422,
+            f"{VARIANTS[lang].name} сейчас не проверяется: песочница его не запускает."
+            f" Можно: {', '.join(left) or 'ничего, сообщите преподавателю'}",
+        )
     if not upload.source.strip():
         raise HTTPException(422, "Решение пустое")
     settings = (

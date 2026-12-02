@@ -23,6 +23,7 @@ from app.models import (
     GroupSettings,
     Practice,
     Submission,
+    sync_draft_columns,
 )
 from app.sandbox import get_sandbox
 from app.sandbox.base import Sandbox
@@ -120,7 +121,7 @@ async def process_batch(
     counted: dict[tuple[int, int], Submission] = {}
     to_judge: list[Submission] = []
     for user_id in user_ids:
-        for task in practice.tasks:
+        for task in practice.live_tasks:
             subs = list(
                 session.scalars(
                     select(Submission).where(
@@ -189,7 +190,7 @@ async def process_batch(
             continue
         old = grade.task_scores or {}
         task_scores = {}
-        for task in practice.tasks:
+        for task in practice.live_tasks:
             sub = counted.get((user_id, task.id))
             if sub is None:
                 continue
@@ -216,7 +217,7 @@ def _outcomes(
 ) -> list[TaskOutcome]:
     """What the draft comment says about each task of the student."""
     outcomes = []
-    for number, task in enumerate(practice.tasks, 1):
+    for number, task in enumerate(practice.live_tasks, 1):
         sub = counted.get((user_id, task.id))
         if sub is None:
             outcomes.append(TaskOutcome(number, False, 0, 0, False, []))
@@ -277,6 +278,13 @@ async def run_once(
     return True
 
 
+def on_start(session: Session) -> None:
+    """The worker may start before the app: columns the app adds on its start
+    are added here too, or every query of tasks fails on an old table."""
+    sync_draft_columns(session.connection())
+    requeue_interrupted(session)
+
+
 def requeue_interrupted(session: Session) -> None:
     """Runs left `running` by a killed worker go back to the queue; their
     results were rolled back and judged submissions are skipped on rerun."""
@@ -287,7 +295,7 @@ def requeue_interrupted(session: Session) -> None:
 
 
 async def _loop() -> None:
-    sandbox = get_sandbox(get_settings())
+    sandbox = get_sandbox(get_settings(), worker=True)
     # rules, similar works and AI signs for the report, after judging
     analyze = Analyzer()
     requeued = False
@@ -295,7 +303,7 @@ async def _loop() -> None:
         try:
             with SessionLocal() as session:
                 if not requeued:
-                    requeue_interrupted(session)
+                    on_start(session)
                     requeued = True
                 busy = await run_once(session, sandbox, analyze)
         except Exception:
@@ -338,6 +346,8 @@ async def _main() -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    # request URLs at INFO would put the Moodle token in the log
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     asyncio.run(_main())
 
 

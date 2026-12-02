@@ -15,7 +15,7 @@ from app.judging.compare import outputs_match
 from app.llm import LLMClient
 from app.models import LANGS, AiSolution, Task, TestCase
 from app.sandbox.base import Limits, RunResult, Sandbox, SandboxUnavailable
-from app.sandbox.judge0 import MAX_CPU_S, MAX_FILE_KB
+from app.sandbox.judge0 import MAX_FILE_KB
 from app.sandbox.langs import pick
 
 log = logging.getLogger("app.judging.testgen")
@@ -229,7 +229,7 @@ async def _run_reference(
         raise ReferenceGenerationError("у задачи нет эталона")
     # the reference may be slower than the solutions the limit is set for
     # (Python against a C++ limit): give it 3x, within the sandbox maximum
-    limits = Limits(min(task.time_limit_ms * 3, MAX_CPU_S * 1000), task.memory_mb)
+    limits = Limits(min(task.time_limit_ms * 3, sandbox.max_time_ms), task.memory_mb)
     results = await sandbox.run_many(
         # a C++ reference goes as the task's C++ variant, C++ 20 when it takes that
         pick(task.reference_lang, task.languages) or task.reference_lang,

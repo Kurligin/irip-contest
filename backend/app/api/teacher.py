@@ -262,6 +262,8 @@ class TaskOut(BaseModel):
     reference_lang: str | None
     reference_source: str | None
     rules: dict[str, Any]
+    draft: bool = False
+    draft_note: str = ""
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -295,6 +297,22 @@ def _practice_out(practice: Practice) -> PracticeOut:
     )
 
 
+def _check_sandbox(body: TaskIn, sandbox: Sandbox) -> None:
+    """What the task asks for, the current sandbox must run."""
+    # canonical: the default ["cpp", "python"] is not validated into variants
+    missing = [k for k in canonical(body.languages) if k not in sandbox.languages()]
+    if missing:
+        names = ", ".join(display_name(k) for k in missing)
+        raise HTTPException(422, f"Песочница не запускает: {names}")
+    if body.memory_mb > sandbox.max_memory_mb:
+        raise HTTPException(
+            422, f"Память — не больше {sandbox.max_memory_mb} МБ: это предел песочницы"
+        )
+    if body.time_limit_ms > sandbox.max_time_ms:
+        seconds = f"{sandbox.max_time_ms / 1000:g}"
+        raise HTTPException(422, f"Время — не больше {seconds} с: это предел песочницы")
+
+
 def _apply_task(task: Task, body: TaskIn) -> None:
     for key, value in body.model_dump(exclude={"rules"}).items():
         setattr(task, key, value)
@@ -317,7 +335,10 @@ def put_practice(
 
 
 @router.post("/practices/{practice_id}/tasks", status_code=201)
-def create_task(practice: PracticeDep, body: TaskIn, session: SessionDep) -> TaskOut:
+def create_task(
+    practice: PracticeDep, body: TaskIn, sandbox: SandboxDep, session: SessionDep
+) -> TaskOut:
+    _check_sandbox(body, sandbox)
     position = max((t.position for t in practice.tasks), default=0) + 1
     task = Task(practice_id=practice.id, position=position, max_score=body.max_score)
     _apply_task(task, body)
@@ -328,7 +349,10 @@ def create_task(practice: PracticeDep, body: TaskIn, session: SessionDep) -> Tas
 
 
 @router.put("/tasks/{task_id}")
-def put_task(task: TaskDep, body: TaskIn, session: SessionDep) -> TaskOut:
+def put_task(
+    task: TaskDep, body: TaskIn, sandbox: SandboxDep, session: SessionDep
+) -> TaskOut:
+    _check_sandbox(body, sandbox)
     limits_changed = (task.time_limit_ms, task.memory_mb) != (
         body.time_limit_ms,
         body.memory_mb,
@@ -697,6 +721,8 @@ async def put_reference(
 ) -> TaskOut:
     """Save the reference, recompute expected of generated tests, recheck the
     examples with it and check the answers of custom tests (they stay)."""
+    if not any(variant(k).base == body.lang for k in sandbox.languages()):
+        raise HTTPException(422, f"Песочница не запускает: {display_name(body.lang)}")
     _no_running_batch(session, task.practice_id)
     before = _fingerprint(task, reference=False)
     ref = _detached(task)
@@ -967,7 +993,7 @@ def report(
         .where(Membership.group_id == group.id)
         .order_by(User.name, User.id)
     ).all()
-    task_ids = [t.id for t in practice.tasks]
+    task_ids = [t.id for t in practice.live_tasks]
     subs: dict[tuple[int, int], list[Submission]] = {}
     for s in session.scalars(
         select(Submission).where(
@@ -1002,7 +1028,7 @@ def report(
                 grade,
                 deadline,
             )
-            for t in practice.tasks
+            for t in practice.live_tasks
         ]
         rows.append(
             ReportRow(
@@ -1188,10 +1214,10 @@ def put_grade(
         and session.get(CourseStudent, (user_id, practice.course_id)) is None
     ):
         raise HTTPException(404, "Студент не найден")
-    total = sum(t.max_score for t in practice.tasks)
+    total = sum(t.max_score for t in practice.live_tasks)
     if body.final_score is not None and body.final_score > total:
         raise HTTPException(422, f"Балл больше максимума практики ({total:g})")
-    tasks = {t.id: t for t in practice.tasks}
+    tasks = {t.id: t for t in practice.live_tasks}
     for task_id, score in body.task_scores.items():
         if task_id not in tasks:
             raise HTTPException(422, "Задача не из этой практики")
@@ -1238,7 +1264,7 @@ def publish(practice: PracticeDep, group: GroupDep, session: SessionDep) -> Publ
         raise HTTPException(
             409, "Практика не связана с журналом: откройте её из Moodle заново"
         )
-    max_score = sum(t.max_score for t in practice.tasks)
+    max_score = sum(t.max_score for t in practice.live_tasks)
     primary = primary_groups(practice.course_id)
     grades = session.scalars(
         select(Grade)

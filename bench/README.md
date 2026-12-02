@@ -61,8 +61,11 @@ JUDGE0_URL=http://<стенд>:2358 JUDGE0_AUTH_TOKEN=<токен> \
   --out bench/results/single-judge0.csv
 
 # Jobe (локально: docker compose build jobe; в compose у него нет порта наружу, для замера
-# поднимите отдельный контейнер: docker run -d --rm -p 127.0.0.1:4000:80 irip-jobe:latest)
-JOBE_URL=http://127.0.0.1:4000 \
+# поднимите отдельный контейнер; NET_ADMIN нужен, чтобы закрыть сеть программам студентов,
+# ключ API контейнер положит в .jobe-key/api_key):
+#   docker run -d --rm --cap-add NET_ADMIN -p 127.0.0.1:4000:80 \
+#     -v "$PWD/.jobe-key:/etc/jobe/key" irip-jobe:latest
+JOBE_URL=http://127.0.0.1:4000 JOBE_API_KEY_FILE=.jobe-key/api_key \
   uv run --project backend python bench/measure_single.py --sandbox jobe --repeat 20 \
   --out bench/results/single-jobe.csv
 ```

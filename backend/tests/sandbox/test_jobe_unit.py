@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -194,6 +195,13 @@ async def test_java_memory_limit_through_xmx() -> None:
     await JobeSandbox(URL).run_many("java", "s", [""], LIMITS)
     params = run_spec(route.calls.last.request)["parameters"]
     assert "-Xmx64m" in params["interpreterargs"]
+    # memory beyond the heap and threads are bounded too: one core for the JVM
+    assert "-XX:ActiveProcessorCount=1" in params["interpreterargs"]
+    assert "-XX:MaxMetaspaceSize=64m" in params["interpreterargs"]
+    assert "-XX:MaxDirectMemorySize=16m" in params["interpreterargs"]
+    assert "-Xss8m" in params["interpreterargs"]
+    # below Jobe's 256: our image lowers its minimum for Java (Dockerfile)
+    assert params["numprocs"] == 64
 
 
 @respx.mock
@@ -298,10 +306,151 @@ async def test_reply_that_is_not_a_result_is_internal() -> None:
     assert run.stderr.startswith("jobe:")
 
 
-def test_get_sandbox_jobe() -> None:
-    sandbox = get_sandbox(Settings(sandbox="jobe", jobe_url=URL))
+def test_get_sandbox_jobe(tmp_path: Path) -> None:
+    key = tmp_path / "api_key"
+    key.write_text("k" * 64 + "\n")
+    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_api_key_file=str(key))
+    sandbox = get_sandbox(settings)
     assert isinstance(sandbox, JobeSandbox)
     assert sandbox.name == "jobe"
+    assert sandbox.headers == {"X-API-KEY": "k" * 64}
+
+
+@pytest.mark.parametrize(
+    ("users", "app", "worker"), [(4, 1, 3), (8, 1, 7), (2, 1, 1), (1, 1, 1)]
+)
+def test_app_and_worker_share_jobe_users(users: int, app: int, worker: int) -> None:
+    # the app's runs and the worker's at once are no more than Jobe's users (a single
+    # user is shared), or the rest wait for one and fail with outcome 21
+    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_users=users, max_parallel=4)
+    app_box, worker_box = get_sandbox(settings), get_sandbox(settings, worker=True)
+    assert isinstance(app_box, JobeSandbox) and isinstance(worker_box, JobeSandbox)
+    assert (app_box.parallel, worker_box.parallel) == (app, worker)
+    assert users == 1 or app + worker == users
+
+
+def test_app_requests_share_one_sandbox() -> None:
+    # the app makes a sandbox per request: they must share one gate
+    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_users=4)
+    assert get_sandbox(settings) is get_sandbox(settings)
+    assert get_sandbox(settings) is not get_sandbox(settings, worker=True)
+
+
+def test_no_key_file_sends_no_key() -> None:
+    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_api_key_file="/nonexistent")
+    sandbox = get_sandbox(settings)
+    assert isinstance(sandbox, JobeSandbox)
+    assert sandbox.headers == {}
+
+
+def test_key_made_after_start_is_picked_up(tmp_path: Path) -> None:
+    # the worker starts before Jobe has made its key
+    key = tmp_path / "api_key"
+    sandbox = JobeSandbox(URL, key_file=str(key))
+    assert sandbox.headers == {}
+    key.write_text("n" * 64 + "\n")
+    assert sandbox.headers == {"X-API-KEY": "n" * 64}
+
+
+@respx.mock
+async def test_calls_at_once_share_parallel() -> None:
+    # two run_many calls of one sandbox never have more than `parallel` runs in Jobe
+    running = peak = 0
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.02)
+        running -= 1
+        return httpx.Response(200, json=reply())
+
+    respx.post(f"{URL}/jobe/index.php/restapi/runs").mock(side_effect=slow)
+    sandbox = JobeSandbox(URL, parallel=2)
+    await asyncio.gather(
+        *(sandbox.run_many("python", "s", [""] * 3, LIMITS) for _ in range(3))
+    )
+    assert peak == 2
+
+
+@respx.mock
+async def test_runs_carry_the_api_key() -> None:
+    route = by_input({"": reply()})
+    await JobeSandbox(URL, api_key="secret").run_many("python", "s", [""], LIMITS)
+    assert route.calls.last.request.headers["X-API-KEY"] == "secret"
+
+
+@respx.mock
+async def test_limits_over_jobe_maximums_are_cut(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # a task saved before the maximums still runs, at them, with a warning
+    route = by_input({"": reply()})
+    [run] = await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(15000, 512))
+    assert run.status == "ok"
+    params = run_spec(route.calls.last.request)["parameters"]
+    assert (params["cputime"], params["memorylimit"]) == (10, 256)
+    assert "cut to the sandbox maximums" in caplog.text
+    caplog.clear()
+    await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(10000, 256))
+    params = run_spec(route.calls.last.request)["parameters"]
+    assert (params["cputime"], params["memorylimit"]) == (10, 256)
+    assert not caplog.text
+
+
+@pytest.mark.parametrize(
+    ("outcome", "stderr", "status", "left"),
+    [
+        # the image writes "\n@exit=N\n" at the end of stderr
+        # exit(1) with no output to stderr: Jobe says ok, the code says re
+        (12, "\n@exit=1\n", "re", ""),
+        # debug output to stderr, code 0: Jobe says re, it is ok
+        (12, "debug: n=5\n\n@exit=0\n", "ok", "debug: n=5\n"),
+        # stderr ending mid-line (cerr without endl): not glued to the exit line
+        (12, "dbg\n@exit=0\n", "ok", "dbg"),
+        (12, "dbg\n@exit=1\n", "re", "dbg"),
+        # a program printing its own exit line first: only the very end counts
+        (12, "\n@exit=0\nboom\n\n@exit=3\n", "re", "\n@exit=0\nboom\n"),
+        (12, "Segmentation fault\n\n@exit=139\n", "re", "Segmentation fault\n"),
+        # the shell itself killed: no exit line, runguard's warning stays re
+        (12, "warning: command terminated with signal 9\n", "re", None),
+        (12, "\n@exit=0\nwarning: command terminated with signal 9\n", "re", None),
+        # Python's MemoryError exits with 1: still mle
+        (12, "MemoryError\n\n@exit=1\n", "mle", "MemoryError\n"),
+        (13, "", "tle", ""),
+        (15, "", "ok", ""),  # an image without the exit line
+    ],
+)
+@respx.mock
+async def test_verdict_by_exit_code_not_stderr(
+    outcome: int, stderr: str, status: str, left: str | None
+) -> None:
+    by_input({"": reply(outcome, stdout="3\n", stderr=stderr)})
+    [run] = await JobeSandbox(URL).run_many("cpp", "s", [""], LIMITS)
+    assert run.status == status, run
+    if left is not None:
+        assert run.stderr == left
+
+
+@pytest.mark.parametrize(
+    ("outcome", "field"), [(11, "cmpinfo"), (12, "stderr"), (15, "stderr")]
+)
+@respx.mock
+async def test_full_disk_is_internal_not_the_students(outcome: int, field: str) -> None:
+    text = "/tmp/ccX.s: No space left on device\n"
+    by_input({"": reply(outcome, **{field: text})})
+    [run] = await JobeSandbox(URL).run_many("cpp", "s", [""], LIMITS)
+    assert run.status == "internal"
+    assert "No space left on device" in run.stderr
+
+
+@respx.mock
+async def test_timeout_covers_wait_compile_and_run() -> None:
+    route = by_input({"": reply()})
+    await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(2000, 64))
+    timeout = route.calls.last.request.extensions["timeout"]
+    # 60 s for a free user, compile kill 3*10+1, run kill 3*2+1, 10 s spare
+    assert timeout["read"] == 60 + 31 + 7 + 10
 
 
 LANGUAGES_URL = f"{URL}/jobe/index.php/restapi/languages"

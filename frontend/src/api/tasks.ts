@@ -25,6 +25,9 @@ export type ApiTask = {
   /** «Python 3.12.3»: язык эталона с версией, как его гоняет сервер */
   reference_name?: string | null;
   rules: Rules;
+  /** черновик из генерации по материалам: студенты не видят до публикации */
+  draft?: boolean;
+  draft_note?: string;
 };
 
 export type TaskBody = Omit<

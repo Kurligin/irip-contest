@@ -21,3 +21,10 @@ def test_start_adds_new_test_case_columns() -> None:
         with TestClient(app):
             pass
     sync.assert_called_once()
+
+
+def test_httpx_does_not_log_request_urls() -> None:
+    import logging
+
+    # a Moodle file URL carries the web service token
+    assert logging.getLogger("httpx").level == logging.WARNING  # not inherited

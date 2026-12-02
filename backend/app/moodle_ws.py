@@ -1,4 +1,4 @@
-"""Course groups from Moodle web services (`core_group_*`)."""
+"""Moodle web services: course groups (`core_group_*`), course contents and files."""
 
 from typing import Any
 
@@ -51,6 +51,36 @@ async def call(client: httpx.AsyncClient, function: str, **params: Any) -> Any:
             f"{function}: {result.get('errorcode')}: {result.get('message')}"
         )
     return result
+
+
+async def download(client: httpx.AsyncClient, fileurl: str, max_bytes: int) -> bytes:
+    """A file of `core_course_get_contents` through `webservice/pluginfile.php`.
+
+    Only the path of `fileurl` is used, on MOODLE_URL: the address Moodle puts
+    in it may not be reachable from here, and a foreign host is never fetched.
+    """
+    settings = get_settings()
+    _, sep, rest = fileurl.partition("/pluginfile.php/")
+    if not sep or not settings.moodle_url or not settings.moodle_ws_token:
+        raise MoodleError("файл недоступен: нет адреса или токена СДО")
+    url = settings.moodle_url.rstrip("/") + "/webservice/pluginfile.php/" + rest
+    # pluginfile.php takes the token only in the query string
+    params = {"token": settings.moodle_ws_token}
+    try:
+        async with client.stream("GET", url.split("?")[0], params=params) as resp:
+            if resp.status_code != 200:
+                raise MoodleError(f"СДО не отдало файл: HTTP {resp.status_code}")
+            data = bytearray()
+            async for chunk in resp.aiter_bytes():
+                data += chunk
+                if len(data) > max_bytes:
+                    raise MoodleError(f"файл больше {max_bytes // 2**20} МБ")
+    except httpx.HTTPError as exc:
+        raise MoodleError(f"СДО не отдало файл: {type(exc).__name__}") from exc
+    if resp.headers.get("content-type", "").startswith("application/json"):
+        # a token without downloadfiles or the right to the file: {"error": ...}
+        raise MoodleError("СДО не отдало файл: нет прав на скачивание")
+    return bytes(data)
 
 
 async def sync_groups(session: Session, course: Course) -> int:
