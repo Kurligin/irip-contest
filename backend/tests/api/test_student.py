@@ -297,7 +297,9 @@ def test_verdicts_after_publish(
     published = practice["published"]
     assert (published["score"], published["comment"]) == (5.0, "Хорошо")
     # the comment is dated: a newer submission is not in it
-    grade = session.scalars(select(Grade).where(Grade.user_id == world.student.id)).one()
+    grade = session.scalars(
+        select(Grade).where(Grade.user_id == world.student.id)
+    ).one()
     assert published["at"] == grade.published_at.isoformat().replace("+00:00", "Z")
     assert practice["progress"] == {"solved": 1, "total": 2}
     assert [t["solved"] for t in practice["tasks"]] == [True, False]
@@ -424,9 +426,7 @@ def test_history_shows_only_own_submissions(client: TestClient, world: World) ->
     mine = client.post(url, json={"lang": "python", "source": "print(1)"}).json()
     assert [s["id"] for s in client.get(url).json()["submissions"]] == [mine["id"]]
     # the variant by name with its version, not the raw key
-    assert (
-        client.get(url).json()["submissions"][0]["lang_name"] == "Python 3.12.3"
-    )
+    assert client.get(url).json()["submissions"][0]["lang_name"] == "Python 3.12.3"
 
 
 def test_other_course_student_403(client: TestClient, world: World) -> None:

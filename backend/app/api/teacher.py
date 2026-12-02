@@ -63,6 +63,7 @@ from app.models import (
     Submission,
     Task,
     TestCase,
+    TestRun,
     User,
 )
 from app.moodle_ws import MoodleError, sync_groups
@@ -1025,10 +1026,51 @@ def report(
     return Report(summary=summary, rows=rows)
 
 
-class TestVerdict(TestOut):
+class TestVerdict(BaseModel):
+    """A test of the work page: input, answer and the work's output where it failed,
+    each cut to PREVIEW (a killer is up to ~4 MB); the full texts are
+    GET /submissions/{id}/runs/{test_id}. Teachers only: hidden tests included."""
+
+    __test__ = False  # not a pytest class
+
+    id: int
+    position: int
+    label: str
+    kind: str
+    valid: bool = True
+    invalid_reason: str = ""
     verdict: str | None = None
     time_ms: int | None = None
     memory_kb: int | None = None
+    input: str = ""
+    expected: str = ""
+    output: str | None = None
+    truncated: bool = False
+
+
+class RunFull(BaseModel):
+    input: str
+    expected: str
+    output: str | None
+
+
+def _verdict(test: TestCase, run: TestRun | None) -> TestVerdict:
+    output = run.output if run else None
+    return TestVerdict(
+        id=test.id,
+        position=test.position,
+        label=test.label,
+        kind=test.kind,
+        valid=test.valid,
+        invalid_reason=test.invalid_reason,
+        verdict=run.verdict if run else None,
+        time_ms=run.time_ms if run else None,
+        memory_kb=run.memory_kb if run else None,
+        input=test.input[:PREVIEW],
+        expected=test.expected[:PREVIEW],
+        output=None if output is None else output[:PREVIEW],
+        truncated=max(len(test.input), len(test.expected), len(output or "")) > PREVIEW,
+    )
 
 
 class SubmissionOut(BaseModel):
@@ -1050,6 +1092,24 @@ class SubmissionOut(BaseModel):
     supported: bool | None  # False: the language is not analysed; None: no analysis
 
 
+@router.get("/submissions/{submission_id}/runs/{test_id}")
+def get_run(
+    submission_id: int, test_id: int, user: UserDep, session: SessionDep
+) -> RunFull:
+    """«Показать полностью» on the work page: one test's full texts."""
+    sub = session.get(Submission, submission_id)
+    if sub is None:
+        raise HTTPException(404, "Отправка не найдена")
+    require_teacher(user, sub.task.practice.course_id, session)
+    test = session.get(TestCase, test_id)
+    if test is None or test.task_id != sub.task_id:
+        raise HTTPException(404, "Тест не найден")
+    run = session.get(TestRun, (sub.id, test.id))
+    return RunFull(
+        input=test.input, expected=test.expected, output=run.output if run else None
+    )
+
+
 @router.get("/submissions/{submission_id}")
 def get_submission(
     submission_id: int, user: UserDep, session: SessionDep
@@ -1059,18 +1119,7 @@ def get_submission(
         raise HTTPException(404, "Отправка не найдена")
     require_teacher(user, sub.task.practice.course_id, session)
     runs = {r.test_id: r for r in sub.runs}
-    tests = []
-    for t in sub.task.tests:
-        run = runs.get(t.id)
-        tests.append(
-            TestVerdict.model_validate(t).model_copy(
-                update={
-                    "verdict": run.verdict if run else None,
-                    "time_ms": run.time_ms if run else None,
-                    "memory_kb": run.memory_kb if run else None,
-                }
-            )
-        )
+    tests = [_verdict(t, runs.get(t.id)) for t in sub.task.tests]
     analysis = session.get(Analysis, sub.id)
     return SubmissionOut(
         id=sub.id,

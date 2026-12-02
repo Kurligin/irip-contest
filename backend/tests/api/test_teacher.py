@@ -202,6 +202,7 @@ def endpoints(w: World) -> list[tuple[str, str]]:
         ("GET", f"/api/teacher/practices/{p}/runs"),
         ("GET", f"/api/teacher/practices/{p}/groups/{g}/report"),
         ("GET", f"/api/teacher/submissions/{w.other_sub.id}"),
+        ("GET", f"/api/teacher/submissions/{w.other_sub.id}/runs/{w.task.tests[0].id}"),
         ("PUT", f"/api/teacher/grades/{w.student.id}/{p}"),
         ("POST", f"/api/teacher/practices/{p}/groups/{g}/publish"),
     ]
@@ -1526,3 +1527,37 @@ def test_reference_named_with_its_version(client: TestClient, world: World) -> N
     login(client, world.teacher)
     task = client.get(f"/api/teacher/practices/{world.practice.id}").json()["tasks"][0]
     assert task["reference_name"] == "Python 3.12.3"
+
+
+def test_work_tests_carry_previews_and_the_failed_output(
+    client: TestClient, world: World, session: Session
+) -> None:
+    """The work page lists every test with a short input, answer and the student's
+    output where it failed; a killer is not sent whole on every open."""
+    killer = "1" * 5000
+    world.task.tests[0].input = killer
+    wa = next(r for r in world.sub.runs if r.verdict == "WA")
+    wa.output = "5\n"
+    session.commit()
+    login(client, world.teacher)
+    tests = client.get(f"/api/teacher/submissions/{world.sub.id}").json()["tests"]
+    first, _, custom = tests
+    assert first["input"] == killer[: teacher.PREVIEW] and first["truncated"]
+    assert first["output"] is None  # passed: nothing to show besides the answer
+    assert (custom["verdict"], custom["output"], custom["truncated"]) == (
+        "WA",
+        "5\n",
+        False,
+    )
+
+
+def test_run_in_full(client: TestClient, world: World, session: Session) -> None:
+    killer = "1" * 5000
+    world.task.tests[0].input = killer
+    session.commit()
+    login(client, world.teacher)
+    url = f"/api/teacher/submissions/{world.sub.id}/runs/{world.task.tests[0].id}"
+    full = client.get(url).json()
+    assert (full["input"], full["expected"], full["output"]) == (killer, "3", None)
+    missing = f"/api/teacher/submissions/{world.sub.id}/runs/{10**6}"
+    assert client.get(missing).status_code == 404

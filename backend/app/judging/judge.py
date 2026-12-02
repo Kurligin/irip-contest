@@ -3,7 +3,24 @@ from sqlalchemy.orm import Session
 
 from app.judging.compare import verdict_for
 from app.models import Submission, TestRun
-from app.sandbox.base import Limits, Sandbox
+from app.sandbox.base import Limits, RunResult, Sandbox
+
+# what a failed test keeps of the work's output for the teacher, as of a test answer
+OUTPUT_MAX = 64 * 1024
+
+
+def _output(verdict: str, result: RunResult) -> str | None:
+    """What explains a failed test: the printed answer, the error, the compiler's
+    message; nothing for a passed one (its output is the answer)."""
+    if verdict == "OK":
+        return None
+    if verdict == "CE":
+        text = result.compile_output
+    elif verdict == "RE":
+        text = result.stderr or result.stdout
+    else:
+        text = result.stdout
+    return text[:OUTPUT_MAX]
 
 
 async def judge_submission(
@@ -31,16 +48,19 @@ async def judge_submission(
         session.delete(old)
     session.flush()
     session.expire(sub, ["runs"])
-    runs = [
-        TestRun(
-            submission=sub,
-            test_id=test.id,
-            verdict=verdict_for(result, test.expected),
-            time_ms=result.time_ms,
-            memory_kb=result.memory_kb,
+    runs = []
+    for test, result in zip(tests, results, strict=True):
+        verdict = verdict_for(result, test.expected)
+        runs.append(
+            TestRun(
+                submission=sub,
+                test_id=test.id,
+                verdict=verdict,
+                time_ms=result.time_ms,
+                memory_kb=result.memory_kb,
+                output=_output(verdict, result),
+            )
         )
-        for test, result in zip(tests, results, strict=True)
-    ]
     session.add_all(runs)
     sub.status = "judged"
     return runs
