@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,6 +14,9 @@ from app.config import get_settings
 from app.db import Base, engine
 from app.lti import keys, launch
 
+# httpx logs every request URL at INFO, and a Moodle file URL carries the token
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -21,6 +25,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     with engine.begin() as conn:
         models.sync_lang_check(conn)
         models.sync_draft_columns(conn)
+        models.sync_generation_jobs(conn)
     if get_settings().lti_private_key_path:
         keys.tool_key()  # create the tool key on first start, not on first launch
     yield

@@ -190,3 +190,27 @@ def test_gigachat_without_key_is_not_configured(env: pytest.MonkeyPatch) -> None
 def test_default_ca_file_is_in_repo(env: pytest.MonkeyPatch) -> None:
     with open(get_settings().gigachat_ca_file) as f:
         assert "BEGIN CERTIFICATE" in f.read()
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_429_waits_and_repeats(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app import llm
+
+    pauses: list[float] = []
+
+    async def no_sleep(seconds: float) -> None:
+        pauses.append(seconds)
+
+    monkeypatch.setattr(llm.asyncio, "sleep", no_sleep)
+    respx.post(GIGACHAT_OAUTH_URL).mock(return_value=token("t"))
+    busy = httpx.Response(429, headers={"Retry-After": "1"})
+    chat = respx.post(CHAT).mock(side_effect=[busy, httpx.Response(429), answer("ok")])
+
+    assert await make_client().complete_code("s", "u", "python") == "ok\n"
+    assert chat.call_count == 3 and pauses == [1.0, 4.0]
+
+    chat.side_effect = None
+    chat.return_value = httpx.Response(429)
+    with pytest.raises(LLMUnavailable):
+        await make_client().complete_code("s", "u", "python")

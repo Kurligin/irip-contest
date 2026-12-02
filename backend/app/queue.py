@@ -22,6 +22,7 @@ from app.models import (
     GroupSettings,
     Practice,
     Submission,
+    sync_draft_columns,
 )
 from app.sandbox import get_sandbox
 from app.sandbox.base import Sandbox
@@ -276,6 +277,13 @@ async def run_once(
     return True
 
 
+def on_start(session: Session) -> None:
+    """The worker may start before the app: columns the app adds on its start
+    are added here too, or every query of tasks fails on an old table."""
+    sync_draft_columns(session.connection())
+    requeue_interrupted(session)
+
+
 def requeue_interrupted(session: Session) -> None:
     """Runs left `running` by a killed worker go back to the queue; their
     results were rolled back and judged submissions are skipped on rerun."""
@@ -294,7 +302,7 @@ async def _loop() -> None:
         try:
             with SessionLocal() as session:
                 if not requeued:
-                    requeue_interrupted(session)
+                    on_start(session)
                     requeued = True
                 busy = await run_once(session, sandbox, analyze)
         except Exception:
@@ -307,6 +315,8 @@ async def _loop() -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    # request URLs at INFO would put the Moodle token in the log
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     asyncio.run(_loop())
 
 

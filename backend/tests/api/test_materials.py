@@ -1,6 +1,7 @@
+import asyncio
 from collections.abc import Iterator
 from contextlib import nullcontext
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 from unittest import mock
 
@@ -13,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
+from app import materials as app_materials
 from app.api import materials, student, teacher
 from app.config import get_settings
 from app.db import get_session
@@ -25,6 +27,7 @@ from app.models import (
     Material,
     Task,
     TestCase,
+    sync_generation_jobs,
 )
 from tests.api import test_teacher
 from tests.api.test_teacher import Holder, World, login
@@ -287,16 +290,104 @@ def test_generation_refuses_foreign_material_and_a_second_run(
 ) -> None:
     login(client, world.teacher)
     assert generate(client, world, own_ids=[999]).status_code == 404
+    assert generate(client, world, material_ids=["x"] * 201).status_code == 422
     session.add(GenerationJob(practice_id=world.practice.id))
     session.commit()
+    # the unique index refuses it, not a select a second click would race past
     assert generate(client, world).status_code == 409
-    # a run cut by a restart does not block a new one
-    stale = datetime.now(UTC) - timedelta(hours=1)
-    for job in session.scalars(select(GenerationJob)):
-        job.created_at = stale
+    assert len(session.scalars(select(GenerationJob)).all()) == 1
+
+    # a run cut by a restart is failed on start and blocks nothing
+    sync_generation_jobs(session.connection())
     session.commit()
     last = client.get(f"/api/teacher/practices/{world.practice.id}/generation")
     assert last.json()["status"] == "failed"
+    assert last.json()["error"] == "Прервано перезапуском, запустите ещё раз"
+    assert last.json()["finished_at"]
+    assert generate(client, world).status_code == 202
+
+
+class SlowLLM(FakeLLM):
+    async def complete_json(self, system: str, user: str, schema: dict) -> dict:
+        await asyncio.sleep(5)
+        return {}
+
+
+def test_generation_past_the_timeout_is_cancelled(
+    client: TestClient,
+    world: World,
+    fakes: type[Holder],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(materials, "TIMEOUT", timedelta(milliseconds=50))
+    login(client, world.teacher)
+    fakes.llm = SlowLLM()
+    job = generate(client, world).json()
+    job = client.get(f"/api/teacher/generation/{job['id']}").json()
+    assert job["status"] == "failed"
+    assert job["error"] == "Генерация шла дольше 30 минут, запустите ещё раз"
+
+
+def test_generation_without_moodle_token_names_the_reason(
+    client: TestClient, world: World, fakes: type[Holder], no_moodle: None
+) -> None:
+    login(client, world.teacher)
+    fakes.llm = DownLLM()
+    job = generate(client, world, material_ids=["cm11"]).json()
+    job = client.get(f"/api/teacher/generation/{job['id']}").json()
+    assert job["skipped"] == ["Материалы курса недоступны: нет доступа к СДО"]
+
+
+def test_generation_reads_within_the_budget(
+    client: TestClient,
+    world: World,
+    fakes: type[Holder],
+    monkeypatch: pytest.MonkeyPatch,
+    with_moodle: None,
+) -> None:
+    async def fake_tree(_client: object, course: Course) -> list:
+        return SECTIONS
+
+    read: list[str] = []
+
+    async def fake_read(
+        _session: object, _course: object, leaves: list
+    ) -> tuple[list, list]:
+        read.extend(leaf.name for leaf in leaves)
+        return [(leaf.name, "текст") for leaf in leaves], []
+
+    monkeypatch.setattr(materials, "course_tree", fake_tree)
+    monkeypatch.setattr(materials, "read_moodle", fake_read)
+    monkeypatch.setattr(materials, "MAX_FILES", 2)
+    monkeypatch.setattr(app_materials, "MAX_FILES", 2)
+    login(client, world.teacher)
+    own = upload(client, world.practice.id, "l.txt", "Сумма чисел".encode()).json()
+    fakes.llm = DownLLM()
+
+    job = generate(client, world, own_ids=[own["id"]], material_ids=["s1"]).json()
+    job = client.get(f"/api/teacher/generation/{job['id']}").json()
+
+    # room for one file after the own one: the other is not even downloaded
+    assert read == ["Лекция 1"]
+    assert job["skipped"] == [f"p1.docx: {app_materials.OVER_BUDGET}"]
+
+
+def test_draft_takes_only_what_the_sandbox_runs(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    world.task.languages = ["go", "python312"]
+    world.task.memory_mb = 512
+    session.commit()
+    login(client, world.teacher)
+    fakes.llm = FakeLLM(json_answers=(draft(), items(*FULL)), code_answers=("SECOND",))
+    fakes.sandbox = FakeSandbox({"REF": sums(), "SECOND": sums()})
+
+    job = generate(client, world).json()
+    job = client.get(f"/api/teacher/generation/{job['id']}").json()
+
+    task = session.get(Task, job["task_ids"][0])
+    assert task.languages == ["python312"]  # the fake sandbox runs python and cpp
+    assert task.memory_mb == 256  # the sandbox does not tell its maximum
 
 
 def test_draft_is_hidden_from_students_report_and_grades(
@@ -328,10 +419,42 @@ def test_draft_is_hidden_from_students_report_and_grades(
     assert set(grade.published_details) == {str(world.task.id)}
 
 
+def test_publish_refuses_a_draft_without_reference_or_working_test(
+    client: TestClient, world: World, session: Session
+) -> None:
+    task = make_draft(session, world)
+    login(client, world.teacher)
+    url = f"/api/teacher/tasks/{task.id}/publish"
+    r = client.post(url)
+    assert r.status_code == 409 and "эталона" in r.json()["detail"]
+    task.reference_lang, task.reference_source = "python", "print(3)"
+    session.add(
+        TestCase(
+            task_id=task.id,
+            position=1,
+            kind="example",
+            input="1 2\n",
+            expected="",
+            valid=False,
+        )
+    )
+    session.commit()
+    r = client.post(url)
+    assert r.status_code == 409 and "теста" in r.json()["detail"]
+    assert session.get(Task, task.id).draft
+
+
 def test_publish_makes_the_task_visible(
     client: TestClient, world: World, session: Session
 ) -> None:
     task = make_draft(session, world)
+    task.reference_lang, task.reference_source = "python", "print(3)"
+    session.add(
+        TestCase(
+            task_id=task.id, position=1, kind="example", input="1 2\n", expected="3\n"
+        )
+    )
+    session.commit()
     login(client, world.teacher)
     r = client.post(f"/api/teacher/tasks/{task.id}/publish")
     assert r.status_code == 200 and r.json()["draft"] is False
