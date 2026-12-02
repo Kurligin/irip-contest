@@ -2,13 +2,14 @@ import { useState, type ReactNode } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import {
   errorText,
+  getRunFull,
   getWork,
   locateSubmission,
   parseScore,
   saveGrade,
   type ReportStudent,
 } from "../api/report";
-import type { Ref } from "../demo/types";
+import type { Ref, Work } from "../demo/types";
 import { useLoad } from "../useLoad";
 import { TeacherLayout } from "./TeacherLayout";
 
@@ -121,6 +122,77 @@ function GradeForm({
         {status && <span className="small">{status}</span>}
         {children}
       </div>
+    </>
+  );
+}
+
+type WorkTest = Work["tests"][number];
+
+/** Строка «Все тесты»: вердикт, по клику — ввод, ответ и вывод работы. Экран
+ * преподавателя: скрытые тесты видны только ему. */
+function TestRow({ test: t, sid }: { test: WorkTest; sid?: number }) {
+  const [open, setOpen] = useState(false);
+  const [full, setFull] = useState<Pick<
+    WorkTest,
+    "input" | "expected" | "output"
+  > | null>(null);
+  const shown = full ?? t;
+  const more = t.truncated && !full && sid !== undefined && t.testId !== undefined;
+  return (
+    <>
+      <tr>
+        <td>
+          {t.input === undefined ? (
+            t.name
+          ) : (
+            <button
+              type="button"
+              className="link"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {t.name}
+            </button>
+          )}
+        </td>
+        <td>
+          {t.ok ? (
+            <span className="ok-text">✓</span>
+          ) : (
+            <span className="bad-text">{t.verdict || "✗"}</span>
+          )}
+        </td>
+        <td className="num">{t.time}</td>
+        <td className="num">{t.memory}</td>
+      </tr>
+      {open && (
+        <tr className="test-detail">
+          <td colSpan={4}>
+            <div className="small muted">Ввод</div>
+            <pre>{shown.input}</pre>
+            <div className="small muted">Ответ</div>
+            <pre>{shown.expected}</pre>
+            {shown.output != null && (
+              <>
+                <div className="small muted">Вывод</div>
+                <pre>{shown.output}</pre>
+              </>
+            )}
+            {more && (
+              <a
+                href="#"
+                className="small"
+                onClick={(e) => {
+                  e.preventDefault();
+                  getRunFull(sid!, t.testId!).then(setFull, () => undefined);
+                }}
+              >
+                Показать полностью
+              </a>
+            )}
+          </td>
+        </tr>
+      )}
     </>
   );
 }
@@ -272,19 +344,8 @@ export function TeacherWork() {
                       <th>Время</th>
                       <th>Память</th>
                     </tr>
-                    {work.tests.map((t) => (
-                      <tr key={t.name}>
-                        <td>{t.name}</td>
-                        <td>
-                          {t.ok ? (
-                            <span className="ok-text">✓</span>
-                          ) : (
-                            <span className="bad-text">✗</span>
-                          )}
-                        </td>
-                        <td className="num">{t.time}</td>
-                        <td className="num">{t.memory}</td>
-                      </tr>
+                    {work.tests.map((t, i) => (
+                      <TestRow test={t} sid={work.sid} key={`${i}-${t.name}`} />
                     ))}
                   </tbody>
                 </table>

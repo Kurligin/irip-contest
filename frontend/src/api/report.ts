@@ -81,11 +81,19 @@ type SubmissionApi = {
   created_at: string;
   late: boolean;
   tests: {
+    /** id теста */
+    id: number;
     label: string;
     position: number;
     verdict: string | null;
     time_ms: number | null;
     memory_kb: number | null;
+    /** начало ввода, ответа и вывода работы (до 2000 символов) */
+    input?: string;
+    expected?: string;
+    /** вывод, ошибка или сообщение компилятора — только у непройденного */
+    output?: string | null;
+    truncated?: boolean;
   }[];
   ai_level: string | null;
   findings: unknown[];
@@ -288,6 +296,12 @@ export async function lastRun(id: string, groupId: number) {
 export const publish = (id: string, groupId: number) =>
   api.post<PublishApi>(`${BASE}/practices/${id}/groups/${groupId}/publish`);
 
+/** «Показать полностью» на экране работы: ввод, ответ и вывод теста целиком */
+export const getRunFull = (sid: number, testId: number) =>
+  api.get<{ input: string; expected: string; output: string | null }>(
+    `${BASE}/submissions/${sid}/runs/${testId}`,
+  );
+
 export const saveGrade = (uid: number, practiceId: string, body: GradeBody) =>
   api.put<GradeApi>(`${BASE}/grades/${uid}/${practiceId}`, body);
 
@@ -335,11 +349,18 @@ function toWork(
     score,
     testScore,
     comment: "",
+    sid: sub.id,
     tests: runs.map((t) => ({
       name: t.label || `Тест ${t.position}`,
       time: t.time_ms === null ? "—" : seconds(t.time_ms),
       memory: t.memory_kb === null ? "—" : megabytes(t.memory_kb),
       ok: t.verdict === "OK",
+      verdict: t.verdict ?? "",
+      testId: t.id,
+      input: t.input ?? "",
+      expected: t.expected ?? "",
+      output: t.output ?? null,
+      truncated: t.truncated ?? false,
     })),
     maxTime: time === null ? "—" : `${seconds(time)} из ${task.timeLimit} с`,
     maxMemory:

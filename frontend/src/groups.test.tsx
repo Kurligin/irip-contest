@@ -78,14 +78,24 @@ describe("группы и прогон", () => {
       expect(
         within(rows[0])
           .getAllByRole("cell")
-          .slice(0, 3)
+          .slice(0, 4)
           .map((c) => c.textContent),
-      ).toEqual(["БСБО-01-24", "3", "2"]),
+      ).toEqual(["Запустить прогон", "БСБО-01-24", "3", "2"]),
     );
     expect(rows[0].textContent).toContain("Готово");
     expect(rows[1].textContent).toContain("Ошибка");
     // счётчики приходят со списком групп, отчёты групп не запрашиваются
     expect(calls.filter((c) => c.endsWith("/report"))).toEqual([]);
+  });
+
+  it("«Когда проверять» — коротко: «в 03:00», «вручную»", async () => {
+    renderAt("/teacher/practice/1/groups");
+    const rows = await screen.findAllByTestId("group-row");
+    const select = within(rows[0]).getByLabelText(/Проверка после дедлайна/);
+    const options = within(select).getAllByRole("option").map((o) => o.textContent);
+    expect(options[3]).toBe("в 03:00");
+    expect(options.at(-1)).toBe("вручную");
+    expect(screen.getByRole("columnheader", { name: "Проверка после дедлайна" })).toBeTruthy();
   });
 
   it("история прогонов — таблицей, с текстом ошибки", async () => {

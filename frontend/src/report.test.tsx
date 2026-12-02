@@ -523,8 +523,59 @@ describe("работа студента на живом API", () => {
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([
       "пример✓0,05 с9 МБ",
-      "свой✗0,012 с3 МБ",
+      "свойWA0,012 с3 МБ",
     ]);
+  });
+
+  it("«Все тесты»: вердикт вместо ✗, по клику — ввод, ответ и вывод", async () => {
+    routes["GET /api/teacher/submissions/101"] = {
+      body: {
+        ...submission,
+        tests: [
+          verdict(1, "пример", "OK", 50, 9216),
+          {
+            ...verdict(2, "свой", "WA", 12, 3000),
+            input: "2 2\n",
+            expected: "4",
+            output: "5\n",
+            truncated: false,
+          },
+        ],
+      },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    await heading();
+    expect(screen.getByText("WA")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "свой" }));
+    expect(screen.getByText("Вывод")).toBeTruthy();
+    expect(screen.getByText("5", { selector: "pre" })).toBeTruthy();
+    expect(screen.getByText("4", { selector: "pre" })).toBeTruthy();
+  });
+
+  it("длинный тест — «Показать полностью» берёт полный текст", async () => {
+    const long = "1".repeat(3000);
+    routes["GET /api/teacher/submissions/101"] = {
+      body: {
+        ...submission,
+        tests: [
+          {
+            ...verdict(2, "большой", "TLE", 2000, 3000),
+            input: long.slice(0, 2000),
+            expected: "",
+            output: null,
+            truncated: true,
+          },
+        ],
+      },
+    };
+    routes["GET /api/teacher/submissions/101/runs/3"] = {
+      body: { input: long, expected: "", output: null },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    await heading();
+    await userEvent.click(screen.getByRole("button", { name: "большой" }));
+    await userEvent.click(screen.getByText("Показать полностью"));
+    expect(await screen.findByText(long, { selector: "pre" })).toBeTruthy();
   });
 
   it("похожие работы: имя, группа, процент и ссылка на ту работу", async () => {
