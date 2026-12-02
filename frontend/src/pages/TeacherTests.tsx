@@ -102,9 +102,17 @@ export function TaskTests({
   const generate = () =>
     act("tests", async () => setTests((await generateTests(taskId)).map(item)));
 
-  // эталон без редактора: сгенерировать и сразу сохранить, ответы тестов пересчитает сервер
-  const generateRef = () =>
-    act("reference", async () => {
+  // эталон без редактора: сгенерировать и сразу сохранить, ответы тестов пересчитает сервер;
+  // свой эталон преподавателя не заменяем без спроса
+  const generateRef = () => {
+    if (
+      reference &&
+      !window.confirm(
+        "Заменить эталонное решение сгенерированным? Текущий эталон пропадёт.",
+      )
+    )
+      return;
+    return act("reference", async () => {
       const draft = await generateReference(
         taskId,
         task.reference_lang ?? "python",
@@ -113,6 +121,7 @@ export function TaskTests({
       setTests((await getTests(taskId)).map(item));
       reload();
     });
+  };
 
   const save = () =>
     act("save", async () => {

@@ -90,7 +90,15 @@ type SubmissionApi = {
   ai_level: string | null;
   findings: unknown[];
   reasons: unknown[];
-  similar_to: unknown[];
+  similar_to: SimilarApi[];
+};
+/** похожая работа, как её отдаёт analysis/analyze.py */
+type SimilarApi = {
+  submission_id: number;
+  user_id: number;
+  name: string;
+  group: string;
+  percent: number;
 };
 export type GradeBody = {
   /** null — итог снова считается по задачам */
@@ -302,8 +310,13 @@ function toWork(
   const at = new Date(sub.created_at);
   const found = findings(sub.findings);
   const runs = sub.tests.filter((t) => t.verdict !== null);
-  const maxOf = (k: "time_ms" | "memory_kb") =>
-    Math.max(0, ...runs.map((t) => t[k] ?? 0));
+  // null — песочница не сообщила (Jobe не меряет время и память)
+  const maxOf = (k: "time_ms" | "memory_kb") => {
+    const known = runs.map((t) => t[k]).filter((v) => v !== null);
+    return known.length ? Math.max(...known) : null;
+  };
+  const time = maxOf("time_ms");
+  const memory = maxOf("memory_kb");
   const code: CodeLine[] = sub.source.split("\n").map((text, i) => {
     const f = found.find((x) => x.line === i + 1);
     if (!f) return { text };
@@ -328,15 +341,21 @@ function toWork(
       memory: t.memory_kb === null ? "—" : megabytes(t.memory_kb),
       ok: t.verdict === "OK",
     })),
-    maxTime: `${seconds(maxOf("time_ms"))} из ${task.timeLimit} с`,
-    maxMemory: `${megabytes(maxOf("memory_kb"))} из ${task.memoryLimit} МБ`,
+    maxTime: time === null ? "—" : `${seconds(time)} из ${task.timeLimit} с`,
+    maxMemory:
+      memory === null ? "—" : `${megabytes(memory)} из ${task.memoryLimit} МБ`,
     rules: found.map((f) => ({
       before: f.text!,
       code: "",
       after: "",
       ref: lineRef(f.line),
     })),
-    similar: [],
+    similar: sub.similar_to.map((s) => ({
+      name: s.name,
+      group: s.group,
+      percent: s.percent,
+      sid: s.submission_id,
+    })),
     ai: {
       level: AI_LEVEL[sub.ai_level ?? ""] ?? null,
       reasons: reasons.map((r) => ({

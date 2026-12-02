@@ -452,6 +452,50 @@ describe("работа студента на живом API", () => {
     ]);
   });
 
+  it("похожие работы: имя, группа, процент и ссылка на ту работу", async () => {
+    routes["GET /api/teacher/submissions/101"] = {
+      body: {
+        ...submission,
+        similar_to: [
+          {
+            submission_id: 102,
+            user_id: 2,
+            name: "Петров Иван",
+            group: "БСБО-02-24",
+            percent: 93,
+          },
+        ],
+      },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    const link = await screen.findByRole("link", { name: "Петров Иван" });
+    expect(link.getAttribute("href")).toBe("/teacher/practice/1/work/102");
+    expect(screen.getByText(/БСБО-02-24/)).toBeTruthy();
+    expect(screen.getByText("93%")).toBeTruthy();
+    expect(screen.queryByText("Нет совпадений")).toBeNull();
+  });
+
+  it("песочница без времени и памяти — прочерк, а не 0", async () => {
+    routes["GET /api/teacher/submissions/101"] = {
+      body: {
+        ...submission,
+        tests: [
+          {
+            ...verdict(1, "пример", "OK", 0, 0),
+            time_ms: null,
+            memory_kb: null,
+          },
+        ],
+      },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    await heading();
+    const fact = (label: string) =>
+      screen.getByText(label).parentElement?.textContent;
+    expect(fact("Макс. время")).toBe("Макс. время—");
+    expect(fact("Макс. память")).toBe("Макс. память—");
+  });
+
   it("сохранение балла задачи шлёт ручной балл задачи, итог считает сервер", async () => {
     routes["PUT /api/teacher/grades/1/1"] = {
       body: { final_score: 7.5, final_comment: "ок", locked_in_person: false },

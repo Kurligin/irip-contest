@@ -190,6 +190,14 @@ describe("урок студента на API", () => {
     );
   });
 
+  it("без своей навигации по активностям курса: её рисует Moodle", async () => {
+    renderAt("/practice/7");
+    await screen.findByText("/ 3");
+    expect(screen.queryByText(/Тест для самоподготовки/)).toBeNull();
+    expect(screen.queryByText(/Дополнительные материалы/)).toBeNull();
+    expect(screen.queryByText("Перейти к активности…")).toBeNull();
+  });
+
   it("401 → «Откройте практику из курса в СДО»", async () => {
     serve({ "GET /api/practices/7": json({ detail: "Нужен вход" }, 401) });
     renderAt("/practice/7");
