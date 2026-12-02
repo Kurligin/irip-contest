@@ -1488,3 +1488,34 @@ def test_reference_not_saved_without_sandbox_when_answers_need_it(
     assert r.status_code == 503
     session.refresh(world.task)
     assert world.task.reference_source == REF
+
+
+def test_put_tests_writes_off_the_event_loop(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    """Deleting and inserting tests (a killer is up to ~4 MB) runs in a worker thread:
+    student submissions are not held up meanwhile."""
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    seen: list[str] = []
+    real = teacher.run_in_threadpool
+
+    async def spy(fn: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append(fn.__name__)
+        return await real(fn, *args, **kwargs)
+
+    with mock.patch.object(teacher, "run_in_threadpool", spy):
+        put_one(client, world, "2 3\n", "6")
+    assert "_save_tests" in seen
+
+
+def test_put_tests_invalidates_runs_once(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    with mock.patch.object(
+        teacher, "invalidate_task_runs", wraps=teacher.invalidate_task_runs
+    ) as invalidate:
+        put_one(client, world, "2 3\n", "6")
+    assert invalidate.call_count == 1

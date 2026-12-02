@@ -205,8 +205,16 @@ _TEST_CASE_COLUMNS = {
 }
 
 
+def lock_timeout(conn: Connection) -> None:
+    """ALTER waits for an ACCESS EXCLUSIVE lock: an old worker mid-run would hang the
+    app's start. On PostgreSQL give up after 5 s, for this transaction only."""
+    if conn.dialect.name == "postgresql":
+        conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+
+
 def sync_test_case_columns(conn: Connection) -> None:
     """Add the new columns of test_cases to an existing table, once."""
+    lock_timeout(conn)
     have = {c["name"] for c in inspect(conn).get_columns("test_cases")}
     for name, ddl in _TEST_CASE_COLUMNS.items():
         if name not in have:  # constants, not input
@@ -255,6 +263,7 @@ def sync_lang_check(conn: Connection) -> None:
     would fail every insert with it; the list only grows, old rows still pass."""
     if conn.dialect.name != "postgresql":
         return  # SQLite: tests and local runs create the table anew
+    lock_timeout(conn)
     values = ", ".join(f"'{v}'" for v in SUBMISSION_LANGS)  # constants, not input
     conn.execute(
         text("ALTER TABLE submissions DROP CONSTRAINT IF EXISTS submission_lang")
