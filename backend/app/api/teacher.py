@@ -37,6 +37,7 @@ from app.judging.testgen import (
     generate_ai_solutions,
     generate_reference,
     generate_test_inputs,
+    refill_and_check,
 )
 from app.llm import GigaChatClient, LLMClient, LLMUnavailable, OpenAIClient
 from app.lti.ags import access_token, publish_score
@@ -433,12 +434,21 @@ async def put_tests(
             row.input,
             row.expected,
         ):
+            # the check's verdict is the server's: a tab loaded before it
+            # must not clear (or set) the flag
+            row.valid, row.invalid_reason = prev.valid, prev.invalid_reason
             row.reference_output, row.ref_checked = (
                 prev.reference_output,
                 prev.ref_checked,
             )
         else:
-            # a person's answer; with no reference there is nothing to check it by
+            if prev is not None and prev.kind in GEN_KINDS:
+                if row.expected != prev.expected:
+                    # the answer is the teacher's now: a new reference checks it
+                    # instead of rewriting it
+                    row.kind = "custom"
+            _unchecked(row)
+            # with no reference there is nothing to check the answer by
             row.ref_checked = not task.reference_source
         if not row.ref_checked:
             to_check.append(row)
@@ -466,9 +476,12 @@ async def _check_own_answers(
     before, copy = _fingerprint(task), _detached(task)
     by_id = {t.id: t for t in task.tests}
     copies = [_test_copy(by_id[i]) for i in ids]
+    # known from the saved examples: running them again costs a compile per input
+    examples = [t for t in task.tests if t.kind == "example"]
+    examples_pass = bool(examples) and all(t.valid for t in examples)
     session.commit()  # the connection goes back to the pool while the sandbox works
     try:
-        await check_answers(sandbox, copy, copies)
+        await check_answers(sandbox, copy, copies, examples_pass)
     except SandboxUnavailable:
         log.warning("reference check of task %s: sandbox unavailable", task_id)
         return
@@ -487,6 +500,12 @@ def _mark(test: TestCase, checked: TestCase) -> None:
     """The reference's verdict on the teacher's answer; the answer stays."""
     test.valid, test.invalid_reason = checked.valid, checked.invalid_reason
     test.reference_output, test.ref_checked = checked.reference_output, True
+
+
+def _unchecked(test: TestCase) -> None:
+    """A teacher's answer waiting for the reference: counted, no flag yet."""
+    test.valid, test.invalid_reason = True, ""
+    test.reference_output, test.ref_checked = None, False
 
 
 def teacher_test(test_id: int, user: UserDep, session: SessionDep) -> TestCase:
@@ -663,19 +682,27 @@ async def put_reference(
         list(map(_test_copy, own)),
     )
     session.commit()
+    unchecked = False  # the sandbox is down and only custom answers wait for it
     with _services(session):
-        if copies:
-            await fill_expected(sandbox, ref, copies)
-        if own_copies:
-            await check_answers(sandbox, ref, own_copies)
+        try:
+            if copies or own_copies:
+                await refill_and_check(sandbox, ref, copies, own_copies)
+        except SandboxUnavailable:
+            if copies:  # their answers come from the reference: nothing to save
+                raise
+            unchecked = True
     task = _reread(session, task_id, before, reference=False)
     tests = {t.id: t for t in task.tests}
     for test_id, copy in zip(ids, copies, strict=True):
         test = tests[test_id]
         test.expected, test.valid = copy.expected, copy.valid
         test.invalid_reason = copy.invalid_reason
+        test.reference_output, test.ref_checked = None, True
     for test_id, copy in zip(own_ids, own_copies, strict=True):
-        _mark(tests[test_id], copy)
+        if unchecked:
+            _unchecked(tests[test_id])
+        else:
+            _mark(tests[test_id], copy)
     task.reference_lang, task.reference_source = body.lang, body.source
     invalidate_task_runs(session, task.id)
     session.commit()

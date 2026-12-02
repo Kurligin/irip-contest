@@ -322,6 +322,9 @@ def test_put_reference_invalidates_and_refills_generated(
     client: TestClient, world: World, session: Session, fakes: type[Holder]
 ) -> None:
     login(client, world.teacher)
+    # a flag left from the old reference on a generated test
+    world.task.tests[1].reference_output = "old\n"
+    session.commit()
     new = "print(-1)"
     fakes.sandbox = FakeSandbox(
         {new: {"0 0\n": ok("-1\n"), "1 2\n": ok("-1\n"), "2 2\n": ok("-1\n")}}
@@ -337,6 +340,9 @@ def test_put_reference_invalidates_and_refills_generated(
     session.refresh(edge)
     session.refresh(example)
     assert (edge.expected, edge.valid) == ("-1\n", True)
+    # the answer is the new reference's: no old output to offer next to it
+    assert (edge.reference_output, edge.ref_checked) == (None, True)
+    assert len(fakes.sandbox.calls) == 1  # one run for all the tests
     # the example keeps the statement answer and the new reference fails it
     assert (example.expected, example.valid) == ("3", False)
     # a custom test keeps the teacher's answer; the new reference disagrees with it
@@ -764,8 +770,8 @@ def test_no_open_transaction_while_model_and_sandbox_work(
     r = client.put(
         f"/api/teacher/tasks/{t}/reference", json={"lang": "python", "source": REF}
     )
-    # generated tests and examples, then the custom tests' answers
-    assert r.status_code == 200 and fakes.sandbox.busy == [False] * 6
+    # generated tests, examples and the custom tests' answers: one batch
+    assert r.status_code == 200 and fakes.sandbox.busy == [False] * 5
 
 
 def test_task_changed_while_reference_runs_is_409(
@@ -1197,7 +1203,8 @@ def test_put_tests_flags_a_wrong_answer(
     assert test["invalid_reason"] == "ответ не совпадает с эталоном"
     assert test["reference_output"] == "5\n" and test["ref_checked"] is True
     # only the new test and the statement examples ran, not the saved ones
-    assert fakes.sandbox.calls == [["2 3\n", "1 2\n"]]
+    # only the new test ran: not the saved ones, not the statement examples
+    assert fakes.sandbox.calls == [["2 3\n"]]
 
 
 def test_put_tests_keeps_a_right_answer_valid(
@@ -1236,7 +1243,7 @@ def test_put_tests_sandbox_down_saves_unchecked(
         for t in client.get(url).json()
     ]
     client.put(url, json=body)
-    assert fakes.sandbox.calls[-1] == ["down\n", "1 2\n"]
+    assert fakes.sandbox.calls[-1] == ["down\n"]
 
 
 def test_put_tests_without_reference_checks_nothing(
@@ -1355,3 +1362,129 @@ def test_put_tests_checks_with_the_app_session(
     login(client, world.teacher)
     test = put_one(client, world, "2 3\n", "6")
     assert test["invalid_reason"] == "ответ не совпадает с эталоном"
+
+
+# --- review of PR #16 ----------------------------------------------------------
+
+
+def url_of_tests(world: World) -> str:
+    return f"/api/teacher/tasks/{world.task.id}/tests"
+
+
+def ids_only(tests: list[dict], **extra: Any) -> list[dict]:
+    return [
+        {"id": t["id"], "label": t["label"], "kind": t["kind"], **extra} for t in tests
+    ]
+
+
+def test_stale_tab_cannot_clear_a_flag(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    """valid and invalid_reason are the server's: a tab loaded before the check
+    sends valid=true for an unchanged test, the reference's flag stays."""
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    put_one(client, world, "2 3\n", "6")
+    tests = client.get(url_of_tests(world)).json()
+    after = client.put(
+        url_of_tests(world), json=ids_only(tests, valid=True, invalid_reason="")
+    ).json()[-1]
+    assert (after["valid"], after["invalid_reason"]) == (
+        False,
+        "ответ не совпадает с эталоном",
+    )
+    assert after["reference_output"] == "5\n"
+
+
+def test_changed_input_with_sandbox_down_is_unchecked_not_flagged(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    put_one(client, world, "2 3\n", "6")  # flagged
+    tests = client.get(url_of_tests(world)).json()
+    body = ids_only(tests[:-1])
+    # the tab still holds the old flag: only the input was edited
+    body.append(
+        {
+            "id": tests[-1]["id"],
+            "label": "мой",
+            "kind": "custom",
+            "input": "down\n",
+            "valid": False,
+            "invalid_reason": "ответ не совпадает с эталоном",
+        }
+    )
+    after = client.put(url_of_tests(world), json=body).json()[-1]
+    assert (after["valid"], after["invalid_reason"]) == (True, "")
+    assert (after["ref_checked"], after["reference_output"]) == (False, None)
+
+
+def test_hand_edited_generated_test_becomes_custom_and_keeps_its_answer(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    """Its answer is the teacher's now: a new reference checks it, never rewrites it."""
+    fakes.sandbox = SumSandbox()
+    login(client, world.teacher)
+    tests = client.get(url_of_tests(world)).json()
+    body = ids_only(tests)
+    body[1] = {**body[1], "input": "0 0\n", "expected": "1"}  # the edge test
+    saved = client.put(url_of_tests(world), json=body).json()[1]
+    assert saved["kind"] == "custom"
+    assert saved["invalid_reason"] == "ответ не совпадает с эталоном"
+    r = client.put(
+        f"/api/teacher/tasks/{world.task.id}/reference",
+        json={"lang": "python", "source": REF},
+    )
+    assert r.status_code == 200
+    row = session.get(TestCase, saved["id"])
+    assert row is not None
+    session.refresh(row)
+    assert (row.expected, row.valid) == ("1", False)
+
+
+class DownSandbox:
+    name = "fake"
+
+    async def run_many(
+        self, lang: str, source: str, stdins: list[str], limits: Any
+    ) -> list[RunResult]:
+        return [RunResult("internal", "", "", "", None, None, 0) for _ in stdins]
+
+
+def test_reference_saved_without_sandbox_when_only_custom_tests(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    """Nothing to recompute: the reference is saved, custom answers wait for it."""
+    example, edge, _ = world.task.tests
+    session.query(TestRun).filter(TestRun.test_id.in_([example.id, edge.id])).delete()
+    session.delete(example)
+    session.delete(edge)
+    session.commit()
+    fakes.sandbox = DownSandbox()
+    login(client, world.teacher)
+    r = client.put(
+        f"/api/teacher/tasks/{world.task.id}/reference",
+        json={"lang": "python", "source": "print(4)"},
+    )
+    assert r.status_code == 200
+    session.refresh(world.task)
+    assert world.task.reference_source == "print(4)"
+    [custom] = world.task.tests
+    session.refresh(custom)
+    assert (custom.valid, custom.ref_checked, custom.expected) == (True, False, "4")
+
+
+def test_reference_not_saved_without_sandbox_when_answers_need_it(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    """Generated tests and examples take their answers from the reference: 503."""
+    fakes.sandbox = DownSandbox()
+    login(client, world.teacher)
+    r = client.put(
+        f"/api/teacher/tasks/{world.task.id}/reference",
+        json={"lang": "python", "source": "print(4)"},
+    )
+    assert r.status_code == 503
+    session.refresh(world.task)
+    assert world.task.reference_source == REF

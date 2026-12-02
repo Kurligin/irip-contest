@@ -14,6 +14,7 @@ from app.judging.testgen import (
     generate_ai_solutions,
     generate_reference,
     generate_test_inputs,
+    refill_and_check,
 )
 from app.llm import LLMUnavailable, OpenAIClient
 from app.models import Task, TestCase
@@ -255,40 +256,50 @@ async def test_check_raises_when_sandbox_is_down() -> None:
 @pytest.mark.anyio
 async def test_check_hints_at_input_format() -> None:
     """The reference fails on the test but passes the examples: the input, not the
-    reference, is likely wrong."""
+    reference, is likely wrong. Whether the examples pass is known without a run."""
     task = make_task(reference_lang="python", reference_source="ref")
     crash = RunResult("re", "", "ValueError", "", 10, 1000, 20)
-    sandbox = FakeSandbox({"ref": {"1 2\n": ok("3\n"), "1,2\n": crash}})
+    sandbox = FakeSandbox({"ref": {"1,2\n": crash}})
     test = custom("1,2\n", "3")
 
-    await check_answers(sandbox, task, [test])
+    await check_answers(sandbox, task, [test], examples_pass=True)
 
     assert test.invalid_reason == "эталон: RE — вход, вероятно, не по формату условия"
+    assert [c[2] for c in sandbox.calls] == [["1,2\n"]]  # the examples do not run
 
 
 @pytest.mark.anyio
 async def test_check_no_format_hint_when_examples_fail_too() -> None:
     task = make_task(reference_lang="python", reference_source="ref")
     crash = RunResult("re", "", "ValueError", "", 10, 1000, 20)
-    sandbox = FakeSandbox({"ref": {"1 2\n": crash, "1,2\n": crash}})
+    sandbox = FakeSandbox({"ref": {"1,2\n": crash}})
     test = custom("1,2\n", "3")
 
-    await check_answers(sandbox, task, [test])
+    await check_answers(sandbox, task, [test], examples_pass=False)
 
     assert test.invalid_reason == "эталон: RE"
 
 
 @pytest.mark.anyio
-async def test_check_no_format_hint_without_examples() -> None:
+async def test_refill_and_check_in_one_batch() -> None:
+    """Saving a reference: generated tests and examples get its answers, custom tests
+    are checked against it, all in one run; the hint follows the refilled examples."""
     task = make_task(reference_lang="python", reference_source="ref")
-    task.examples = []
     crash = RunResult("re", "", "ValueError", "", 10, 1000, 20)
-    sandbox = FakeSandbox({"ref": {"1,2\n": crash}})
-    test = custom("1,2\n", "3")
+    sandbox = FakeSandbox(
+        {"ref": {"1 2\n": ok("3\n"), "5 5\n": ok("10\n"), "1,2\n": crash}}
+    )
+    example = TestCase(position=1, kind="example", input="1 2\n", expected="3\n")
+    gen = TestCase(position=2, kind="easy", input="5 5\n", expected="9\n")
+    gen.reference_output = "stale\n"
+    own = custom("1,2\n", "3")
 
-    await check_answers(sandbox, task, [test])
+    await refill_and_check(sandbox, task, [example, gen], [own])
 
-    assert test.invalid_reason == "эталон: RE"
+    assert [c[2] for c in sandbox.calls] == [["1 2\n", "5 5\n", "1,2\n"]]
+    assert (gen.expected, gen.valid, gen.reference_output) == ("10\n", True, None)
+    assert example.valid and own.expected == "3"
+    assert own.invalid_reason == "эталон: RE — вход, вероятно, не по формату условия"
 
 
 @pytest.mark.anyio
@@ -315,7 +326,7 @@ async def test_check_runs_like_fill_expected() -> None:
 
     [(lang, _, stdins, limits)] = sandbox.calls
     assert lang == "cpp20" and limits == Limits(4500, 128)
-    assert stdins == ["2 2\n", "1 2\n"]
+    assert stdins == ["2 2\n"]  # the examples are not run again
 
 
 @pytest.mark.anyio
