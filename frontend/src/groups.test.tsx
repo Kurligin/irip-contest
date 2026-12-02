@@ -92,10 +92,14 @@ describe("группы и прогон", () => {
     renderAt("/teacher/practice/1/groups");
     const rows = await screen.findAllByTestId("group-row");
     const select = within(rows[0]).getByLabelText(/Проверка после дедлайна/);
-    const options = within(select).getAllByRole("option").map((o) => o.textContent);
+    const options = within(select)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
     expect(options[3]).toBe("в 03:00");
     expect(options.at(-1)).toBe("вручную");
-    expect(screen.getByRole("columnheader", { name: "Проверка после дедлайна" })).toBeTruthy();
+    expect(
+      screen.getByRole("columnheader", { name: "Проверка после дедлайна" }),
+    ).toBeTruthy();
   });
 
   it("история прогонов — таблицей, с текстом ошибки", async () => {

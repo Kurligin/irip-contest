@@ -22,7 +22,12 @@ export type PracticeOut = {
   tasks: TaskItem[];
   progress: { solved: number; total: number };
   /** null — итог ещё не опубликован */
-  published: { score: number | null; comment: string | null } | null;
+  published: {
+    score: number | null;
+    comment: string | null;
+    /** когда выставлено: сданное позже в комментарии не учтено */
+    at?: string | null;
+  } | null;
 };
 
 export type TaskOut = {

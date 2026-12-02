@@ -101,6 +101,7 @@ export function StudentTask() {
           Задача {n}. {task.title}
         </h1>
         <span className="chip">Макс. балл: {num(task.max_score)}</span>
+        {task.starred && <span className="chip">★ повышенной сложности</span>}
         {practice.deadline && (
           <span className="chip">
             Дедлайн: {deadlineText(practice.deadline)}

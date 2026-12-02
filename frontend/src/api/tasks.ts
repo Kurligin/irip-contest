@@ -22,6 +22,8 @@ export type ApiTask = {
   starred: boolean;
   reference_lang: string | null;
   reference_source: string | null;
+  /** «Python 3.12.3»: язык эталона с версией, как его гоняет сервер */
+  reference_name?: string | null;
   rules: Rules;
 };
 

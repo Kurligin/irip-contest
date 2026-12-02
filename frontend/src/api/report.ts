@@ -106,6 +106,8 @@ type SimilarApi = {
   user_id: number;
   name: string;
   group: string;
+  /** нет у анализа старше 03.12: тогда работу ищем по id отправки */
+  group_id?: number | null;
   percent: number;
 };
 export type GradeBody = {
@@ -376,6 +378,8 @@ function toWork(
       group: s.group,
       percent: s.percent,
       sid: s.submission_id,
+      uid: s.user_id,
+      groupId: s.group_id ?? undefined,
     })),
     ai: {
       level: AI_LEVEL[sub.ai_level ?? ""] ?? null,
@@ -399,6 +403,8 @@ export async function getWork(
   n: number,
   flaggedOnly: boolean,
   groupId?: number,
+  /** именно эта отправка, а не засчитанная: открыта из «Похожесть» */
+  only?: number,
 ) {
   const { p, groups } = await loadPractice(id);
   const tried = groups.filter((g) => !groupId || g.group_id === groupId);
@@ -408,7 +414,7 @@ export async function getWork(
     const task = data.tasks.find((t) => t.n === n);
     if (!student) continue;
     if (!task) return undefined;
-    const sid = student.submissions[n - 1];
+    const sid = only ?? student.submissions[n - 1];
     const sub = sid
       ? await api.get<SubmissionApi>(`${BASE}/submissions/${sid}`)
       : null;

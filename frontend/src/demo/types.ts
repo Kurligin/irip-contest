@@ -109,7 +109,14 @@ export type Work = {
   /** «before <code>code</code> after · ссылка на строку» */
   rules: { before: string; code: string; after: string; ref?: Ref }[];
   /** sid — id похожей отправки, ссылка на неё; в макете его нет */
-  similar: { name: string; percent: number; group?: string; sid?: number }[];
+  similar: {
+    name: string;
+    percent: number;
+    group?: string;
+    sid?: number;
+    uid?: number;
+    groupId?: number;
+  }[];
   /** null — подозрения нет */
   ai: { level: string | null; reasons: { text: string; ref?: Ref }[] };
 };

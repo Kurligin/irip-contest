@@ -233,9 +233,9 @@ describe("отчёт на живом API", () => {
     const total = within(rows[2]).getByTestId("total");
     expect(total.textContent).toBe("—");
     await userEvent.click(total);
-    expect(
-      (screen.getByLabelText("Отзыв") as HTMLTextAreaElement).value,
-    ).toBe("");
+    expect((screen.getByLabelText("Отзыв") as HTMLTextAreaElement).value).toBe(
+      "",
+    );
   });
 
   it("отзыв — по клику на итог, не колонкой", async () => {
@@ -243,9 +243,9 @@ describe("отчёт на живом API", () => {
     const rows = await screen.findAllByTestId("student-row");
     expect(within(rows[0]).queryByText("ок")).toBeNull();
     await userEvent.click(within(rows[0]).getByTestId("total"));
-    expect(
-      (screen.getByLabelText("Отзыв") as HTMLTextAreaElement).value,
-    ).toBe("ок");
+    expect((screen.getByLabelText("Отзыв") as HTMLTextAreaElement).value).toBe(
+      "ок",
+    );
   });
 
   it("прогон завершён — плашки «Проверено» нет", async () => {
@@ -395,7 +395,9 @@ describe("отчёт на живом API", () => {
     });
     // отзыв — в подсказке итога и в раскрытой строке, не колонкой
     await waitFor(() =>
-      expect(screen.getAllByTestId("total")[1].getAttribute("title")).toBe("очно"),
+      expect(screen.getAllByTestId("total")[1].getAttribute("title")).toBe(
+        "очно",
+      ),
     );
   });
 
@@ -588,6 +590,7 @@ describe("работа студента на живом API", () => {
             user_id: 2,
             name: "Петров Иван",
             group: "БСБО-02-24",
+            group_id: 6,
             percent: 93,
           },
         ],
@@ -595,10 +598,48 @@ describe("работа студента на живом API", () => {
     };
     renderAt("/teacher/practice/1/student/1/task/2?group=5");
     const link = await screen.findByRole("link", { name: "Петров Иван" });
-    expect(link.getAttribute("href")).toBe("/teacher/practice/1/work/102");
+    // та самая работа, с которой посчитан процент, и сразу её группа
+    expect(link.getAttribute("href")).toBe(
+      "/teacher/practice/1/student/2/task/2?group=6&sid=102",
+    );
     expect(screen.getByText(/БСБО-02-24/)).toBeTruthy();
     expect(screen.getByText("93%")).toBeTruthy();
     expect(screen.queryByText("Нет совпадений")).toBeNull();
+  });
+
+  it("похожая работа без группы (старый анализ) — по id отправки", async () => {
+    routes["GET /api/teacher/submissions/101"] = {
+      body: {
+        ...submission,
+        similar_to: [
+          {
+            submission_id: 102,
+            user_id: 2,
+            name: "Петров Иван",
+            group: "",
+            percent: 90,
+          },
+        ],
+      },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    const link = await screen.findByRole("link", { name: "Петров Иван" });
+    expect(link.getAttribute("href")).toBe("/teacher/practice/1/work/102");
+  });
+
+  it("sid в адресе — открывается именно эта отправка", async () => {
+    routes["GET /api/teacher/submissions/103"] = {
+      body: { ...submission, id: 103, source: "print(103)" },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5&sid=103");
+    expect(await screen.findByText("print(103)")).toBeTruthy();
+    expect(screen.queryByText("import heapq")).toBeNull();
+  });
+
+  it("комментарий на экране работы — к практике, не к задаче", async () => {
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    await heading();
+    expect(screen.getByText("Комментарий к практике")).toBeTruthy();
   });
 
   it("песочница без времени и памяти — прочерк, а не 0", async () => {

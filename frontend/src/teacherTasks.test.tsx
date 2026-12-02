@@ -20,6 +20,7 @@ const task: ApiTask = {
   starred: false,
   reference_lang: "python",
   reference_source: "print(3)",
+  reference_name: "Python 3.12.3",
   rules: {
     forbidden: ["call:sorted"],
     passed_topics: null,
@@ -244,6 +245,20 @@ describe("задание", () => {
     );
     const body = sent("PUT", "/api/teacher/tasks/7")[0].body as ApiTask;
     expect(body.languages).toEqual(["cpp17", "cpp20", "rust"]);
+  });
+
+  it("примеры — столбцы «Ввод» и «Вывод»", async () => {
+    renderAt("/teacher/practice/1/tasks");
+    expect(await screen.findByLabelText("Ввод примера 1")).toBeTruthy();
+    expect(screen.getByLabelText("Вывод примера 1")).toBeTruthy();
+    expect(screen.getByTestId("examples-head").textContent).toBe("ВводВывод");
+  });
+
+  it("эталон на «Тестах» — с версией, как языки в настройках", async () => {
+    renderAt("/teacher/practice/1/tasks/tests");
+    expect(
+      await screen.findByText("Эталонное решение: Python 3.12.3"),
+    ).toBeTruthy();
   });
 
   it("без сессии — «Откройте практику из курса в СДО»", async () => {

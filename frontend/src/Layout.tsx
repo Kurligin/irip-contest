@@ -33,7 +33,8 @@ function useFrameHeight() {
         {
           type: "irip:height",
           // низ содержимого, а не высота окна: иначе фрейм не смог бы стать ниже
-          height: Math.ceil(el.getBoundingClientRect().bottom + window.scrollY) + 24,
+          height:
+            Math.ceil(el.getBoundingClientRect().bottom + window.scrollY) + 24,
         },
         "*",
       );

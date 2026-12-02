@@ -100,7 +100,7 @@ function GradeForm({
         </span>
       </div>
       <label className="field">
-        <span>Комментарий студенту</span>
+        <span>Комментарий к практике</span>
         <textarea
           rows={3}
           value={comment}
@@ -137,7 +137,8 @@ function TestRow({ test: t, sid }: { test: WorkTest; sid?: number }) {
     "input" | "expected" | "output"
   > | null>(null);
   const shown = full ?? t;
-  const more = t.truncated && !full && sid !== undefined && t.testId !== undefined;
+  const more =
+    t.truncated && !full && sid !== undefined && t.testId !== undefined;
   return (
     <>
       <tr>
@@ -202,10 +203,13 @@ export function TeacherWork() {
   const [query] = useSearchParams();
   const flagged = query.get("flagged") === "1";
   const groupId = Number(query.get("group")) || undefined;
+  const only = Number(query.get("sid")) || undefined;
   const data = useLoad(
     () =>
-      getWork(id, Number(uid), Number(n), flagged, groupId).catch(errorText),
-    [id, uid, n, flagged, groupId],
+      getWork(id, Number(uid), Number(n), flagged, groupId, only).catch(
+        errorText,
+      ),
+    [id, uid, n, flagged, groupId, only],
   );
   if (data === null) return null;
   if (typeof data === "string") return <p className="muted">{data}</p>;
@@ -385,7 +389,14 @@ export function TeacherWork() {
                 <div className="fact" key={s.sid ?? s.name}>
                   <span>
                     {s.sid ? (
-                      <Link to={`/teacher/practice/${id}/work/${s.sid}`}>
+                      <Link
+                        to={
+                          // та самая отправка и сразу её группа: без перебора отчётов
+                          s.uid && s.groupId
+                            ? `${workPath(id, s.uid, task.n, false, s.groupId)}&sid=${s.sid}`
+                            : `/teacher/practice/${id}/work/${s.sid}`
+                        }
+                      >
                         {s.name}
                       </Link>
                     ) : (
