@@ -213,7 +213,7 @@ def test_test_case_columns_added_to_an_old_table() -> None:
     old rows count as checked; a second start changes nothing."""
     from sqlalchemy import create_engine, inspect, text
 
-    from app.models import sync_test_case_columns
+    from app.models import sync_new_columns
 
     engine = create_engine("sqlite://")
     with engine.begin() as conn:
@@ -227,14 +227,23 @@ def test_test_case_columns_added_to_an_old_table() -> None:
         conn.execute(
             text("INSERT INTO test_cases VALUES (1, 1, 1, '', 'custom', '', '', 1, '')")
         )
-        sync_test_case_columns(conn)
-        sync_test_case_columns(conn)
+        conn.execute(
+            text(
+                "CREATE TABLE test_runs (submission_id INTEGER, test_id INTEGER,"
+                " verdict VARCHAR, time_ms INTEGER, memory_kb INTEGER)"
+            )
+        )
+        sync_new_columns(conn)
+        sync_new_columns(conn)
         columns = {c["name"] for c in inspect(conn).get_columns("test_cases")}
+        run_columns = {c["name"] for c in inspect(conn).get_columns("test_runs")}
         row = conn.execute(
             text("SELECT reference_output, ref_checked FROM test_cases")
         ).one()
     assert {"reference_output", "ref_checked"} <= columns
     assert row.reference_output is None and row.ref_checked == 1
+    # the student's output on a failed test, for the teacher's work page
+    assert "output" in run_columns
 
 
 def test_lock_timeout_only_on_postgres() -> None:
@@ -259,7 +268,7 @@ def test_new_columns_wait_for_the_lock_no_longer_than_the_timeout() -> None:
         mock.patch.object(models, "lock_timeout") as timeout,
         engine.begin() as conn,
     ):
-        models.sync_test_case_columns(conn)
+        models.sync_new_columns(conn)
     timeout.assert_called_once()
 
 

@@ -16,7 +16,7 @@ def test_health() -> None:
 def test_start_adds_new_test_case_columns() -> None:
     """The stand has no migrations: the app adds new columns itself on start."""
     with mock.patch.object(
-        models, "sync_test_case_columns", wraps=models.sync_test_case_columns
+        models, "sync_new_columns", wraps=models.sync_new_columns
     ) as sync:
         with TestClient(app):
             pass

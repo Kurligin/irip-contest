@@ -91,5 +91,5 @@ def test_sandbox_down_gives_our_table(session: Session) -> None:
         "rust",
         "java",
     ]
-    assert body["cpp20"] == "C++ 20 (GCC 14.2.0)"
-    assert body["python312"] == "Python 3.12 (3.12.3)"
+    assert body["cpp20"] == "C++20, GCC 14.2"
+    assert body["python312"] == "Python 3.12.3"

@@ -284,6 +284,9 @@ ul.plain li:first-child { border-top: 0; }
   border: 1px solid var(--input-border); border-radius: var(--radius); min-width: 240px;
 }
 .grid-wrap { overflow: auto; max-height: 75vh; border-top: 1px solid var(--line); margin-bottom: 28px; }
+/* во фрейме Moodle страница растёт по содержимому: своя высота у таблицы снова дала бы
+   вторую прокрутку и уплывающие шапку и «Среднее» */
+.content.embedded .grid-wrap { max-height: none; }
 .grid { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
 .grid th, .grid td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; background: var(--bg); }
 .grid thead th { position: sticky; top: 0; z-index: 2; background: var(--bg-soft); font-weight: 700; white-space: nowrap; }
@@ -311,3 +314,7 @@ ul.plain li:first-child { border-top: 0; }
 .grid tr.edit-row td { background: var(--bg-soft); padding: 12px 16px; }
 .grid .chip { margin: 0; }
 .grid td select, .grid td input[type=datetime-local] { width: auto; min-width: 150px; }
+
+/* Работа → «Все тесты»: имя теста раскрывает ввод, ответ и вывод */
+button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
+.test-detail pre { max-height: 140px; overflow: auto; margin: 2px 0 8px; padding: 6px 8px; background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--radius); font-family: var(--font-mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }

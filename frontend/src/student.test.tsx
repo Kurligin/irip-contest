@@ -178,16 +178,27 @@ describe("урок студента на API", () => {
     serve({
       "GET /api/practices/7": json(
         practice({
-          published: { score: 17.5, comment: "Разберите пустой ввод" },
+          published: {
+            score: 17.5,
+            comment: "Разберите пустой ввод",
+            at: "2026-12-01T11:20:00Z",
+          },
         }),
       ),
     });
     renderAt("/practice/7");
     expect(await screen.findByText("Комментарий преподавателя")).toBeTruthy();
     expect(screen.getByText("Разберите пустой ввод")).toBeTruthy();
+    // комментарий с датой: в нём нет того, что сдано позже
+    expect(screen.getByText(/^на 1 дек\., \d\d:\d\d$/)).toBeTruthy();
     expect(screen.getByText("/ 40").parentElement?.textContent).toBe(
       "17,5 / 40",
     );
+  });
+
+  it("задача со звёздочкой — «★ повышенной сложности» на её странице", async () => {
+    renderAt("/practice/7/task/2");
+    expect(await screen.findByText("★ повышенной сложности")).toBeTruthy();
   });
 
   it("без своей навигации по активностям курса: её рисует Moodle", async () => {

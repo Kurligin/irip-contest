@@ -212,6 +212,10 @@ export function TaskForm({
             </label>
             <StatementEditor name="statement" initial={task.statement_md} />
             <span style={{ fontWeight: 600 }}>Примеры</span>
+            <div className="io small muted" data-testid="examples-head">
+              <span>Ввод</span>
+              <span>Вывод</span>
+            </div>
             {[
               ...task.examples,
               ...Array.from({ length: extraExamples }, () => ({
@@ -228,12 +232,14 @@ export function TaskForm({
                   className="code"
                   rows={2}
                   name="ex_in"
+                  aria-label={`Ввод примера ${i + 1}`}
                   defaultValue={ex.input}
                 />
                 <textarea
                   className="code"
                   rows={2}
                   name="ex_out"
+                  aria-label={`Вывод примера ${i + 1}`}
                   defaultValue={ex.output}
                 />
               </div>

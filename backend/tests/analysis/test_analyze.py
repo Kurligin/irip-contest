@@ -159,6 +159,8 @@ def test_copy_from_another_group_is_found(session: Session, world: World) -> Non
     assert peer["user_id"] == world.s3.id
     assert peer["name"] == "Студент 3"
     assert peer["group"] == "ИКБО-02-26"
+    # the link to that work opens its group's report without searching every group
+    assert peer["group_id"] == world.g2.id
     assert peer["percent"] >= 80
 
 

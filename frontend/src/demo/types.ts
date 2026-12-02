@@ -89,13 +89,34 @@ export type Work = {
   score: number;
   testScore: number;
   comment: string;
-  tests: { name: string; time: string; memory: string; ok: boolean }[];
+  /** id отправки: полный текст теста по «Показать полностью»; в макете его нет */
+  sid?: number;
+  tests: {
+    name: string;
+    time: string;
+    memory: string;
+    ok: boolean;
+    /** WA, TLE, MLE, RE, CE; ввод, ответ и вывод — с живого API */
+    verdict?: string;
+    testId?: number;
+    input?: string;
+    expected?: string;
+    output?: string | null;
+    truncated?: boolean;
+  }[];
   maxTime: string;
   maxMemory: string;
   /** «before <code>code</code> after · ссылка на строку» */
   rules: { before: string; code: string; after: string; ref?: Ref }[];
   /** sid — id похожей отправки, ссылка на неё; в макете его нет */
-  similar: { name: string; percent: number; group?: string; sid?: number }[];
+  similar: {
+    name: string;
+    percent: number;
+    group?: string;
+    sid?: number;
+    uid?: number;
+    groupId?: number;
+  }[];
   /** null — подозрения нет */
   ai: { level: string | null; reasons: { text: string; ref?: Ref }[] };
 };

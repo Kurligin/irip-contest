@@ -186,7 +186,9 @@ export function TaskTests({
         <span>
           Эталонное решение:{" "}
           {task.reference_lang
-            ? (LANG_LABEL[task.reference_lang] ?? task.reference_lang)
+            ? (task.reference_name ??
+              LANG_LABEL[task.reference_lang] ??
+              task.reference_lang)
             : "не задано"}
         </span>
         <Link to={`/teacher/practice/${id}/tasks`}>Открыть</Link>

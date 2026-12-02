@@ -72,23 +72,27 @@ def _latest(session: Session, task_id: int) -> dict[int, Submission]:
     return latest
 
 
-def _group_names(session: Session, course_id: int) -> dict[int, str]:
-    """user id -> name of the student's primary group in the course."""
+def _group_names(session: Session, course_id: int) -> dict[int, tuple[int, str]]:
+    """user id -> (id, name) of the student's primary group in the course."""
     primary = primary_groups(course_id)
     rows = session.execute(
-        select(primary.c.user_id, Group.name).join(
+        select(primary.c.user_id, Group.id, Group.name).join(
             Group, Group.id == primary.c.group_id
         )
     )
-    return {user_id: name for user_id, name in rows}
+    return {user_id: (group_id, name) for user_id, group_id, name in rows}
 
 
-def _entry(peer: Submission, score: float, groups: dict[int, str]) -> dict[str, Any]:
+def _entry(
+    peer: Submission, score: float, groups: dict[int, tuple[int, str]]
+) -> dict[str, Any]:
+    group_id, group = groups.get(peer.user_id, (None, ""))
     return {
         "submission_id": peer.id,
         "user_id": peer.user_id,
         "name": peer.user.name,
-        "group": groups.get(peer.user_id, ""),
+        "group": group,
+        "group_id": group_id,
         "percent": round(100 * score),
     }
 

@@ -2,13 +2,14 @@ import { useState, type ReactNode } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import {
   errorText,
+  getRunFull,
   getWork,
   locateSubmission,
   parseScore,
   saveGrade,
   type ReportStudent,
 } from "../api/report";
-import type { Ref } from "../demo/types";
+import type { Ref, Work } from "../demo/types";
 import { useLoad } from "../useLoad";
 import { TeacherLayout } from "./TeacherLayout";
 
@@ -99,7 +100,7 @@ function GradeForm({
         </span>
       </div>
       <label className="field">
-        <span>Комментарий студенту</span>
+        <span>Комментарий к практике</span>
         <textarea
           rows={3}
           value={comment}
@@ -125,15 +126,90 @@ function GradeForm({
   );
 }
 
+type WorkTest = Work["tests"][number];
+
+/** Строка «Все тесты»: вердикт, по клику — ввод, ответ и вывод работы. Экран
+ * преподавателя: скрытые тесты видны только ему. */
+function TestRow({ test: t, sid }: { test: WorkTest; sid?: number }) {
+  const [open, setOpen] = useState(false);
+  const [full, setFull] = useState<Pick<
+    WorkTest,
+    "input" | "expected" | "output"
+  > | null>(null);
+  const shown = full ?? t;
+  const more =
+    t.truncated && !full && sid !== undefined && t.testId !== undefined;
+  return (
+    <>
+      <tr>
+        <td>
+          {t.input === undefined ? (
+            t.name
+          ) : (
+            <button
+              type="button"
+              className="link"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              {t.name}
+            </button>
+          )}
+        </td>
+        <td>
+          {t.ok ? (
+            <span className="ok-text">✓</span>
+          ) : (
+            <span className="bad-text">{t.verdict || "✗"}</span>
+          )}
+        </td>
+        <td className="num">{t.time}</td>
+        <td className="num">{t.memory}</td>
+      </tr>
+      {open && (
+        <tr className="test-detail">
+          <td colSpan={4}>
+            <div className="small muted">Ввод</div>
+            <pre>{shown.input}</pre>
+            <div className="small muted">Ответ</div>
+            <pre>{shown.expected}</pre>
+            {shown.output != null && (
+              <>
+                <div className="small muted">Вывод</div>
+                <pre>{shown.output}</pre>
+              </>
+            )}
+            {more && (
+              <a
+                href="#"
+                className="small"
+                onClick={(e) => {
+                  e.preventDefault();
+                  getRunFull(sid!, t.testId!).then(setFull, () => undefined);
+                }}
+              >
+                Показать полностью
+              </a>
+            )}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
 export function TeacherWork() {
   const { id = "", uid = "", n = "" } = useParams();
   const [query] = useSearchParams();
   const flagged = query.get("flagged") === "1";
   const groupId = Number(query.get("group")) || undefined;
+  const only = Number(query.get("sid")) || undefined;
   const data = useLoad(
     () =>
-      getWork(id, Number(uid), Number(n), flagged, groupId).catch(errorText),
-    [id, uid, n, flagged, groupId],
+      getWork(id, Number(uid), Number(n), flagged, groupId, only).catch(
+        errorText,
+      ),
+    [id, uid, n, flagged, groupId, only],
   );
   if (data === null) return null;
   if (typeof data === "string") return <p className="muted">{data}</p>;
@@ -272,19 +348,8 @@ export function TeacherWork() {
                       <th>Время</th>
                       <th>Память</th>
                     </tr>
-                    {work.tests.map((t) => (
-                      <tr key={t.name}>
-                        <td>{t.name}</td>
-                        <td>
-                          {t.ok ? (
-                            <span className="ok-text">✓</span>
-                          ) : (
-                            <span className="bad-text">✗</span>
-                          )}
-                        </td>
-                        <td className="num">{t.time}</td>
-                        <td className="num">{t.memory}</td>
-                      </tr>
+                    {work.tests.map((t, i) => (
+                      <TestRow test={t} sid={work.sid} key={`${i}-${t.name}`} />
                     ))}
                   </tbody>
                 </table>
@@ -324,7 +389,14 @@ export function TeacherWork() {
                 <div className="fact" key={s.sid ?? s.name}>
                   <span>
                     {s.sid ? (
-                      <Link to={`/teacher/practice/${id}/work/${s.sid}`}>
+                      <Link
+                        to={
+                          // та самая отправка и сразу её группа: без перебора отчётов
+                          s.uid && s.groupId
+                            ? `${workPath(id, s.uid, task.n, false, s.groupId)}&sid=${s.sid}`
+                            : `/teacher/practice/${id}/work/${s.sid}`
+                        }
+                      >
                         {s.name}
                       </Link>
                     ) : (

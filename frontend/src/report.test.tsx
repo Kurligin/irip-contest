@@ -96,7 +96,9 @@ const report = {
       final_score: 9,
       locked_in_person: true,
     }),
-    row(3, "Яковлев Олег", [result(10, null, null), result(11, null, null)]),
+    row(3, "Яковлев Олег", [result(10, null, null), result(11, null, null)], {
+      comment: "Не засчитано ничего: 1 (не сдана), 2 (не сдана).",
+    }),
   ],
 };
 const verdict = (
@@ -185,28 +187,30 @@ describe("отчёт на живом API", () => {
     const rows = await screen.findAllByTestId("student-row");
     expect(rows).toHaveLength(3);
     const head = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    // «Итог» — сразу после имени; отзыв — по клику, не колонкой
     expect(head).toEqual([
       "Студент",
+      "Итог",
       "1. Сумма",
       "2. Слияние",
-      "Итог",
       "Статус",
-      "Последнее изменение",
-      "Отзыв",
+      "Изменено",
     ]);
     const cells = within(rows[0]).getAllByRole("cell");
     expect(cells[0].textContent).toBe("ОПОрлова Полина");
-    expect(cells[1].textContent).toBe("5 / 5");
-    expect(cells[1].className).toContain("ok");
-    expect(cells[2].textContent).toBe("3 / 5");
-    expect(cells[2].className).toContain("bad");
+    expect(cells[1].textContent).toBe("8 / 10");
+    expect(cells[2].textContent).toBe("5 / 5");
+    expect(cells[2].className).toContain("ok");
+    expect(cells[3].textContent).toBe("3 / 5");
+    expect(cells[3].className).toContain("bad");
     expect(
-      within(cells[1]).getByRole("img", {
+      within(cells[2]).getByRole("img", {
         name: "Подозрение на использование ИИ: сильное",
       }),
     ).toBeTruthy();
     expect(cells[4].textContent).toBe("Отправлено для оценивания");
-    expect(cells[5].textContent).toMatch(/2026/);
+    // коротко: «20.11, 18:10»
+    expect(cells[5].textContent).toMatch(/^\d\d\.\d\d, \d\d:\d\d$/);
     expect(rows[1].textContent).toContain("Оценено");
     expect(rows[2].textContent).toContain("Нет ответа");
     expect(screen.queryByTestId("summary")).toBeNull();
@@ -220,7 +224,74 @@ describe("отчёт на живом API", () => {
       within(mean)
         .getAllByRole("cell")
         .map((c) => c.textContent),
-    ).toEqual(["Среднее", "4.5", "3", "8.5", ""]);
+    ).toEqual(["Среднее по сдавшим", "8.5", "4.5", "3", ""]);
+  });
+
+  it("без отправок: итог «—», черновика отзыва нет", async () => {
+    renderAt("/teacher/practice/1/report");
+    const rows = await screen.findAllByTestId("student-row");
+    const total = within(rows[2]).getByTestId("total");
+    expect(total.textContent).toBe("—");
+    await userEvent.click(total);
+    expect((screen.getByLabelText("Отзыв") as HTMLTextAreaElement).value).toBe(
+      "",
+    );
+  });
+
+  it("отзыв — по клику на итог, не колонкой", async () => {
+    renderAt("/teacher/practice/1/report");
+    const rows = await screen.findAllByTestId("student-row");
+    expect(within(rows[0]).queryByText("ок")).toBeNull();
+    await userEvent.click(within(rows[0]).getByTestId("total"));
+    expect((screen.getByLabelText("Отзыв") as HTMLTextAreaElement).value).toBe(
+      "ок",
+    );
+  });
+
+  it("прогон завершён — плашки «Проверено» нет", async () => {
+    routes["GET /api/teacher/practices/1/runs"] = {
+      body: [
+        {
+          id: 1,
+          group_id: 5,
+          status: "done",
+          scheduled_at: "2026-11-20T15:10:00Z",
+          started_at: "2026-11-20T15:10:00Z",
+          finished_at: "2026-11-20T15:11:00Z",
+          nightly: false,
+          error: null,
+        },
+      ],
+    };
+    renderAt("/teacher/practice/1/report");
+    await screen.findAllByTestId("student-row");
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).endsWith("/runs")),
+      ).toBe(true),
+    );
+    expect(screen.queryByText("Проверено")).toBeNull();
+  });
+
+  it("во фрейме Moodle сообщает высоту страницы, чтобы не было второй прокрутки", async () => {
+    const post = vi.fn();
+    const parent = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", {
+      value: { postMessage: post },
+      configurable: true,
+    });
+    try {
+      renderAt("/teacher/practice/1/report");
+      await screen.findAllByTestId("student-row");
+      await waitFor(() =>
+        expect(post).toHaveBeenCalledWith(
+          { type: "irip:height", height: expect.any(Number) },
+          "*",
+        ),
+      );
+    } finally {
+      if (parent) Object.defineProperty(window, "parent", parent);
+    }
   });
 
   it("фильтр «С отметками проверки» — причины текстом", async () => {
@@ -285,7 +356,8 @@ describe("отчёт на живом API", () => {
   it("клик по ячейке и по студенту открывает работу", async () => {
     renderAt("/teacher/practice/1/report");
     const row = (await screen.findAllByTestId("student-row"))[0];
-    await userEvent.click(within(row).getAllByRole("cell")[2]);
+    // студент, итог, задача 1, задача 2
+    await userEvent.click(within(row).getAllByRole("cell")[3]);
     expect((await screen.findByRole("heading", { level: 2 })).textContent).toBe(
       "Орлова Полина · Задача 2. Слияние",
     );
@@ -315,13 +387,18 @@ describe("отчёт на живом API", () => {
     expect((screen.getByLabelText("Итог") as HTMLInputElement).disabled).toBe(
       true,
     );
-    await userEvent.type(screen.getByLabelText("Комментарий студенту"), "очно");
+    await userEvent.type(screen.getByLabelText("Отзыв"), "очно");
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     expect(sent("PUT", "/api/teacher/grades/2/1")).toEqual({
       final_comment: "очно",
       locked_in_person: true,
     });
-    expect(await screen.findByText("очно")).toBeTruthy();
+    // отзыв — в подсказке итога и в раскрытой строке, не колонкой
+    await waitFor(() =>
+      expect(screen.getAllByTestId("total")[1].getAttribute("title")).toBe(
+        "очно",
+      ),
+    );
   });
 
   it("правка итога шлёт PUT и ставит ✎", async () => {
@@ -448,8 +525,59 @@ describe("работа студента на живом API", () => {
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([
       "пример✓0,05 с9 МБ",
-      "свой✗0,012 с3 МБ",
+      "свойWA0,012 с3 МБ",
     ]);
+  });
+
+  it("«Все тесты»: вердикт вместо ✗, по клику — ввод, ответ и вывод", async () => {
+    routes["GET /api/teacher/submissions/101"] = {
+      body: {
+        ...submission,
+        tests: [
+          verdict(1, "пример", "OK", 50, 9216),
+          {
+            ...verdict(2, "свой", "WA", 12, 3000),
+            input: "2 2\n",
+            expected: "4",
+            output: "5\n",
+            truncated: false,
+          },
+        ],
+      },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    await heading();
+    expect(screen.getByText("WA")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "свой" }));
+    expect(screen.getByText("Вывод")).toBeTruthy();
+    expect(screen.getByText("5", { selector: "pre" })).toBeTruthy();
+    expect(screen.getByText("4", { selector: "pre" })).toBeTruthy();
+  });
+
+  it("длинный тест — «Показать полностью» берёт полный текст", async () => {
+    const long = "1".repeat(3000);
+    routes["GET /api/teacher/submissions/101"] = {
+      body: {
+        ...submission,
+        tests: [
+          {
+            ...verdict(2, "большой", "TLE", 2000, 3000),
+            input: long.slice(0, 2000),
+            expected: "",
+            output: null,
+            truncated: true,
+          },
+        ],
+      },
+    };
+    routes["GET /api/teacher/submissions/101/runs/3"] = {
+      body: { input: long, expected: "", output: null },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    await heading();
+    await userEvent.click(screen.getByRole("button", { name: "большой" }));
+    await userEvent.click(screen.getByText("Показать полностью"));
+    expect(await screen.findByText(long, { selector: "pre" })).toBeTruthy();
   });
 
   it("похожие работы: имя, группа, процент и ссылка на ту работу", async () => {
@@ -462,6 +590,7 @@ describe("работа студента на живом API", () => {
             user_id: 2,
             name: "Петров Иван",
             group: "БСБО-02-24",
+            group_id: 6,
             percent: 93,
           },
         ],
@@ -469,10 +598,48 @@ describe("работа студента на живом API", () => {
     };
     renderAt("/teacher/practice/1/student/1/task/2?group=5");
     const link = await screen.findByRole("link", { name: "Петров Иван" });
-    expect(link.getAttribute("href")).toBe("/teacher/practice/1/work/102");
+    // та самая работа, с которой посчитан процент, и сразу её группа
+    expect(link.getAttribute("href")).toBe(
+      "/teacher/practice/1/student/2/task/2?group=6&sid=102",
+    );
     expect(screen.getByText(/БСБО-02-24/)).toBeTruthy();
     expect(screen.getByText("93%")).toBeTruthy();
     expect(screen.queryByText("Нет совпадений")).toBeNull();
+  });
+
+  it("похожая работа без группы (старый анализ) — по id отправки", async () => {
+    routes["GET /api/teacher/submissions/101"] = {
+      body: {
+        ...submission,
+        similar_to: [
+          {
+            submission_id: 102,
+            user_id: 2,
+            name: "Петров Иван",
+            group: "",
+            percent: 90,
+          },
+        ],
+      },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    const link = await screen.findByRole("link", { name: "Петров Иван" });
+    expect(link.getAttribute("href")).toBe("/teacher/practice/1/work/102");
+  });
+
+  it("sid в адресе — открывается именно эта отправка", async () => {
+    routes["GET /api/teacher/submissions/103"] = {
+      body: { ...submission, id: 103, source: "print(103)" },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5&sid=103");
+    expect(await screen.findByText("print(103)")).toBeTruthy();
+    expect(screen.queryByText("import heapq")).toBeNull();
+  });
+
+  it("комментарий на экране работы — к практике, не к задаче", async () => {
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    await heading();
+    expect(screen.getByText("Комментарий к практике")).toBeTruthy();
   });
 
   it("песочница без времени и памяти — прочерк, а не 0", async () => {

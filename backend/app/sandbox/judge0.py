@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 
 from app.sandbox.base import Limits, RunResult, RunStatus
-from app.sandbox.langs import VARIANTS, variant
+from app.sandbox.langs import VARIANTS, label, variant
 
 log = logging.getLogger(__name__)
 
@@ -149,7 +149,7 @@ class Judge0Sandbox:
         for key, v in VARIANTS.items():
             if v.judge0_id in names:
                 found = IN_PARENS.search(names[v.judge0_id])
-                versions[key] = f"{v.title} ({found[1] if found else v.compiler})"
+                versions[key] = label(key, found[1] if found else v.compiler)
         missing = [k for k in self.languages() if names and k not in versions]
         if missing:
             log.warning("judge0: no language ids for %s", ", ".join(missing))

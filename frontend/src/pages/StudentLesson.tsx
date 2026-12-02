@@ -30,6 +30,16 @@ export function LoadFailed({ error }: Failed & { home: string }) {
   );
 }
 
+/** «на 1 дек., 14:20»: сданное позже в комментарии не учтено */
+const commentDate = (iso: string) =>
+  "на " +
+  new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+
 export function StudentLesson() {
   const { id = "" } = useParams();
   const data = useLoad(() => getLesson(id), [id]);
@@ -92,7 +102,14 @@ export function StudentLesson() {
                   margin: "16px 0",
                 }}
               />
-              <div className="muted">Комментарий преподавателя</div>
+              <div className="row">
+                <span className="muted">Комментарий преподавателя</span>
+                {published.at && (
+                  <span className="small muted">
+                    {commentDate(published.at)}
+                  </span>
+                )}
+              </div>
               <p style={{ marginTop: 4, whiteSpace: "pre-wrap" }}>
                 {published.comment}
               </p>

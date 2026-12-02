@@ -116,14 +116,15 @@ export function TeacherGroups() {
         <table className="grid" data-testid="groups">
           <thead>
             <tr>
+              {/* главное действие — в начале строки, его не надо искать прокруткой */}
+              <th></th>
               <th className="pin">Группа</th>
               <th className="c">Студентов</th>
               <th className="c">Сдали</th>
               <th>Дедлайн</th>
               <th>Строгость</th>
-              <th>Когда проверять</th>
+              <th>Проверка после дедлайна</th>
               <th>Последний прогон</th>
-              <th></th>
             </tr>
           </thead>
           <tbody>
@@ -136,6 +137,15 @@ export function TeacherGroups() {
                 run?.status === "queued" || run?.status === "running";
               return (
                 <tr key={g.group_id} data-testid="group-row">
+                  <td className="nowrap">
+                    <button
+                      className="btn secondary"
+                      disabled={busy || note.busy}
+                      onClick={() => act(() => runNow(id, g.group_id))}
+                    >
+                      Запустить прогон
+                    </button>
+                  </td>
                   <td className="pin nowrap">
                     <b>{g.name}</b>
                   </td>
@@ -174,7 +184,7 @@ export function TeacherGroups() {
                   </td>
                   <td>
                     <select
-                      aria-label={`Когда проверять ${g.name}`}
+                      aria-label={`Проверка после дедлайна ${g.name}`}
                       value={g.run_hour ?? ""}
                       onChange={(e) =>
                         edit(g.group_id, {
@@ -187,7 +197,7 @@ export function TeacherGroups() {
                     >
                       {Array.from({ length: 24 }, (_, h) => (
                         <option key={h} value={h}>
-                          после дедлайна в {pad(h)}:00
+                          в {pad(h)}:00
                         </option>
                       ))}
                       <option value="">вручную</option>
@@ -213,15 +223,6 @@ export function TeacherGroups() {
                         </Link>
                       </>
                     )}
-                  </td>
-                  <td className="nowrap">
-                    <button
-                      className="btn secondary"
-                      disabled={busy || note.busy}
-                      onClick={() => act(() => runNow(id, g.group_id))}
-                    >
-                      Запустить прогон
-                    </button>
                   </td>
                 </tr>
               );

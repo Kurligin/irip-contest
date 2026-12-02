@@ -199,9 +199,12 @@ class TestCase(Base):
 
 
 # columns added after the stand's tables were made; create_all keeps old tables as is
-_TEST_CASE_COLUMNS = {
-    "reference_output": "TEXT",
-    "ref_checked": "BOOLEAN NOT NULL DEFAULT TRUE",
+_NEW_COLUMNS = {
+    "test_cases": {
+        "reference_output": "TEXT",
+        "ref_checked": "BOOLEAN NOT NULL DEFAULT TRUE",
+    },
+    "test_runs": {"output": "TEXT"},
 }
 
 
@@ -212,13 +215,14 @@ def lock_timeout(conn: Connection) -> None:
         conn.execute(text("SET LOCAL lock_timeout = '5s'"))
 
 
-def sync_test_case_columns(conn: Connection) -> None:
-    """Add the new columns of test_cases to an existing table, once."""
+def sync_new_columns(conn: Connection) -> None:
+    """Add the new columns of _NEW_COLUMNS to existing tables, once."""
     lock_timeout(conn)
-    have = {c["name"] for c in inspect(conn).get_columns("test_cases")}
-    for name, ddl in _TEST_CASE_COLUMNS.items():
-        if name not in have:  # constants, not input
-            conn.execute(text(f"ALTER TABLE test_cases ADD COLUMN {name} {ddl}"))
+    for table, columns in _NEW_COLUMNS.items():
+        have = {c["name"] for c in inspect(conn).get_columns(table)}
+        for name, ddl in columns.items():
+            if name not in have:  # constants, not input
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
 
 
 class GroupSettings(Base):
@@ -287,6 +291,11 @@ class TestRun(Base):
     verdict: Mapped[str]
     time_ms: Mapped[int | None]
     memory_kb: Mapped[int | None]
+    # where the test failed: what the work printed (WA), its error (RE) or the
+    # compiler's (CE), cut; the teacher's work page shows it, the student never
+    # deferred: reports and snapshots read the runs of every student, only the work
+    # page needs this
+    output: Mapped[str | None] = mapped_column(Text, deferred=True)
 
     submission: Mapped[Submission] = relationship(back_populates="runs")
     test: Mapped[TestCase] = relationship()
