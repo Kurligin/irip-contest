@@ -19,6 +19,7 @@ from app.models import (
     Course,
     CourseStudent,
     CourseTeacher,
+    ExampleCheck,
     Grade,
     Group,
     GroupSettings,
@@ -144,7 +145,14 @@ def test_submit_code_returns_uploaded_text(
     assert r.status_code == 201
     body = r.json()
     assert body["status_text"] == WAITING
-    assert set(body) == {"id", "created_at", "status_text", "lang", "lang_name"}
+    assert set(body) == {
+        "id",
+        "created_at",
+        "status_text",
+        "lang",
+        "lang_name",
+        "examples",
+    }
     assert (body["lang"], body["lang_name"]) == ("python312", "Python 3.12 (3.12.3)")
     sub = session.get(Submission, body["id"])
     assert sub is not None
@@ -614,3 +622,58 @@ def test_old_submission_shows_variant(
     login(client, world.student)
     history = client.get(f"/api/tasks/{world.second.id}/submissions").json()
     assert history["submissions"][0]["lang"] == "cpp17"
+
+
+# --- statement examples right after a submission -----------------------------
+
+
+def test_submission_queues_its_examples(
+    client: TestClient, session: Session, world: World
+) -> None:
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    created = client.post(url, json={"lang": "python", "source": "print(3)"}).json()
+    assert created["examples"] == {"state": "queued", "text": "Проверяем примеры…"}
+    check = session.get(ExampleCheck, created["id"])
+    assert check is not None and check.status == "queued"
+
+
+@pytest.mark.parametrize(
+    "outcome,failed,text",
+    [
+        ("passed", None, "Примеры пройдены, полная проверка — ночью"),
+        ("ce", None, "Не компилируется"),
+        ("failed", 1, "Не проходит пример 1"),
+        ("unavailable", None, "Проверка примеров недоступна"),
+    ],
+)
+def test_history_tells_how_the_examples_went(
+    client: TestClient,
+    session: Session,
+    world: World,
+    outcome: str,
+    failed: int | None,
+    text: str,
+) -> None:
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    created = client.post(url, json={"lang": "python", "source": "print(3)"}).json()
+    check = session.get(ExampleCheck, created["id"])
+    assert check is not None
+    check.status, check.outcome, check.failed_example = "done", outcome, failed
+    session.commit()
+    [item] = client.get(url).json()["submissions"]
+    assert item["examples"] == {"state": outcome, "text": text}
+    # the full check is still the nightly one
+    assert item["status_text"] == WAITING
+
+
+def test_replaced_submission_says_nothing_about_examples(
+    client: TestClient, world: World
+) -> None:
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    client.post(url, json={"lang": "python", "source": "print(1)"})
+    client.post(url, json={"lang": "python", "source": "print(3)"})
+    new, old = client.get(url).json()["submissions"]
+    assert new["examples"]["state"] == "queued" and old["examples"] is None

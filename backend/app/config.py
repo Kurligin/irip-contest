@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # second sandbox for comparison, used with sandbox = "jobe"
     jobe_url: str = ""
     sandbox: str = "judge0"
+    # statement examples run right after a submission, this many at a time for the
+    # whole service (the worker's own loop); the rest wait in the queue
+    examples_parallel: int = 2
     moodle_url: str = ""
     moodle_ws_token: str = ""
     lti_issuer: str = ""
