@@ -39,12 +39,12 @@ const STATUS: Record<GradeStatus, [string, string]> = {
   graded: ["chip ok", "Оценено"],
 };
 
+/** коротко, как в журнале СДО: «26.11, 22:32» */
 const when = (iso: string | null) =>
   iso
     ? new Intl.DateTimeFormat("ru-RU", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
+        day: "2-digit",
+        month: "2-digit",
         hour: "2-digit",
         minute: "2-digit",
       }).format(new Date(iso))
@@ -76,8 +76,10 @@ type EditProps = {
 };
 
 function EditRow({ student, id, max, colSpan, onSaved, onCancel }: EditProps) {
-  const [total, setTotal] = useState(String(currentTotal(student)));
-  const [comment, setComment] = useState(student.comment);
+  const none = gradeStatus(student) === "none" && student.total === undefined;
+  const [total, setTotal] = useState(none ? "" : String(currentTotal(student)));
+  // без отправок черновик «Не засчитано ничего…» не нужен
+  const [comment, setComment] = useState(none ? "" : student.comment);
   const [locked, setLocked] = useState(student.locked);
   const [error, setError] = useState("");
   const save = () => {
@@ -113,7 +115,7 @@ function EditRow({ student, id, max, colSpan, onSaved, onCancel }: EditProps) {
             <span className="muted">/ {max}</span>
           </label>
           <label className="grow">
-            Комментарий студенту
+            Отзыв
             <textarea
               rows={3}
               autoFocus
@@ -207,8 +209,8 @@ export function TeacherReport() {
       (filter === "all" ||
         (onlyFlags ? hasFlags(s) : gradeStatus(s) === filter)),
   );
-  // студент, задачи, итог, статус, изменение, отзыв
-  const cols = tasks.length + 5;
+  // студент, итог, задачи, статус, изменение
+  const cols = tasks.length + 4;
   const act = (call: Promise<void>) => {
     setError("");
     call.catch((e) => setError(errorText(e)));
@@ -251,7 +253,8 @@ export function TeacherReport() {
           <option value="flagged">С отметками проверки</option>
         </select>
         <span className="spacer"></span>
-        {run && (
+        {/* законченный прогон — не новость; идущий блокирует «Выставить в журнал» */}
+        {run && run.status !== "done" && (
           <span className={RUN[run.status][0]}>{RUN[run.status][1]}</span>
         )}
         {error && <span className="bad-text">{error}</span>}
@@ -284,15 +287,14 @@ export function TeacherReport() {
           <thead>
             <tr>
               <th className="pin">Студент</th>
+              <th className="c">Итог</th>
               {tasks.map((t) => (
                 <th className="c" key={t.n} title={t.title}>
                   {t.n}. {t.short}
                 </th>
               ))}
-              <th className="c">Итог</th>
               <th>Статус</th>
-              <th>Последнее изменение</th>
-              <th>Отзыв</th>
+              <th>Изменено</th>
             </tr>
           </thead>
           <tbody>
@@ -314,6 +316,30 @@ export function TeacherReport() {
                         </span>
                         {s.name}
                       </Link>
+                    </td>
+                    <td
+                      className="c num nowrap click"
+                      title={s.comment || "Изменить итог и отзыв"}
+                      onClick={open}
+                      data-testid="total"
+                    >
+                      {gradeStatus(s) === "none" && s.total === undefined ? (
+                        "—"
+                      ) : (
+                        <>
+                          <b>{currentTotal(s)}</b>
+                          <span className="of"> / {max}</span>
+                        </>
+                      )}
+                      {s.locked && " 🔒"}
+                      {s.total !== undefined && (
+                        <>
+                          {" "}
+                          <span className="edited" title="Изменено вручную">
+                            ✎
+                          </span>
+                        </>
+                      )}
                     </td>
                     {s.scores.map((score, i) => {
                       if (s.submissions[i] === null)
@@ -360,35 +386,10 @@ export function TeacherReport() {
                         </td>
                       );
                     })}
-                    <td
-                      className="c num nowrap click"
-                      title="Изменить итог и отзыв"
-                      onClick={open}
-                      data-testid="total"
-                    >
-                      <b>{currentTotal(s)}</b>
-                      <span className="of"> / {max}</span>
-                      {s.locked && " 🔒"}
-                      {s.total !== undefined && (
-                        <>
-                          {" "}
-                          <span className="edited" title="Изменено вручную">
-                            ✎
-                          </span>
-                        </>
-                      )}
-                    </td>
                     <td className="nowrap">
                       <span className={chip}>{label}</span>
                     </td>
                     <td className="nowrap muted">{when(s.changed)}</td>
-                    <td
-                      className="ellipsis click"
-                      title={s.comment || "Изменить итог и отзыв"}
-                      onClick={open}
-                    >
-                      {s.comment}
-                    </td>
                   </tr>
                   {onlyFlags && (
                     // причины флагов текстом, а не только во всплывающей подсказке
@@ -425,7 +426,14 @@ export function TeacherReport() {
           </tbody>
           <tfoot>
             <tr data-testid="mean-row">
-              <td className="pin">Среднее</td>
+              <td className="pin">Среднее по сдавшим</td>
+              <td className="c num">
+                {mean(
+                  shown.map((s) =>
+                    gradeStatus(s) === "none" ? null : currentTotal(s),
+                  ),
+                )}
+              </td>
               {tasks.map((t, i) => (
                 <td className="c num" key={t.n}>
                   {mean(
@@ -435,14 +443,7 @@ export function TeacherReport() {
                   )}
                 </td>
               ))}
-              <td className="c num">
-                {mean(
-                  shown.map((s) =>
-                    gradeStatus(s) === "none" ? null : currentTotal(s),
-                  ),
-                )}
-              </td>
-              <td colSpan={3}></td>
+              <td colSpan={2}></td>
             </tr>
           </tfoot>
         </table>

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 export type Crumb = { label: string; to?: string };
@@ -21,14 +21,40 @@ type Props = {
   children: ReactNode;
 };
 
+/** Во фрейме Moodle: высота содержимого — родителю, он подстраивает фрейм
+ * (moodle/sdo_look.php), и у страницы одна прокрутка, а не две. Без Moodle — ничего. */
+function useFrameHeight() {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || window.parent === window) return;
+    const send = () =>
+      window.parent.postMessage(
+        {
+          type: "irip:height",
+          // низ содержимого, а не высота окна: иначе фрейм не смог бы стать ниже
+          height: Math.ceil(el.getBoundingClientRect().bottom + window.scrollY) + 24,
+        },
+        "*",
+      );
+    send();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(send);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return ref;
+}
+
 /** Каркас страницы сервиса: шапку, меню и курс рисует Moodle, у нас только содержимое. */
 export function Layout({ title, heading, crumbs = [], children }: Props) {
   useEffect(() => {
     document.title = title;
   }, [title]);
+  const frame = useFrameHeight();
   const embedded = isEmbedded();
   return (
-    <main className={embedded ? "content embedded" : "content"}>
+    <main ref={frame} className={embedded ? "content embedded" : "content"}>
       {crumbs.length > 1 && (
         <nav className="crumbs">
           {crumbs.map((c, i) =>

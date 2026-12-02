@@ -69,6 +69,20 @@ if (is_readable($crest)) {
 $DB->set_field('forum', 'name', 'Объявления', ['type' => 'news', 'name' => 'Announcements']);
 
 set_config('additionalhtmlhead', '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">');
+// The tool inside the page tells its content height (frontend/src/Layout.tsx): the frame
+// grows to it, so the page has one scroll, not a second one inside the frame. Only
+// messages from that frame count; the height is clamped.
+set_config('additionalhtmlfooter', <<<'HTML'
+<script>
+window.addEventListener('message', function (e) {
+  var frame = document.getElementById('contentframe');
+  if (!frame || e.source !== frame.contentWindow) return;
+  if (!e.data || e.data.type !== 'irip:height') return;
+  var h = Math.min(Math.max(Number(e.data.height) || 0, 300), 20000);
+  frame.style.setProperty('height', h + 'px', 'important');
+});
+</script>
+HTML);
 theme_reset_all_caches();
 purge_all_caches();
 cli_writeln('ok: lang=' . $CFG->lang . ' site=' . $site->fullname);

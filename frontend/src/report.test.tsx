@@ -96,7 +96,9 @@ const report = {
       final_score: 9,
       locked_in_person: true,
     }),
-    row(3, "Яковлев Олег", [result(10, null, null), result(11, null, null)]),
+    row(3, "Яковлев Олег", [result(10, null, null), result(11, null, null)], {
+      comment: "Не засчитано ничего: 1 (не сдана), 2 (не сдана).",
+    }),
   ],
 };
 const verdict = (
@@ -185,28 +187,30 @@ describe("отчёт на живом API", () => {
     const rows = await screen.findAllByTestId("student-row");
     expect(rows).toHaveLength(3);
     const head = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    // «Итог» — сразу после имени; отзыв — по клику, не колонкой
     expect(head).toEqual([
       "Студент",
+      "Итог",
       "1. Сумма",
       "2. Слияние",
-      "Итог",
       "Статус",
-      "Последнее изменение",
-      "Отзыв",
+      "Изменено",
     ]);
     const cells = within(rows[0]).getAllByRole("cell");
     expect(cells[0].textContent).toBe("ОПОрлова Полина");
-    expect(cells[1].textContent).toBe("5 / 5");
-    expect(cells[1].className).toContain("ok");
-    expect(cells[2].textContent).toBe("3 / 5");
-    expect(cells[2].className).toContain("bad");
+    expect(cells[1].textContent).toBe("8 / 10");
+    expect(cells[2].textContent).toBe("5 / 5");
+    expect(cells[2].className).toContain("ok");
+    expect(cells[3].textContent).toBe("3 / 5");
+    expect(cells[3].className).toContain("bad");
     expect(
-      within(cells[1]).getByRole("img", {
+      within(cells[2]).getByRole("img", {
         name: "Подозрение на использование ИИ: сильное",
       }),
     ).toBeTruthy();
     expect(cells[4].textContent).toBe("Отправлено для оценивания");
-    expect(cells[5].textContent).toMatch(/2026/);
+    // коротко: «20.11, 18:10»
+    expect(cells[5].textContent).toMatch(/^\d\d\.\d\d, \d\d:\d\d$/);
     expect(rows[1].textContent).toContain("Оценено");
     expect(rows[2].textContent).toContain("Нет ответа");
     expect(screen.queryByTestId("summary")).toBeNull();
@@ -220,7 +224,74 @@ describe("отчёт на живом API", () => {
       within(mean)
         .getAllByRole("cell")
         .map((c) => c.textContent),
-    ).toEqual(["Среднее", "4.5", "3", "8.5", ""]);
+    ).toEqual(["Среднее по сдавшим", "8.5", "4.5", "3", ""]);
+  });
+
+  it("без отправок: итог «—», черновика отзыва нет", async () => {
+    renderAt("/teacher/practice/1/report");
+    const rows = await screen.findAllByTestId("student-row");
+    const total = within(rows[2]).getByTestId("total");
+    expect(total.textContent).toBe("—");
+    await userEvent.click(total);
+    expect(
+      (screen.getByLabelText("Отзыв") as HTMLTextAreaElement).value,
+    ).toBe("");
+  });
+
+  it("отзыв — по клику на итог, не колонкой", async () => {
+    renderAt("/teacher/practice/1/report");
+    const rows = await screen.findAllByTestId("student-row");
+    expect(within(rows[0]).queryByText("ок")).toBeNull();
+    await userEvent.click(within(rows[0]).getByTestId("total"));
+    expect(
+      (screen.getByLabelText("Отзыв") as HTMLTextAreaElement).value,
+    ).toBe("ок");
+  });
+
+  it("прогон завершён — плашки «Проверено» нет", async () => {
+    routes["GET /api/teacher/practices/1/runs"] = {
+      body: [
+        {
+          id: 1,
+          group_id: 5,
+          status: "done",
+          scheduled_at: "2026-11-20T15:10:00Z",
+          started_at: "2026-11-20T15:10:00Z",
+          finished_at: "2026-11-20T15:11:00Z",
+          nightly: false,
+          error: null,
+        },
+      ],
+    };
+    renderAt("/teacher/practice/1/report");
+    await screen.findAllByTestId("student-row");
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).endsWith("/runs")),
+      ).toBe(true),
+    );
+    expect(screen.queryByText("Проверено")).toBeNull();
+  });
+
+  it("во фрейме Moodle сообщает высоту страницы, чтобы не было второй прокрутки", async () => {
+    const post = vi.fn();
+    const parent = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", {
+      value: { postMessage: post },
+      configurable: true,
+    });
+    try {
+      renderAt("/teacher/practice/1/report");
+      await screen.findAllByTestId("student-row");
+      await waitFor(() =>
+        expect(post).toHaveBeenCalledWith(
+          { type: "irip:height", height: expect.any(Number) },
+          "*",
+        ),
+      );
+    } finally {
+      if (parent) Object.defineProperty(window, "parent", parent);
+    }
   });
 
   it("фильтр «С отметками проверки» — причины текстом", async () => {
@@ -285,7 +356,8 @@ describe("отчёт на живом API", () => {
   it("клик по ячейке и по студенту открывает работу", async () => {
     renderAt("/teacher/practice/1/report");
     const row = (await screen.findAllByTestId("student-row"))[0];
-    await userEvent.click(within(row).getAllByRole("cell")[2]);
+    // студент, итог, задача 1, задача 2
+    await userEvent.click(within(row).getAllByRole("cell")[3]);
     expect((await screen.findByRole("heading", { level: 2 })).textContent).toBe(
       "Орлова Полина · Задача 2. Слияние",
     );
@@ -315,13 +387,16 @@ describe("отчёт на живом API", () => {
     expect((screen.getByLabelText("Итог") as HTMLInputElement).disabled).toBe(
       true,
     );
-    await userEvent.type(screen.getByLabelText("Комментарий студенту"), "очно");
+    await userEvent.type(screen.getByLabelText("Отзыв"), "очно");
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     expect(sent("PUT", "/api/teacher/grades/2/1")).toEqual({
       final_comment: "очно",
       locked_in_person: true,
     });
-    expect(await screen.findByText("очно")).toBeTruthy();
+    // отзыв — в подсказке итога и в раскрытой строке, не колонкой
+    await waitFor(() =>
+      expect(screen.getAllByTestId("total")[1].getAttribute("title")).toBe("очно"),
+    );
   });
 
   it("правка итога шлёт PUT и ставит ✎", async () => {
