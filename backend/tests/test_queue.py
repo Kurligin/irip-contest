@@ -398,6 +398,22 @@ def test_requeue_interrupted(session: Session) -> None:
     assert batch.status == "queued" and done.status == "done"
 
 
+def test_worker_start_adds_draft_columns_before_the_app(session: Session) -> None:
+    from sqlalchemy import inspect, text
+
+    from app.queue import on_start
+
+    # a tasks table from before drafts, the app not started yet
+    session.execute(text("ALTER TABLE tasks DROP COLUMN draft_note"))
+    session.execute(text("ALTER TABLE tasks DROP COLUMN draft"))
+    session.commit()
+
+    on_start(session)
+
+    columns = {c["name"] for c in inspect(session.connection()).get_columns("tasks")}
+    assert {"draft", "draft_note"} <= columns
+
+
 def test_student_counted_in_primary_group_only(session: Session) -> None:
     practice, first = _practice(session, (2.0,))
     second = Group(course_id=first.course_id, moodle_group_id=2, name="G2")
@@ -454,7 +470,7 @@ def test_worker_loop_passes_the_analyzer(monkeypatch: pytest.MonkeyPatch) -> Non
         raise asyncio.CancelledError  # stop the endless loop after one poll
 
     monkeypatch.setattr(queue, "run_once", first_poll)
-    monkeypatch.setattr(queue, "requeue_interrupted", lambda session: None)
+    monkeypatch.setattr(queue, "on_start", lambda session: None)
     monkeypatch.setattr(queue, "SessionLocal", lambda: contextlib.nullcontext())
     monkeypatch.setattr(queue, "get_sandbox", lambda settings: FakeSandbox())
     with pytest.raises(asyncio.CancelledError):

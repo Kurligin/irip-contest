@@ -13,6 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi import UploadFile as FastAPIUploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_teacher
@@ -31,6 +32,8 @@ from app.judging.taskgen import Difficulty, write_draft
 from app.llm import LLMClient, LLMUnavailable
 from app.materials import (
     MAX_FILE_BYTES,
+    MAX_FILES,
+    OVER_BUDGET,
     ExtractError,
     build_tree,
     course_tree,
@@ -38,16 +41,20 @@ from app.materials import (
     read_moodle,
     select_fragments,
     text_leaves,
+    within_budget,
 )
 from app.models import LANGS, GenerationJob, Material, Practice, Task
 from app.moodle_ws import MoodleError
 from app.sandbox.base import Sandbox, SandboxUnavailable
+from app.sandbox.langs import canonical
 
 router = APIRouter(prefix="/api/teacher")
 log = logging.getLogger("app.api.materials")
 
-# a run longer than this was cut by a restart: it is shown as failed
-STALE = timedelta(minutes=30)
+# a run is cancelled after this; one cut by a restart is failed on start
+TIMEOUT = timedelta(minutes=30)
+# memory of a draft when the sandbox does not tell its maximum: any sandbox runs it
+SAFE_MEMORY_MB = 256
 UPLOAD_SUFFIXES = (".pdf", ".docx", ".pptx", ".txt", ".md")
 
 
@@ -164,7 +171,7 @@ def delete_material(material_id: int, user: UserDep, session: SessionDep) -> Res
 
 
 class GenerateIn(BaseModel):
-    material_ids: list[str] = Field(default_factory=list, max_length=500)
+    material_ids: list[str] = Field(default_factory=list, max_length=200)
     own_ids: list[int] = Field(default_factory=list, max_length=100)
     prompt: str = Field(min_length=3, max_length=4000)  # what the task checks
     difficulty: Difficulty = "medium"
@@ -183,12 +190,8 @@ class JobOut(BaseModel):
     finished_at: datetime | None
 
 
-def _stale(job: GenerationJob) -> bool:
-    return job.status == "running" and job.created_at < datetime.now(UTC) - STALE
-
-
 def _job_out(job: GenerationJob) -> JobOut:
-    out = JobOut(
+    return JobOut(
         id=job.id,
         practice_id=job.practice_id,
         status=job.status,
@@ -199,9 +202,6 @@ def _job_out(job: GenerationJob) -> JobOut:
         created_at=job.created_at,
         finished_at=job.finished_at,
     )
-    if _stale(job):
-        out.status, out.error = "failed", "Генерация прервалась, запустите ещё раз"
-    return out
 
 
 @router.post("/practices/{practice_id}/generate", status_code=202)
@@ -214,14 +214,6 @@ def generate(
     background: BackgroundTasks,
 ) -> JobOut:
     """Start making `count` draft tasks; poll GET /generation/{id}."""
-    running = session.scalars(
-        select(GenerationJob).where(
-            GenerationJob.practice_id == practice.id,
-            GenerationJob.status == "running",
-        )
-    ).all()
-    if any(not _stale(j) for j in running):
-        raise HTTPException(409, "Задачи уже создаются, дождитесь окончания")
     own = session.scalars(
         select(Material.id).where(
             Material.id.in_(body.own_ids),
@@ -233,7 +225,11 @@ def generate(
         raise HTTPException(404, "Материал не найден")
     job = GenerationJob(practice_id=practice.id, stage="Читаю материалы…")
     session.add(job)
-    session.commit()
+    try:  # the one-running index, not a select: two clicks at once both see none
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, "Задачи уже создаются, дождитесь окончания") from None
     background.add_task(_run, job.id, body, llm, sandbox)
     return _job_out(job)
 
@@ -262,17 +258,22 @@ def last_generation(practice: PracticeDep, session: SessionDep) -> JobOut | None
     return _job_out(job) if job else None
 
 
-def _base_task(practice: Practice) -> Task:
-    """Languages, limits and points as in the practice's last task."""
+def _base_task(practice: Practice, sandbox: Sandbox) -> Task:
+    """Languages, limits and points as in the practice's last task, cut to what
+    the sandbox runs: a draft the sandbox refuses would fail every student."""
     last = practice.tasks[-1] if practice.tasks else None
+    runs = canonical(sandbox.languages())
+    languages = [k for k in canonical(last.languages if last else LANGS) if k in runs]
+    # shortcut: sandboxes do not tell their memory maximum yet, SAFE_MEMORY_MB then
+    max_memory = getattr(sandbox, "max_memory_mb", SAFE_MEMORY_MB)
     return Task(
         practice_id=practice.id,
         position=0,
         title="",
         examples=[],
-        languages=list(last.languages) if last else list(LANGS),
+        languages=languages or [k for k in canonical(LANGS) if k in runs] or runs,
         time_limit_ms=last.time_limit_ms if last else 1000,
-        memory_mb=last.memory_mb if last else 256,
+        memory_mb=min(last.memory_mb if last else 256, max_memory),
         max_score=last.max_score if last else 10.0,
         scoring=last.scoring if last else "proportional",
     )
@@ -281,24 +282,33 @@ def _base_task(practice: Practice) -> Task:
 async def _materials(
     session: Session, practice: Practice, body: GenerateIn, skipped: list[str]
 ) -> list[tuple[str, str]]:
+    """Own materials first, then the course's, within the budget of one run."""
+    own = [
+        (m.name, m.text)
+        for m in session.scalars(
+            select(Material)
+            .where(Material.id.in_(body.own_ids), Material.practice_id == practice.id)
+            .order_by(Material.id)
+        )
+    ]
     texts: list[tuple[str, str]] = []
-    if body.material_ids:
+    settings = get_settings()
+    if body.material_ids and not (settings.moodle_url and settings.moodle_ws_token):
+        skipped.append("Материалы курса недоступны: нет доступа к СДО")
+    elif body.material_ids:
         try:
             async with httpx.AsyncClient(timeout=30) as client:
                 sections = await course_tree(client, practice.course)
             tree = build_tree(sections, practice.lti_resource_link_id)
             leaves = text_leaves(tree, set(body.material_ids))
-            texts, failed = await read_moodle(session, practice.course, leaves)
+            room = max(0, MAX_FILES - len(own))  # not downloaded past the budget
+            skipped += [f"{leaf.name}: {OVER_BUDGET}" for leaf in leaves[room:]]
+            texts, failed = await read_moodle(session, practice.course, leaves[:room])
             skipped += failed
         except MoodleError as e:
             log.warning("materials of practice %s: %s", practice.id, e)
             skipped.append("материалы курса: СДО не ответило")
-    own = session.scalars(
-        select(Material)
-        .where(Material.id.in_(body.own_ids), Material.practice_id == practice.id)
-        .order_by(Material.id)
-    )
-    return texts + [(m.name, m.text) for m in own]
+    return within_budget(own + texts, skipped)
 
 
 async def _run(job_id: int, body: GenerateIn, llm: LLMClient, sandbox: Sandbox) -> None:
@@ -313,45 +323,54 @@ async def _run(job_id: int, body: GenerateIn, llm: LLMClient, sandbox: Sandbox) 
             session.commit()
 
         try:
-            texts = await _materials(session, practice, body, skipped)
-            fragments = select_fragments(body.prompt, texts)
-            done: list[str] = []
-            for i in range(1, body.count + 1):
-                of = f"задачи {i} из {body.count}"
-                stage(f"Пишу условие {of}…")
-                base = _base_task(practice)
-                session.commit()
-                try:
-                    draft = await write_draft(
-                        llm,
-                        sandbox,
-                        base,
-                        body.prompt,
-                        fragments,
-                        body.difficulty,
-                        done,
-                        lambda s, of=of: stage(f"{s} {of}…"),
+            async with asyncio.timeout(TIMEOUT.total_seconds()):
+                texts = await _materials(session, practice, body, skipped)
+                fragments = await asyncio.to_thread(
+                    select_fragments, body.prompt, texts
+                )
+                done: list[str] = []
+                for i in range(1, body.count + 1):
+                    of = f"задачи {i} из {body.count}"
+                    stage(f"Пишу условие {of}…")
+                    base = _base_task(practice, sandbox)
+                    session.commit()
+                    try:
+                        draft = await write_draft(
+                            llm,
+                            sandbox,
+                            base,
+                            body.prompt,
+                            fragments,
+                            body.difficulty,
+                            done,
+                            lambda s, of=of: stage(f"{s} {of}…"),
+                        )
+                    except ValueError as e:  # a DraftError or not JSON twice
+                        skipped.append(f"задача {i}: {e}")
+                        continue
+                    session.expire(practice, ["tasks"])
+                    task = draft.task
+                    task.position = (
+                        max((t.position for t in practice.tasks), default=0) + 1
                     )
-                except ValueError as e:  # a DraftError or not JSON twice
-                    skipped.append(f"задача {i}: {e}")
-                    continue
-                session.expire(practice, ["tasks"])
-                task = draft.task
-                task.position = max((t.position for t in practice.tasks), default=0) + 1
-                task.draft_note = "; ".join(draft.notes)
-                session.add(task)
-                session.flush()
-                for t in draft.tests:
-                    t.task_id = task.id
-                session.add_all(draft.tests)
-                if draft.second is not None:
-                    draft.second.task_id = task.id
-                    session.add(draft.second)
-                job.task_ids = [*job.task_ids, task.id]
-                session.commit()
-                done.append(task.title)
+                    task.draft_note = "; ".join(draft.notes)
+                    session.add(task)
+                    session.flush()
+                    for t in draft.tests:
+                        t.task_id = task.id
+                    session.add_all(draft.tests)
+                    if draft.second is not None:
+                        draft.second.task_id = task.id
+                        session.add(draft.second)
+                    job.task_ids = [*job.task_ids, task.id]
+                    session.commit()
+                    done.append(task.title)
             job.status = "done"
             job.stage = "Готово" if job.task_ids else "Задачи не получились"
+        except TimeoutError:
+            session.rollback()
+            job.status = "failed"
+            job.error = "Генерация шла дольше 30 минут, запустите ещё раз"
         except LLMUnavailable as e:
             session.rollback()
             log.warning("generation %s: model unavailable: %s", job_id, e)
@@ -373,7 +392,14 @@ async def _run(job_id: int, body: GenerateIn, llm: LLMClient, sandbox: Sandbox) 
 
 @router.post("/tasks/{task_id}/publish")
 def publish_task(task: TaskDep, session: SessionDep) -> TaskOut:
-    """Students see the task, runs judge it, the report and grades count it."""
+    """Students see the task, runs judge it, the report and grades count it.
+    Not without a reference and a working test: every run would end in error."""
+    if not task.reference_source:
+        raise HTTPException(409, "Нельзя опубликовать: у задачи нет эталона")
+    if not any(t.valid for t in task.tests):
+        raise HTTPException(
+            409, "Нельзя опубликовать: нет ни одного теста, который проходит эталон"
+        )
     task.draft, task.draft_note = False, ""
     session.commit()
     session.expire(task.practice, ["live_tasks"])

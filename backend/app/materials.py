@@ -34,8 +34,17 @@ CONTEXT = 12_000  # characters of fragments in one prompt
 TEXT_SUFFIXES = (".pdf", ".docx", ".pptx", ".txt", ".md", ".html", ".htm")
 # modules whose text we read; the rest (url, quiz, forum, lti, ...) show greyed out
 TEXT_MODULES = ("resource", "folder", "page", "book", "lesson")
-# an XML part of a DOCX/PPTX bigger than this is a zip bomb, not a lecture
-MAX_XML_BYTES = 50 * 1024 * 1024
+# an XML part of a DOCX/PPTX bigger than this is a zip bomb, not a lecture,
+# and so are all the parts of one file read together past MAX_UNZIPPED
+MAX_XML_BYTES = 10 * 1024 * 1024
+MAX_UNZIPPED = 30 * 1024 * 1024
+# one generation reads at most this much, the rest is skipped with the reason
+MAX_FILES = 50
+MAX_CHARS = 3_000_000
+OVER_BUDGET = (
+    f"не прочитан: на одну генерацию не больше {MAX_FILES} файлов "
+    f"и {MAX_CHARS // 10**6} млн символов"
+)
 
 
 class ExtractError(ValueError):
@@ -61,21 +70,37 @@ def _pdf(data: bytes) -> str:
     return "\n\n".join(parts)
 
 
-def _xml(zf: zipfile.ZipFile, name: str) -> ElementTree.Element:
-    if zf.getinfo(name).file_size > MAX_XML_BYTES:
-        raise ExtractError("файл слишком большой после распаковки")
-    data = zf.read(name)
-    # no DTD, no entities: Office never writes them; checked over the whole part,
-    # a long comment before the root would push a DOCTYPE past any prefix
-    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+class _NoDTD(ElementTree.TreeBuilder):
+    """Office never writes a DTD; refused by the parser itself, so in UTF-16 too,
+    where a byte search for "<!DOCTYPE" finds nothing."""
+
+    def doctype(self, name: Any, pubid: Any, system: Any) -> None:
         raise ExtractError("в файле недопустимая разметка")
-    return ElementTree.fromstring(data)
+
+
+class _Parts:
+    """XML parts of one DOCX/PPTX, their unpacked sizes counted together."""
+
+    def __init__(self, zf: zipfile.ZipFile) -> None:
+        self.zf, self.total = zf, 0
+
+    def xml(self, name: str) -> ElementTree.Element:
+        size = self.zf.getinfo(name).file_size  # zipfile never unpacks past it
+        self.total += size
+        if size > MAX_XML_BYTES or self.total > MAX_UNZIPPED:
+            raise ExtractError("файл слишком большой после распаковки")
+        parser = ElementTree.XMLParser(target=_NoDTD())
+        parser.feed(self.zf.read(name))
+        return parser.close()
 
 
 def _paragraphs(root: ElementTree.Element, ns: str) -> list[str]:
     """Text of every <ns:p>: its <ns:t> runs joined, tabs and breaks kept."""
     out = []
+    size = 0
     for p in root.iter(f"{{{ns}}}p"):
+        if size > MAX_TEXT:
+            break
         runs = []
         for el in p.iter():
             tag = el.tag.rsplit("}", 1)[-1]
@@ -86,6 +111,7 @@ def _paragraphs(root: ElementTree.Element, ns: str) -> list[str]:
             elif tag in ("br", "cr"):
                 runs.append("\n")
         out.append("".join(runs))
+        size += len(out[-1])
     return out
 
 
@@ -95,7 +121,7 @@ A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 
 def _docx(data: bytes) -> str:
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        return "\n".join(_paragraphs(_xml(zf, "word/document.xml"), W))
+        return "\n".join(_paragraphs(_Parts(zf).xml("word/document.xml"), W))
 
 
 def _pptx(data: bytes) -> str:
@@ -104,10 +130,13 @@ def _pptx(data: bytes) -> str:
             (n for n in zf.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
             key=lambda n: int(re.sub(r"\D", "", n)),
         )
-        return "\n\n".join(
-            f"Слайд {i}\n" + "\n".join(_paragraphs(_xml(zf, n), A))
-            for i, n in enumerate(slides, 1)
-        )
+        parts, out, size = _Parts(zf), [], 0
+        for i, n in enumerate(slides, 1):
+            if size > MAX_TEXT:
+                break
+            out.append(f"Слайд {i}\n" + "\n".join(_paragraphs(parts.xml(n), A)))
+            size += len(out[-1])
+        return "\n\n".join(out)
 
 
 class _HTMLText(HTMLParser):
@@ -263,6 +292,20 @@ def select_fragments(
     return [pieces[i] for i in sorted(chosen)]
 
 
+def within_budget(
+    texts: list[tuple[str, str]], skipped: list[str]
+) -> list[tuple[str, str]]:
+    """The first texts up to MAX_FILES and MAX_CHARS; the rest named in `skipped`."""
+    kept, total = [], 0
+    for name, text in texts:
+        if len(kept) >= MAX_FILES or total + len(text) > MAX_CHARS:
+            skipped.append(f"{name}: {OVER_BUDGET}")
+            continue
+        kept.append((name, text))
+        total += len(text)
+    return kept
+
+
 # --- the course tree ------------------------------------------------------------
 
 
@@ -390,7 +433,7 @@ async def _read_leaf(client: httpx.AsyncClient, leaf: Node) -> str:
             f"<h3>{page.get('title', '')}</h3>{page.get('contents', '')}"
             for page in (p.get("page") or {} for p in pages.get("pages") or [])
         )
-        text = html_to_text(html)
+        text = await asyncio.to_thread(html_to_text, html)
         if not text:
             raise ExtractError("у лекции нет текста или нет прав на её страницы")
         return text

@@ -6,11 +6,13 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Text,
     TypeDecorator,
     UniqueConstraint,
     inspect,
     text,
+    update,
 )
 from sqlalchemy.engine import Connection, Dialect
 from sqlalchemy.ext.mutable import MutableDict, MutableList
@@ -367,6 +369,16 @@ class GenerationJob(Base):
     """A background run of task generation from materials, polled by the teacher."""
 
     __tablename__ = "generation_jobs"
+    # one run per practice at a time: two clicks at once get the second a 409
+    __table_args__ = (
+        Index(
+            "generation_jobs_one_running",
+            "practice_id",
+            unique=True,
+            sqlite_where=text("status = 'running'"),
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     practice_id: Mapped[int] = mapped_column(ForeignKey("practices.id"))
@@ -397,3 +409,19 @@ def sync_draft_columns(conn: Connection) -> None:
         conn.execute(
             text("ALTER TABLE tasks ADD COLUMN draft_note TEXT NOT NULL DEFAULT ''")
         )
+
+
+def sync_generation_jobs(conn: Connection) -> None:
+    """On app start: runs left `running` were cut by the restart (they live in the
+    app process), so they are failed; then the one-running index of an old table."""
+    conn.execute(
+        update(GenerationJob)
+        .where(GenerationJob.status == "running")
+        .values(
+            status="failed",
+            error="Прервано перезапуском, запустите ещё раз",
+            finished_at=datetime.now(UTC),
+        )
+    )
+    for index in GenerationJob.__table__.indexes:
+        index.create(conn, checkfirst=True)

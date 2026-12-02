@@ -9,6 +9,7 @@ from app.models import (
     Analysis,
     Course,
     CourseTeacher,
+    GenerationJob,
     Grade,
     Group,
     Practice,
@@ -237,3 +238,54 @@ def test_draft_columns_added_to_an_old_tasks_table() -> None:
         row = conn.execute(text("SELECT draft, draft_note FROM tasks")).one()
     assert {"draft", "draft_note"} <= columns
     assert tuple(row) == (0, "")  # old tasks stay published
+
+
+def test_one_running_generation_per_practice(session: Session) -> None:
+    practice = _practice(session)
+    session.add_all(
+        [
+            GenerationJob(practice_id=practice.id, status="done"),
+            GenerationJob(practice_id=practice.id, status="failed"),
+            GenerationJob(practice_id=practice.id),
+        ]
+    )
+    session.flush()
+    session.add(GenerationJob(practice_id=practice.id))
+    with pytest.raises(IntegrityError):
+        session.flush()
+
+
+def test_generation_sync_fails_interrupted_runs_and_adds_the_index() -> None:
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.models import sync_generation_jobs
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        # the table as the first version made it: no index
+        conn.execute(
+            text(
+                "CREATE TABLE generation_jobs (id INTEGER PRIMARY KEY, practice_id "
+                "INTEGER, status VARCHAR(32), stage TEXT, task_ids JSON, skipped "
+                "JSON, error TEXT, created_at DATETIME, finished_at DATETIME)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO generation_jobs (id, practice_id, status, error) "
+                "VALUES (1, 7, 'running', ''), (2, 7, 'running', ''), "
+                "(3, 7, 'done', '')"
+            )
+        )
+        sync_generation_jobs(conn)
+        sync_generation_jobs(conn)  # idempotent
+        rows = conn.execute(
+            text("SELECT status, error FROM generation_jobs ORDER BY id")
+        ).all()
+        indexes = [i["name"] for i in inspect(conn).get_indexes("generation_jobs")]
+    assert [tuple(r) for r in rows] == [
+        ("failed", "Прервано перезапуском, запустите ещё раз"),
+        ("failed", "Прервано перезапуском, запустите ещё раз"),
+        ("done", ""),
+    ]
+    assert indexes == ["generation_jobs_one_running"]

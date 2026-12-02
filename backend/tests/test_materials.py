@@ -9,6 +9,7 @@ import respx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import materials
 from app.config import get_settings
 from app.materials import (
     CHUNK,
@@ -20,6 +21,7 @@ from app.materials import (
     select_fragments,
     stem,
     text_leaves,
+    within_budget,
 )
 from app.models import Course, Material
 
@@ -144,6 +146,53 @@ def test_txt_in_cp1251() -> None:
 def test_unreadable_files_raise_extract_error(name: str, data: bytes) -> None:
     with pytest.raises(ExtractError):
         extract_text(name, data)
+
+
+def bytes_zip(files: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zf:
+        for name, content in files.items():
+            zf.writestr(name, content)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le"])
+def test_dtd_refused_in_utf16(encoding: str) -> None:
+    # no "<!DOCTYPE" bytes in these: a byte check misses them, the parser does not
+    part = '<!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>'.encode(encoding)
+    with pytest.raises(ExtractError, match="недопустимая разметка"):
+        extract_text("bomb.docx", bytes_zip({"word/document.xml": part}))
+
+
+def test_pptx_parts_unpacked_together_are_limited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = make_zip({f"ppt/slides/slide{i}.xml": slide("x" * 100) for i in (1, 2)})
+    assert extract_text("ok.pptx", data)
+    one = zipfile.ZipFile(io.BytesIO(data)).getinfo("ppt/slides/slide1.xml")
+    monkeypatch.setattr(materials, "MAX_UNZIPPED", one.file_size + 10)
+    with pytest.raises(ExtractError, match="после распаковки"):
+        extract_text("bomb.pptx", data)
+
+
+def test_pptx_stops_reading_at_max_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(materials, "MAX_TEXT", 10)
+    data = make_zip(
+        {
+            "ppt/slides/slide1.xml": slide("x" * 20),
+            "ppt/slides/slide2.xml": "not xml",  # never parsed: the text is full
+        }
+    )
+    assert extract_text("long.pptx", data).startswith("Слайд 1")
+
+
+def test_budget_keeps_the_first_texts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(materials, "MAX_FILES", 2)
+    monkeypatch.setattr(materials, "MAX_CHARS", 10)
+    skipped: list[str] = []
+    texts = [("a", "12345"), ("b", "1234567"), ("c", "123"), ("d", "1")]
+    assert within_budget(texts, skipped) == [("a", "12345"), ("c", "123")]
+    assert skipped == [f"b: {materials.OVER_BUDGET}", f"d: {materials.OVER_BUDGET}"]
 
 
 # --- fragments --------------------------------------------------------------------
