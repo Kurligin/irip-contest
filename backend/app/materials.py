@@ -65,7 +65,9 @@ def _xml(zf: zipfile.ZipFile, name: str) -> ElementTree.Element:
     if zf.getinfo(name).file_size > MAX_XML_BYTES:
         raise ExtractError("файл слишком большой после распаковки")
     data = zf.read(name)
-    if b"<!DOCTYPE" in data[:2000]:  # no entities: Office never writes a DOCTYPE
+    # no DTD, no entities: Office never writes them; checked over the whole part,
+    # a long comment before the root would push a DOCTYPE past any prefix
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
         raise ExtractError("в файле недопустимая разметка")
     return ElementTree.fromstring(data)
 

@@ -125,6 +125,15 @@ def test_txt_in_cp1251() -> None:
         ("broken.docx", b"not a zip"),
         ("broken.pdf", b"%PDF-1.4 garbage"),
         (
+            "late-bomb.docx",
+            make_zip(
+                {
+                    "word/document.xml": "<!--" + "x" * 5000 + "-->"
+                    '<!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>'
+                }
+            ),
+        ),
+        (
             "bomb.docx",
             make_zip(
                 {"word/document.xml": '<!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>'}
