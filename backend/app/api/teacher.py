@@ -22,7 +22,7 @@ from pydantic import (
     computed_field,
 )
 from sqlalchemy import delete, distinct, func, inspect, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from app.analysis.constructs import CATALOG
 from app.api.deps import current_user, require_teacher
@@ -1118,7 +1118,14 @@ def get_submission(
     if sub is None:
         raise HTTPException(404, "Отправка не найдена")
     require_teacher(user, sub.task.practice.course_id, session)
-    runs = {r.test_id: r for r in sub.runs}
+    runs = {
+        r.test_id: r
+        for r in session.scalars(
+            select(TestRun)
+            .where(TestRun.submission_id == sub.id)
+            .options(undefer(TestRun.output))  # deferred everywhere but here
+        )
+    }
     tests = [_verdict(t, runs.get(t.id)) for t in sub.task.tests]
     analysis = session.get(Analysis, sub.id)
     return SubmissionOut(

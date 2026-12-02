@@ -293,7 +293,9 @@ class TestRun(Base):
     memory_kb: Mapped[int | None]
     # where the test failed: what the work printed (WA), its error (RE) or the
     # compiler's (CE), cut; the teacher's work page shows it, the student never
-    output: Mapped[str | None] = mapped_column(Text)
+    # deferred: reports and snapshots read the runs of every student, only the work
+    # page needs this
+    output: Mapped[str | None] = mapped_column(Text, deferred=True)
 
     submission: Mapped[Submission] = relationship(back_populates="runs")
     test: Mapped[TestCase] = relationship()

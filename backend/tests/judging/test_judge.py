@@ -58,13 +58,34 @@ async def test_output_kept_where_the_test_failed(session: Session) -> None:
 
 
 @pytest.mark.anyio
-async def test_compile_error_kept_as_the_output(session: Session) -> None:
+async def test_compile_error_kept_once(session: Session) -> None:
+    """The compiler says the same for every test: kept at the first one only."""
+    sub = _submission(session, [("1\n", "1\n"), ("2\n", "4\n")])
+    ce = run("ce", compile_output="error: x")
+    sandbox = FakeSandbox({"code": {"1\n": ce, "2\n": ce}})
+
+    runs = await judge_submission(session, sandbox, sub)
+
+    assert [(r.verdict, r.output) for r in runs] == [("CE", "error: x"), ("CE", None)]
+
+
+@pytest.mark.anyio
+async def test_output_not_loaded_with_the_runs(session: Session) -> None:
+    """Reports and snapshots read sub.runs for every student: the output (up to
+    64 KB a test) waits until a work page asks for it."""
+    from sqlalchemy import inspect
+
     sub = _submission(session, [("1\n", "1\n")])
-    sandbox = FakeSandbox({"code": {"1\n": run("ce", compile_output="error: x")}})
+    sandbox = FakeSandbox({"code": {"1\n": ok("5\n")}})
+    await judge_submission(session, sandbox, sub)
+    session.commit()
+    session.expire_all()
 
-    [r] = await judge_submission(session, sandbox, sub)
-
-    assert (r.verdict, r.output) == ("CE", "error: x")
+    loaded = session.get(Submission, sub.id)
+    assert loaded is not None
+    [r] = loaded.runs
+    assert "output" in inspect(r).unloaded
+    assert r.output == "5\n"  # still there when asked
 
 
 @pytest.mark.anyio

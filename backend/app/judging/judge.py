@@ -49,8 +49,13 @@ async def judge_submission(
     session.flush()
     session.expire(sub, ["runs"])
     runs = []
+    compiler_said = False
     for test, result in zip(tests, results, strict=True):
         verdict = verdict_for(result, test.expected)
+        output = _output(verdict, result)
+        if verdict == "CE":
+            # the same message for every test: kept at the first one only
+            output, compiler_said = (None if compiler_said else output), True
         runs.append(
             TestRun(
                 submission=sub,
@@ -58,7 +63,7 @@ async def judge_submission(
                 verdict=verdict,
                 time_ms=result.time_ms,
                 memory_kb=result.memory_kb,
-                output=_output(verdict, result),
+                output=output,
             )
         )
     session.add_all(runs)
