@@ -382,13 +382,14 @@ def test_draft_takes_only_what_the_sandbox_runs(
     fakes.llm = FakeLLM(json_answers=(draft(), items(*FULL)), code_answers=("SECOND",))
     fakes.sandbox = FakeSandbox({"REF": sums(), "SECOND": sums()})
     fakes.sandbox.runs = ["python312", "cpp17"]
+    fakes.sandbox.max_memory_mb = 256
 
     job = generate(client, world).json()
     job = client.get(f"/api/teacher/generation/{job['id']}").json()
 
     task = session.get(Task, job["task_ids"][0])
     assert task.languages == ["python312"]  # the fake sandbox runs python and cpp
-    assert task.memory_mb == 256  # the sandbox does not tell its maximum
+    assert task.memory_mb == 256  # the sandbox's maximum
 
 
 def test_draft_is_hidden_from_students_report_and_grades(

@@ -54,7 +54,6 @@ log = logging.getLogger("app.api.materials")
 # a run is cancelled after this; one cut by a restart is failed on start
 TIMEOUT = timedelta(minutes=30)
 # memory of a draft when the sandbox does not tell its maximum: any sandbox runs it
-SAFE_MEMORY_MB = 256
 UPLOAD_SUFFIXES = (".pdf", ".docx", ".pptx", ".txt", ".md")
 
 
@@ -264,16 +263,14 @@ def _base_task(practice: Practice, sandbox: Sandbox) -> Task:
     last = practice.tasks[-1] if practice.tasks else None
     runs = canonical(sandbox.languages())
     languages = [k for k in canonical(last.languages if last else LANGS) if k in runs]
-    # shortcut: sandboxes do not tell their memory maximum yet, SAFE_MEMORY_MB then
-    max_memory = getattr(sandbox, "max_memory_mb", SAFE_MEMORY_MB)
     return Task(
         practice_id=practice.id,
         position=0,
         title="",
         examples=[],
         languages=languages or [k for k in canonical(LANGS) if k in runs] or runs,
-        time_limit_ms=last.time_limit_ms if last else 1000,
-        memory_mb=min(last.memory_mb if last else 256, max_memory),
+        time_limit_ms=min(last.time_limit_ms if last else 1000, sandbox.max_time_ms),
+        memory_mb=min(last.memory_mb if last else 256, sandbox.max_memory_mb),
         max_score=last.max_score if last else 10.0,
         scoring=last.scoring if last else "proportional",
     )
