@@ -381,6 +381,7 @@ def test_draft_takes_only_what_the_sandbox_runs(
     login(client, world.teacher)
     fakes.llm = FakeLLM(json_answers=(draft(), items(*FULL)), code_answers=("SECOND",))
     fakes.sandbox = FakeSandbox({"REF": sums(), "SECOND": sums()})
+    fakes.sandbox.runs = ["python312", "cpp17"]
 
     job = generate(client, world).json()
     job = client.get(f"/api/teacher/generation/{job['id']}").json()
