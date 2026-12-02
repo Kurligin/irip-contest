@@ -882,3 +882,51 @@ describe("статус и отметки строки", () => {
     ).toBeTruthy();
   });
 });
+
+describe("черновик задачи", () => {
+  // черновик между задачами: строки отчёта — только по опубликованным (live_tasks)
+  beforeEach(() => {
+    routes["GET /api/teacher/practices/1"] = {
+      body: {
+        ...practice,
+        tasks: [
+          task(10, 0, "Сумма"),
+          { ...task(12, 1, "Черновик"), draft: true },
+          task(11, 2, "Слияние"),
+        ],
+      },
+    };
+  });
+
+  it("не колонка отчёта: баллы и итог в своих задачах", async () => {
+    renderAt("/teacher/practice/1/report");
+    const rows = await screen.findAllByTestId("student-row");
+    const head = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    expect(head).toEqual([
+      "Студент",
+      "Итог",
+      "1. Сумма",
+      "2. Слияние",
+      "Статус",
+      "Изменено",
+    ]);
+    const cells = within(rows[0]).getAllByRole("cell");
+    expect(cells[1].textContent).toBe("8 / 10");
+    expect(cells[3].textContent).toBe("3 / 5");
+  });
+
+  it("работа по номеру и по отправке — та же задача, что в отчёте", async () => {
+    const heading = () => screen.findByRole("heading", { level: 2 });
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    expect((await heading()).textContent).toBe(
+      "Орлова Полина · Задача 2. Слияние",
+    );
+  });
+
+  it("адрес work/:sid при черновике перед задачей", async () => {
+    renderAt("/teacher/practice/1/work/101");
+    expect((await screen.findByRole("heading", { level: 2 })).textContent).toBe(
+      "Орлова Полина · Задача 2. Слияние",
+    );
+  });
+});

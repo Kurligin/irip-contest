@@ -138,6 +138,15 @@ def test_no_examples_no_check(session: Session) -> None:
     assert check is None
 
 
+def test_draft_task_no_check(session: Session) -> None:
+    """The teacher tries a draft out: no examples queue for it, as no nightly run."""
+    task = _task(session)
+    task.draft = True
+    _, check = _submit(session, task, "x")
+    assert check is None
+    assert session.query(ExampleCheck).count() == 0
+
+
 def test_claims_at_most_the_limit_oldest_first(session: Session) -> None:
     task = _task(session)
     checks = [_submit(session, task, f"s{i}")[1] for i in range(3)]

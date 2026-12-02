@@ -23,7 +23,7 @@ from app.models import (
     GroupSettings,
     Practice,
     Submission,
-    sync_draft_columns,
+    sync_schema,
 )
 from app.sandbox import get_sandbox
 from app.sandbox.base import Sandbox
@@ -279,9 +279,9 @@ async def run_once(
 
 
 def on_start(session: Session) -> None:
-    """The worker may start before the app: columns the app adds on its start
-    are added here too, or every query of tasks fails on an old table."""
-    sync_draft_columns(session.connection())
+    """The worker may start before the app: it brings the schema up to the models
+    as the app does, or every query of tasks fails on an old table."""
+    sync_schema(session.connection())
     requeue_interrupted(session)
 
 
@@ -325,6 +325,9 @@ async def _examples_loop(sandbox: Sandbox, parallel: int) -> None:
         try:
             if not requeued:
                 with SessionLocal() as session:
+                    # it may get here before _loop: without example_checks it
+                    # would log an error every second
+                    sync_schema(session.connection())
                     examples.requeue_interrupted(session)
                 requeued = True
             done = await examples.run_examples_once(sandbox, parallel)
@@ -340,7 +343,10 @@ async def _main() -> None:
     batch does not hold up the feedback a student is waiting for."""
     settings = get_settings()
     await asyncio.gather(
-        _loop(), _examples_loop(get_sandbox(settings), settings.examples_parallel)
+        _loop(),
+        # the batches' Jobe instance: one gate for both loops, or together with the
+        # app they start more programs at once than Jobe has users
+        _examples_loop(get_sandbox(settings, worker=True), settings.examples_parallel),
     )
 
 

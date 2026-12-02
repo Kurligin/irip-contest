@@ -27,7 +27,7 @@ from app.models import (
     Material,
     Task,
     TestCase,
-    sync_generation_jobs,
+    fail_interrupted_generations,
 )
 from tests.api import test_teacher
 from tests.api.test_teacher import Holder, World, login
@@ -313,7 +313,7 @@ def test_generation_refuses_foreign_material_and_a_second_run(
     assert len(session.scalars(select(GenerationJob)).all()) == 1
 
     # a run cut by a restart is failed on start and blocks nothing
-    sync_generation_jobs(session.connection())
+    fail_interrupted_generations(session.connection())
     session.commit()
     last = client.get(f"/api/teacher/practices/{world.practice.id}/generation")
     assert last.json()["status"] == "failed"

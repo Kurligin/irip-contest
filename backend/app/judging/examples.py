@@ -40,7 +40,10 @@ def _examples(session: Session, task_id: int) -> list[tuple[int, TestCase]]:
 
 def enqueue(session: Session, sub: Submission) -> ExampleCheck | None:
     """Queue the examples of a new submission; the student's waiting check of the
-    same task is cancelled. None when the task has no examples. Not committed."""
+    same task is cancelled. None when the task has no examples or is a draft (the
+    teacher tries it out). Not committed."""
+    if sub.task.draft:
+        return None
     has_examples = session.scalar(
         select(
             exists().where(

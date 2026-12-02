@@ -339,6 +339,10 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
 .modal { display: flex; flex-direction: column; width: min(880px, 100%); max-height: 100%; padding: 16px 20px;
   background: var(--bg); border-radius: var(--radius); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2); }
 .modal h2 { margin-bottom: 12px; }
+/* во фрейме Moodle, растущем по содержимому, середина фрейма может быть за экраном:
+   окно — у верха фрейма, рядом с кнопкой, и не выше обычного экрана */
+.content.embedded .modal-back { place-items: start center; }
+.content.embedded .modal { max-height: 640px; }
 .mt-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 300px; grid-template-rows: minmax(0, 1fr); gap: 20px; }
 .mt-col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .mt-head { font-weight: 600; margin-bottom: 4px; }

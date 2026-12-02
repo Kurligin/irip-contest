@@ -13,11 +13,10 @@ def test_health() -> None:
     assert response.json() == {"ok": True}
 
 
-def test_start_adds_new_test_case_columns() -> None:
-    """The stand has no migrations: the app adds new columns itself on start."""
-    with mock.patch.object(
-        models, "sync_new_columns", wraps=models.sync_new_columns
-    ) as sync:
+def test_start_brings_the_schema_up() -> None:
+    """The stand has no migrations: the app brings the schema up itself on start,
+    with the same function as the worker."""
+    with mock.patch.object(models, "sync_schema", wraps=models.sync_schema) as sync:
         with TestClient(app):
             pass
     sync.assert_called_once()

@@ -17,6 +17,8 @@ type TaskApi = {
   max_score: number;
   starred: boolean;
   rules: Record<string, unknown>;
+  /** черновик видит только редактор задач: в отчёте его нет */
+  draft?: boolean;
 };
 type PracticeApi = {
   id: number;
@@ -241,9 +243,16 @@ const toPractice = (p: PracticeApi, group: string) => ({
   group,
 });
 
+/** практика без черновиков: строки отчёта на backend идут по опубликованным задачам,
+ * с черновиком в колонках баллы съехали бы в чужие задачи */
+async function getPractice(id: string): Promise<PracticeApi> {
+  const p = await api.get<PracticeApi>(`${BASE}/practices/${id}`);
+  return { ...p, tasks: p.tasks.filter((t) => !t.draft) };
+}
+
 async function loadPractice(id: string) {
   const [p, groups] = await Promise.all([
-    api.get<PracticeApi>(`${BASE}/practices/${id}`),
+    getPractice(id),
     api.get<GroupApi[]>(`${BASE}/practices/${id}/groups`),
   ]);
   return { p, groups };
@@ -458,7 +467,7 @@ export async function getWork(
 /** старый адрес work/:sid: студент и номер задачи по отправке */
 export async function locateSubmission(id: string, sid: string) {
   const [p, sub] = await Promise.all([
-    api.get<PracticeApi>(`${BASE}/practices/${id}`),
+    getPractice(id),
     api.get<SubmissionApi>(`${BASE}/submissions/${sid}`),
   ]);
   return {

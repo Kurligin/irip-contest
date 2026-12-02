@@ -473,9 +473,10 @@ def sync_draft_columns(conn: Connection) -> None:
         )
 
 
-def sync_generation_jobs(conn: Connection) -> None:
+def fail_interrupted_generations(conn: Connection) -> None:
     """On app start: runs left `running` were cut by the restart (they live in the
-    app process), so they are failed; then the one-running index of an old table."""
+    app process), so they are failed. Not on the worker's start: the app may be
+    generating right then."""
     conn.execute(
         update(GenerationJob)
         .where(GenerationJob.status == "running")
@@ -485,5 +486,25 @@ def sync_generation_jobs(conn: Connection) -> None:
             finished_at=datetime.now(UTC),
         )
     )
+
+
+# app and worker start together and both sync: one waits for the other on PostgreSQL
+_SCHEMA_LOCK = 7_310_001
+
+
+def sync_schema(conn: Connection) -> None:
+    """The stand has no migrations: bring an old database up to the models.
+
+    Called on the start of the app and of the worker, whichever comes first: the
+    worker reads tasks, test runs and example checks too. create_all makes the
+    missing tables but never alters an existing one, hence the columns and the
+    index of an old generation_jobs. Idempotent, in the caller's transaction."""
+    lock_timeout(conn)
+    if conn.dialect.name == "postgresql":
+        conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _SCHEMA_LOCK})
+    Base.metadata.create_all(conn)
+    sync_lang_check(conn)
+    sync_new_columns(conn)
+    sync_draft_columns(conn)
     for index in GenerationJob.__table__.indexes:
         index.create(conn, checkfirst=True)

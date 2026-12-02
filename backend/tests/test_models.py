@@ -1,7 +1,8 @@
 from datetime import UTC, datetime
+from unittest import mock
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import Connection, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -321,21 +322,25 @@ def test_one_running_generation_per_practice(session: Session) -> None:
         session.flush()
 
 
-def test_generation_sync_fails_interrupted_runs_and_adds_the_index() -> None:
-    from sqlalchemy import create_engine, inspect, text
+def _old_generation_jobs(conn: Connection) -> None:
+    """The table as the first version made it: no index."""
+    conn.execute(
+        text(
+            "CREATE TABLE generation_jobs (id INTEGER PRIMARY KEY, practice_id "
+            "INTEGER, status VARCHAR(32), stage TEXT, task_ids JSON, skipped "
+            "JSON, error TEXT, created_at DATETIME, finished_at DATETIME)"
+        )
+    )
 
-    from app.models import sync_generation_jobs
+
+def test_app_start_fails_interrupted_generations() -> None:
+    from sqlalchemy import create_engine
+
+    from app.models import fail_interrupted_generations
 
     engine = create_engine("sqlite://")
     with engine.begin() as conn:
-        # the table as the first version made it: no index
-        conn.execute(
-            text(
-                "CREATE TABLE generation_jobs (id INTEGER PRIMARY KEY, practice_id "
-                "INTEGER, status VARCHAR(32), stage TEXT, task_ids JSON, skipped "
-                "JSON, error TEXT, created_at DATETIME, finished_at DATETIME)"
-            )
-        )
+        _old_generation_jobs(conn)
         conn.execute(
             text(
                 "INSERT INTO generation_jobs (id, practice_id, status, error) "
@@ -343,15 +348,64 @@ def test_generation_sync_fails_interrupted_runs_and_adds_the_index() -> None:
                 "(3, 7, 'done', '')"
             )
         )
-        sync_generation_jobs(conn)
-        sync_generation_jobs(conn)  # idempotent
+        fail_interrupted_generations(conn)
         rows = conn.execute(
             text("SELECT status, error FROM generation_jobs ORDER BY id")
         ).all()
-        indexes = [i["name"] for i in inspect(conn).get_indexes("generation_jobs")]
     assert [tuple(r) for r in rows] == [
         ("failed", "Прервано перезапуском, запустите ещё раз"),
         ("failed", "Прервано перезапуском, запустите ещё раз"),
         ("done", ""),
     ]
+
+
+def test_schema_sync_brings_an_old_database_up() -> None:
+    """One function for the app and the worker: new tables, the columns added
+    after the stand's tables were made and the index of an old generation_jobs."""
+    from sqlalchemy import create_engine, inspect
+
+    from app import models
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        _old_generation_jobs(conn)
+        conn.execute(text("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT)"))
+        conn.execute(text("CREATE TABLE test_cases (id INTEGER PRIMARY KEY)"))
+        conn.execute(text("CREATE TABLE test_runs (submission_id INTEGER)"))
+        with mock.patch.object(
+            models, "lock_timeout", wraps=models.lock_timeout
+        ) as timeout:
+            models.sync_schema(conn)
+            models.sync_schema(conn)  # idempotent
+        db = inspect(conn)
+        assert "example_checks" in db.get_table_names()
+        assert {"draft", "draft_note"} <= {c["name"] for c in db.get_columns("tasks")}
+        assert {"reference_output", "ref_checked"} <= {
+            c["name"] for c in db.get_columns("test_cases")
+        }
+        assert "output" in {c["name"] for c in db.get_columns("test_runs")}
+        indexes = [i["name"] for i in db.get_indexes("generation_jobs")]
     assert indexes == ["generation_jobs_one_running"]
+    assert timeout.call_count >= 2  # before the first ALTER of each sync
+
+
+def test_schema_sync_waits_for_the_other_process_on_postgres() -> None:
+    """App and worker start together: the second waits instead of creating the
+    same table twice, and gives up after the lock timeout."""
+    from app import models
+
+    conn = mock.MagicMock()
+    conn.dialect.name = "postgresql"
+    with (
+        mock.patch.object(models.Base.metadata, "create_all"),
+        mock.patch.object(models, "sync_lang_check"),
+        mock.patch.object(models, "sync_new_columns"),
+        mock.patch.object(models, "sync_draft_columns"),
+        mock.patch.object(models.GenerationJob.__table__, "indexes", set()),
+    ):
+        models.sync_schema(conn)
+    sql = [str(c.args[0]) for c in conn.execute.call_args_list]
+    assert sql == [
+        "SET LOCAL lock_timeout = '5s'",
+        "SELECT pg_advisory_xact_lock(:key)",
+    ]

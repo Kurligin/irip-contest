@@ -414,6 +414,50 @@ def test_worker_start_adds_draft_columns_before_the_app(session: Session) -> Non
     assert {"draft", "draft_note"} <= columns
 
 
+def test_worker_start_brings_the_whole_schema_up(session: Session) -> None:
+    """Not only drafts: the worker reads test runs and the examples queue too."""
+    from sqlalchemy import inspect, text
+
+    from app.queue import on_start
+
+    session.execute(text("DROP TABLE example_checks"))
+    session.execute(text("ALTER TABLE test_runs DROP COLUMN output"))
+    session.execute(text("ALTER TABLE test_cases DROP COLUMN reference_output"))
+    session.commit()
+
+    on_start(session)
+
+    db = inspect(session.connection())
+    assert "example_checks" in db.get_table_names()
+    assert "output" in {c["name"] for c in db.get_columns("test_runs")}
+    assert "reference_output" in {c["name"] for c in db.get_columns("test_cases")}
+
+
+def test_examples_loop_brings_the_schema_up_first(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It may poll before the batches loop has started: no example_checks table
+    would be an error every second."""
+    from contextlib import nullcontext
+
+    from sqlalchemy import inspect, text
+
+    from app import queue
+
+    session.execute(text("DROP TABLE example_checks"))
+    session.commit()
+
+    async def stop(*args: object) -> int:
+        raise asyncio.CancelledError  # out of the endless loop after one round
+
+    monkeypatch.setattr(queue, "SessionLocal", lambda: nullcontext(session))
+    monkeypatch.setattr(queue.examples, "run_examples_once", stop)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(queue._examples_loop(FakeSandbox(), 2))
+
+    assert "example_checks" in inspect(session.connection()).get_table_names()
+
+
 def test_student_counted_in_primary_group_only(session: Session) -> None:
     practice, first = _practice(session, (2.0,))
     second = Group(course_id=first.course_id, moodle_group_id=2, name="G2")
@@ -575,13 +619,21 @@ def test_worker_runs_batches_and_examples_side_by_side() -> None:
     async def examples(sandbox: object, parallel: int) -> None:
         started.append(("examples", parallel))
 
+    asked: list[bool] = []
+
+    def sandboxes(settings: object, worker: bool = False) -> object:
+        asked.append(worker)
+        return object()
+
     with (
         mock.patch.object(worker, "_loop", batches),
         mock.patch.object(worker, "_examples_loop", examples),
-        mock.patch.object(worker, "get_sandbox", lambda settings: object()),
+        mock.patch.object(worker, "get_sandbox", sandboxes),
     ):
         asyncio.run(worker._main())
     assert started == ["batches", ("examples", get_settings().examples_parallel)]
+    # the batches' instance: the gate in front of Jobe is shared, not a second one
+    assert asked == [True]
     assert get_settings().examples_parallel == 2  # the default: a weak server
 
 

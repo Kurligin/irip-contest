@@ -11,7 +11,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app import models  # registers tables on Base.metadata
 from app.api import languages, materials, me, student, teacher
 from app.config import get_settings
-from app.db import Base, engine
+from app.db import engine
 from app.lti import keys, launch
 
 # httpx logs every request URL at INFO, and a Moodle file URL carries the token
@@ -20,13 +20,10 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    # prototype: no migrations, tables are created on start
-    Base.metadata.create_all(engine)
+    # prototype: no migrations, the schema is brought up to the models on start
     with engine.begin() as conn:
-        models.sync_lang_check(conn)
-        models.sync_new_columns(conn)
-        models.sync_draft_columns(conn)
-        models.sync_generation_jobs(conn)
+        models.sync_schema(conn)
+        models.fail_interrupted_generations(conn)
     if get_settings().lti_private_key_path:
         keys.tool_key()  # create the tool key on first start, not on first launch
     yield
