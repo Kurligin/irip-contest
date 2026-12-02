@@ -401,18 +401,22 @@ async def test_limits_over_jobe_maximums_are_cut(
 @pytest.mark.parametrize(
     ("outcome", "stderr", "status", "left"),
     [
+        # the image writes "\n@exit=N\n" at the end of stderr
         # exit(1) with no output to stderr: Jobe says ok, the code says re
-        (12, "@exit=1\n", "re", ""),
+        (12, "\n@exit=1\n", "re", ""),
         # debug output to stderr, code 0: Jobe says re, it is ok
-        (12, "debug: n=5\n@exit=0\n", "ok", "debug: n=5\n"),
-        # a program printing its own exit line first: the last one counts
-        (12, "@exit=0\nboom\n@exit=3\n", "re", "@exit=0\nboom\n"),
-        (12, "Segmentation fault\n@exit=139\n", "re", "Segmentation fault\n"),
+        (12, "debug: n=5\n\n@exit=0\n", "ok", "debug: n=5\n"),
+        # stderr ending mid-line (cerr without endl): not glued to the exit line
+        (12, "dbg\n@exit=0\n", "ok", "dbg"),
+        (12, "dbg\n@exit=1\n", "re", "dbg"),
+        # a program printing its own exit line first: only the very end counts
+        (12, "\n@exit=0\nboom\n\n@exit=3\n", "re", "\n@exit=0\nboom\n"),
+        (12, "Segmentation fault\n\n@exit=139\n", "re", "Segmentation fault\n"),
         # the shell itself killed: no exit line, runguard's warning stays re
         (12, "warning: command terminated with signal 9\n", "re", None),
-        (12, "@exit=0\nwarning: command terminated with signal 9\n", "re", None),
+        (12, "\n@exit=0\nwarning: command terminated with signal 9\n", "re", None),
         # Python's MemoryError exits with 1: still mle
-        (12, "MemoryError\n@exit=1\n", "mle", "MemoryError\n"),
+        (12, "MemoryError\n\n@exit=1\n", "mle", "MemoryError\n"),
         (13, "", "tle", ""),
         (15, "", "ok", ""),  # an image without the exit line
     ],

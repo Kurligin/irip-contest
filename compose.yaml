@@ -75,7 +75,9 @@ services:
   #   (POSIX, shm_size): detached segments outlive their program until jobe-ipc-clean,
   #   so without this cap one run could pile them up past the container's memory.
   #   Not shm_rmid_forced: Jobe's own segment (its table of busy users) is attached only
-  #   while in use, and would be removed under it.
+  #   while in use, and would be removed under it. At most 64 segments, 64 semaphore sets
+  #   and 64 message queues in the container (Jobe itself takes one segment and one set):
+  #   tens of thousands of them made the cleaning after a run take a minute.
   # The root is read-only; what Jobe and students may write is tmpfs, emptied of a run's
   # files when it ends (Jobe.php, clean_up_path; System V IPC by jobe-ipc-clean), so nothing
   # passes from run to run and nothing reaches the host's disk.
@@ -105,6 +107,9 @@ services:
     sysctls:
       kernel.shmmax: 67108864
       kernel.shmall: 16384
+      kernel.shmmni: 64
+      kernel.msgmni: 64
+      kernel.sem: "250 32000 32 64"
     volumes:
       - jobe-key:/etc/jobe/key
     <<: *default-logging
@@ -191,12 +196,14 @@ services:
       - app-keys:/data
       - jobe-key:/run/jobe-key:ro
     networks: [default, sandbox]
-    # Jobe healthy: Apache answers and the API key is in jobe-key (sandbox/jobe/Dockerfile)
+    # Jobe healthy: Apache answers and the API key is in jobe-key (sandbox/jobe/Dockerfile);
+    # not required: with SANDBOX=judge0 the stand starts without it
     depends_on:
       app-db:
         condition: service_started
       jobe:
         condition: service_healthy
+        required: false
     <<: *default-logging
     restart: unless-stopped
 
@@ -215,6 +222,7 @@ services:
         condition: service_started
       jobe:
         condition: service_healthy
+        required: false
     <<: *default-logging
     restart: unless-stopped
 

@@ -21,10 +21,14 @@ done
 if pgrep -u "$1" >/dev/null; then
     echo "jobe-ipc-clean: processes of $1 are still alive" >&2
 fi
-# columns of ipcs: key, id, owner, ...
+# Columns of ipcs -c: id, perms, cuid (creator), cgid, uid (owner), gid. By the creator
+# too: a program may hand its object to another uid (IPC_SET), the creator may still
+# remove it. All objects of a kind go to one ipcrm (xargs): one call per object took a
+# minute for tens of thousands (the counts are capped too, compose.yaml sysctls).
 exec setpriv --reuid "$1" --regid jobe --clear-groups -- sh -c '
     for kind in m s q; do
-        ipcs -"$kind" | awk -v user="$1" "\$3 == user { print \$2 }" \
-            | while read -r id; do ipcrm -"$kind" "$id" || true; done
+        ipcs -"$kind" -c \
+            | awk -v u="$1" -v k="-$kind" "\$3 == u || \$5 == u { print k, \$1 }" \
+            | xargs -r ipcrm || true
     done
 ' sh "$1"
