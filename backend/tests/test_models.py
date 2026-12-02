@@ -220,3 +220,20 @@ def test_lang_check_untouched_on_sqlite(session: Session) -> None:
     session.flush()
     session.add(Submission(user_id=user.id, task_id=task.id, lang="cpp20", source=""))
     session.flush()
+
+
+def test_draft_columns_added_to_an_old_tasks_table() -> None:
+    from sqlalchemy import create_engine, inspect, text
+
+    from app.models import sync_draft_columns
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT)"))
+        conn.execute(text("INSERT INTO tasks (id, title) VALUES (1, 'old')"))
+        sync_draft_columns(conn)
+        sync_draft_columns(conn)  # idempotent
+        columns = {c["name"] for c in inspect(conn).get_columns("tasks")}
+        row = conn.execute(text("SELECT draft, draft_note FROM tasks")).one()
+    assert {"draft", "draft_note"} <= columns
+    assert tuple(row) == (0, "")  # old tasks stay published

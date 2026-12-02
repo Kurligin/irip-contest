@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import models  # registers tables on Base.metadata
-from app.api import languages, me, student, teacher
+from app.api import languages, materials, me, student, teacher
 from app.config import get_settings
 from app.db import Base, engine
 from app.lti import keys, launch
@@ -20,6 +20,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     Base.metadata.create_all(engine)
     with engine.begin() as conn:
         models.sync_lang_check(conn)
+        models.sync_draft_columns(conn)
     if get_settings().lti_private_key_path:
         keys.tool_key()  # create the tool key on first start, not on first launch
     yield
@@ -38,6 +39,7 @@ app.include_router(me.router)
 app.include_router(languages.router)
 app.include_router(student.router)
 app.include_router(teacher.router)
+app.include_router(materials.router)
 
 
 @app.get("/api/health")

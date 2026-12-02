@@ -119,7 +119,7 @@ async def process_batch(
     counted: dict[tuple[int, int], Submission] = {}
     to_judge: list[Submission] = []
     for user_id in user_ids:
-        for task in practice.tasks:
+        for task in practice.live_tasks:
             subs = list(
                 session.scalars(
                     select(Submission).where(
@@ -188,7 +188,7 @@ async def process_batch(
             continue
         old = grade.task_scores or {}
         task_scores = {}
-        for task in practice.tasks:
+        for task in practice.live_tasks:
             sub = counted.get((user_id, task.id))
             if sub is None:
                 continue
@@ -215,7 +215,7 @@ def _outcomes(
 ) -> list[TaskOutcome]:
     """What the draft comment says about each task of the student."""
     outcomes = []
-    for number, task in enumerate(practice.tasks, 1):
+    for number, task in enumerate(practice.live_tasks, 1):
         sub = counted.get((user_id, task.id))
         if sub is None:
             outcomes.append(TaskOutcome(number, False, 0, 0, False, []))

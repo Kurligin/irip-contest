@@ -1,6 +1,6 @@
 <?php
 // Enables REST web services and creates two external services with admin tokens.
-// Idempotent. Run inside the Moodle container:
+// Idempotent, only adds: functions and file downloads. Run inside the Moodle container:
 //   docker compose exec -T moodle php < moodle/setup_ws.php
 // Prints MOODLE_WS_TOKEN=... and MOODLE_ADMIN_WS_TOKEN=... for the .env file.
 
@@ -10,7 +10,14 @@ require('/var/www/html/config.php');
 $services = [
     'irip-groups' => [
         'env' => 'MOODLE_WS_TOKEN',
-        'functions' => ['core_group_get_course_groups', 'core_enrol_get_enrolled_users'],
+        'functions' => [
+            'core_group_get_course_groups',
+            'core_enrol_get_enrolled_users',
+            // course materials for task generation: the tree, files, lessons
+            'core_course_get_contents',
+            'mod_lesson_get_pages',
+        ],
+        'downloadfiles' => 1,
     ],
     'irip-admin' => [
         'env' => 'MOODLE_ADMIN_WS_TOKEN',
@@ -46,11 +53,15 @@ foreach ($services as $shortname => $def) {
             'shortname' => $shortname,
             'enabled' => 1,
             'restrictedusers' => 0,
-            'downloadfiles' => 0,
+            'downloadfiles' => $def['downloadfiles'] ?? 0,
             'uploadfiles' => 0,
             'timecreated' => time(),
         ];
         $service->id = $DB->insert_record('external_services', $service);
+    }
+    $downloads = $def['downloadfiles'] ?? 0;
+    if ($downloads && !$service->downloadfiles) {
+        $DB->set_field('external_services', 'downloadfiles', 1, ['id' => $service->id]);
     }
     foreach ($def['functions'] as $function) {
         $exists = $DB->record_exists(

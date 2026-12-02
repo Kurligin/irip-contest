@@ -540,3 +540,21 @@ def test_draft_comment_names_tasks_not_counted(session: Session) -> None:
     assert _grade(session, user, practice).prelim_comment == (
         "Засчитано всё, кроме 2 (тесты 1 из 2), 3 (не сдана)."
     )
+
+
+def test_draft_task_is_not_judged_or_graded(session: Session) -> None:
+    practice, group = _practice(session, (2.0, 3.0))
+    t1, t2 = practice.tasks
+    t2.draft = True
+    a = _student(session, group, 1)
+    _submit(session, a, t1, "OK OK")
+    draft_sub = _submit(session, a, t2, "OK OK")
+    sandbox = FakeSandbox()
+
+    _run(session, sandbox, practice, group)
+
+    assert sandbox.calls == 1
+    grade = _grade(session, a, practice)
+    assert grade.task_scores == {str(t1.id): 2.0}
+    assert grade.prelim_comment == "Засчитаны все задачи."  # the draft is not named
+    assert draft_sub.status == "uploaded"
