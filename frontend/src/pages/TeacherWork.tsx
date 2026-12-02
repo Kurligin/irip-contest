@@ -321,8 +321,17 @@ export function TeacherWork() {
                 <span className="muted">Нет совпадений</span>
               )}
               {work.similar.map((s) => (
-                <div className="fact" key={s.name}>
-                  <a href="#">{s.name}</a>
+                <div className="fact" key={s.sid ?? s.name}>
+                  <span>
+                    {s.sid ? (
+                      <Link to={`/teacher/practice/${id}/work/${s.sid}`}>
+                        {s.name}
+                      </Link>
+                    ) : (
+                      <a href="#">{s.name}</a>
+                    )}
+                    {s.group && <span className="muted"> · {s.group}</span>}
+                  </span>
                   <span className="num">{s.percent}%</span>
                 </div>
               ))}

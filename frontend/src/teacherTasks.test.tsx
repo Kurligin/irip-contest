@@ -292,12 +292,48 @@ describe("несохранённые правки", () => {
     await userEvent.type(title, "Сумма двух");
     await userEvent.type(screen.getByDisplayValue("print(3)"), " # черновик");
     await userEvent.click(screen.getByRole("link", { name: "Тесты" }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     await userEvent.click(
       screen.getByRole("button", { name: "Сгенерировать" }),
     );
     await userEvent.click(screen.getByRole("link", { name: "Условие" }));
     expect(await screen.findByDisplayValue("print(1 + 2)")).toBeTruthy();
     expect(screen.getByDisplayValue("Сумма двух")).toBeTruthy();
+  });
+
+  it("эталон есть — «Сгенерировать» спрашивает, отказ ничего не трогает", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderAt("/teacher/practice/1/tasks/tests");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Сгенерировать" }),
+    );
+    expect(confirm).toHaveBeenCalledWith(
+      "Заменить эталонное решение сгенерированным? Текущий эталон пропадёт.",
+    );
+    expect(
+      sent("POST", "/api/teacher/tasks/7/reference/generate?lang=python"),
+    ).toHaveLength(0);
+    expect(sent("PUT", "/api/teacher/tasks/7/reference")).toHaveLength(0);
+  });
+
+  it("эталона нет — генерация без вопроса", async () => {
+    const confirm = vi.spyOn(window, "confirm");
+    routes["GET /api/teacher/practices/1"] = () =>
+      json({
+        ...practice,
+        tasks: [{ ...task, reference_lang: null, reference_source: null }],
+      });
+    routes["POST /api/teacher/tasks/7/reference/generate?lang=python"] = () =>
+      json({ lang: "python", source: "print(3)", example_outputs: [] });
+    routes["PUT /api/teacher/tasks/7/reference"] = () => json(task);
+    renderAt("/teacher/practice/1/tasks/tests");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Сгенерировать" }),
+    );
+    await waitFor(() =>
+      expect(sent("PUT", "/api/teacher/tasks/7/reference")).toHaveLength(1),
+    );
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it("после своего сохранения форма берёт свежие данные", async () => {
