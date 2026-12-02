@@ -540,3 +540,30 @@ def test_draft_comment_names_tasks_not_counted(session: Session) -> None:
     assert _grade(session, user, practice).prelim_comment == (
         "Засчитано всё, кроме 2 (тесты 1 из 2), 3 (не сдана)."
     )
+
+
+def test_worker_runs_batches_and_examples_side_by_side() -> None:
+    """Example checks have their own loop: a long nightly batch does not hold up
+    the feedback a student is waiting for."""
+    import asyncio
+    from unittest import mock
+
+    from app import queue as worker
+    from app.config import get_settings
+
+    started: list[object] = []
+
+    async def batches() -> None:
+        started.append("batches")
+
+    async def examples(sandbox: object, parallel: int) -> None:
+        started.append(("examples", parallel))
+
+    with (
+        mock.patch.object(worker, "_loop", batches),
+        mock.patch.object(worker, "_examples_loop", examples),
+        mock.patch.object(worker, "get_sandbox", lambda settings: object()),
+    ):
+        asyncio.run(worker._main())
+    assert started == ["batches", ("examples", get_settings().examples_parallel)]
+    assert get_settings().examples_parallel == 2  # the default: a weak server

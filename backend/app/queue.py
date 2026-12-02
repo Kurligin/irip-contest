@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.analysis.analyze import Analyzer
 from app.config import get_settings
 from app.db import SessionLocal
+from app.judging import examples
 from app.judging.comment import TaskOutcome, draft_comment
 from app.judging.grade import pick_counted, primary_groups, task_score
 from app.judging.judge import judge_submission
@@ -305,9 +306,39 @@ async def _loop() -> None:
             await asyncio.sleep(POLL_SECONDS)
 
 
+# a student waits for the examples: look often, the check itself is one sandbox call
+EXAMPLES_POLL_SECONDS = 1.0
+
+
+async def _examples_loop(sandbox: Sandbox, parallel: int) -> None:
+    """Statement examples of new submissions, at most `parallel` at a time."""
+    requeued = False
+    while True:
+        try:
+            if not requeued:
+                with SessionLocal() as session:
+                    examples.requeue_interrupted(session)
+                requeued = True
+            done = await examples.run_examples_once(sandbox, parallel)
+        except Exception:
+            log.exception("examples poll failed")
+            done = 0
+        if not done:
+            await asyncio.sleep(EXAMPLES_POLL_SECONDS)
+
+
+async def _main() -> None:
+    """Nightly batches and the examples of new submissions, side by side: a long
+    batch does not hold up the feedback a student is waiting for."""
+    settings = get_settings()
+    await asyncio.gather(
+        _loop(), _examples_loop(get_sandbox(settings), settings.examples_parallel)
+    )
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    asyncio.run(_loop())
+    asyncio.run(_main())
 
 
 if __name__ == "__main__":

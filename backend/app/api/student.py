@@ -11,11 +11,13 @@ from starlette.datastructures import UploadFile
 
 from app.api.deps import current_user
 from app.db import get_session
+from app.judging.examples import enqueue
 from app.judging.grade import pick_counted, primary_group_id
 from app.judging.source import decode_source, lang_from_filename, notebook_to_script
 from app.models import (
     CourseStudent,
     CourseTeacher,
+    ExampleCheck,
     Grade,
     Group,
     GroupSettings,
@@ -101,12 +103,39 @@ class TaskOut(BaseModel):
     variants: list[LangOut]
 
 
+class Examples(BaseModel):
+    """How the statement examples went right after the submission."""
+
+    state: str  # queued, running, passed, ce, failed, unavailable
+    text: str
+
+
+EXAMPLES_TEXT = {
+    "queued": "Проверяем примеры…",
+    "running": "Проверяем примеры…",
+    "passed": "Примеры пройдены, полная проверка — ночью",
+    "ce": "Не компилируется",
+    "unavailable": "Проверка примеров недоступна",
+}
+
+
+def _examples(check: ExampleCheck | None) -> Examples | None:
+    """None: no examples in the task, or a newer submission replaced this one."""
+    if check is None or check.status == "cancelled":
+        return None
+    state = check.outcome if check.status == "done" else check.status
+    if state == "failed":
+        return Examples(state=state, text=f"Не проходит пример {check.failed_example}")
+    return Examples(state=state or "queued", text=EXAMPLES_TEXT[state or "queued"])
+
+
 class Created(BaseModel):
     id: int
     created_at: datetime
     status_text: str
     lang: str  # the variant it is run with
     lang_name: str  # "C++ 20 (GCC 9.2.0)"
+    examples: Examples | None = None
 
 
 class HistoryItem(BaseModel):
@@ -118,6 +147,7 @@ class HistoryItem(BaseModel):
     late: bool
     status_text: str
     verdicts: list[str] | None
+    examples: Examples | None = None
 
 
 class History(BaseModel):
@@ -319,6 +349,9 @@ def submit(
         late=deadline is not None and now > deadline,
     )
     session.add(sub)
+    session.flush()
+    # the worker runs the statement examples soon: feedback before the nightly run
+    check = enqueue(session, sub)
     session.commit()
     return Created(
         id=sub.id,
@@ -326,6 +359,7 @@ def submit(
         status_text=WAITING,
         lang=lang,
         lang_name=display_name(lang),
+        examples=_examples(check),
     )
 
 
@@ -344,6 +378,14 @@ def history(task_id: int, user: UserDep, session: SessionDep) -> History:
         session.get(GroupSettings, (task.practice_id, group.id)) if group else None
     )
     counted, _ = pick_counted(list(subs), settings.deadline if settings else None)
+    checks = {
+        c.submission_id: c
+        for c in session.scalars(
+            select(ExampleCheck).where(
+                ExampleCheck.submission_id.in_([s.id for s in subs])
+            )
+        )
+    }
     items = []
     for s in subs:
         verdicts = snap["verdicts"] if s.id == snap.get("submission_id") else None
@@ -365,6 +407,7 @@ def history(task_id: int, user: UserDep, session: SessionDep) -> History:
                 late=s.late,
                 status_text=status,
                 verdicts=verdicts,
+                examples=_examples(checks.get(s.id)),
             )
         )
     return History(score=snap.get("score"), submissions=items)

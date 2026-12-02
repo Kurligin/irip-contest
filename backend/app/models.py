@@ -301,6 +301,31 @@ class TestRun(Base):
     test: Mapped[TestCase] = relationship()
 
 
+class ExampleCheck(Base):
+    """The statement examples run right after a submission: the student learns at
+    once that it compiles and passes them. Apart from the nightly run: no grade, no
+    journal, no TestRun. A new table: create_all makes it on an old stand too."""
+
+    __tablename__ = "example_checks"
+
+    submission_id: Mapped[int] = mapped_column(
+        ForeignKey("submissions.id"), primary_key=True
+    )
+    status: Mapped[str] = mapped_column(
+        _choice("example_check_status", "queued", "running", "done", "cancelled"),
+        default="queued",
+    )
+    # passed, ce (does not compile), failed (failed_example), unavailable (sandbox)
+    outcome: Mapped[str | None] = mapped_column(
+        _choice("example_check_outcome", "passed", "ce", "failed", "unavailable")
+    )
+    failed_example: Mapped[int | None]  # the example's number in the statement
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    submission: Mapped[Submission] = relationship()
+
+
 class Analysis(Base):
     __tablename__ = "analyses"
 
