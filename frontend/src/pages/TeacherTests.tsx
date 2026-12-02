@@ -134,6 +134,7 @@ export function TaskTests({
       update(t.key, {
         input: full.input,
         expected: full.expected,
+        reference_output: full.reference_output,
         truncated: false,
         editing,
       });
@@ -302,6 +303,18 @@ export function TaskTests({
                         </div>
                       </div>
                       <div className="row choice">
+                        {t.truncated && (
+                          <a
+                            href="#"
+                            className="small"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              openFull(t);
+                            }}
+                          >
+                            Показать полностью
+                          </a>
+                        )}
                         <button
                           className="btn secondary"
                           disabled={note.busy !== undefined}
@@ -340,7 +353,8 @@ export function TaskTests({
                       <div>
                         Ожидаемый вывод
                         <pre>
-                          {!t.valid ? (
+                          {/* у своего теста ответ — преподавателя, его не прячем */}
+                          {!t.valid && t.kind !== "custom" ? (
                             <span className="muted">—</span>
                           ) : (
                             t.expected || <span className="muted">(пусто)</span>
