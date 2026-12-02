@@ -176,3 +176,48 @@ async def test_worker_runs_no_more_than_the_limit(session: Session) -> None:
     assert done == 2
     assert [c.status for c in checks] == ["done", "done", "queued"]
     assert len(sandbox.calls) == 2  # one sandbox call per submission
+
+
+@pytest.mark.anyio
+async def test_any_failure_finishes_the_check(session: Session) -> None:
+    """A check left running would hold its place in the queue until a restart."""
+
+    class Broken:
+        async def run_many(self, *args: object) -> list[RunResult]:
+            raise RuntimeError("unexpected")
+
+    task = _task(session)
+    _, check = _submit(session, task, "x")
+
+    await run_check(session, Broken(), check)  # type: ignore[arg-type]
+
+    assert (check.status, check.outcome) == ("done", "unavailable")
+
+
+def test_queueing_does_not_load_every_test(session: Session) -> None:
+    """A killer is up to ~4 MB: a submission must not pull the task's tests."""
+    from sqlalchemy import inspect
+
+    task = _task(session)
+    session.commit()
+    session.expire(task)
+    sub = Submission(user=User(name="s"), task=task, lang="python312", source="x")
+    session.add(sub)
+    session.flush()
+
+    assert enqueue(session, sub) is not None
+    assert "tests" in inspect(task).unloaded
+
+
+@pytest.mark.anyio
+async def test_example_numbered_as_in_the_statement(session: Session) -> None:
+    """The reference fails example 1, so it is not run; the student still reads
+    «пример 2» for the second one."""
+    task = _task(session)
+    task.tests[0].valid = False
+    _, check = _submit(session, task, "wa")
+    sandbox = FakeSandbox({"wa": {"2 2\n": ok("5\n")}})
+
+    await run_check(session, sandbox, check)
+
+    assert (check.outcome, check.failed_example) == ("failed", 2)

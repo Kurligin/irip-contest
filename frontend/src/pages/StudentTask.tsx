@@ -110,6 +110,7 @@ export function StudentTask() {
     setSending(true);
     try {
       const sent = await submitSolution(task.id, language, file ?? code);
+      polls.current = 0; // у новой сдачи свои 2 минуты ожидания примеров
       setHistory((h) => [sent, ...h]);
       setJustSent(true);
       setError(null);
