@@ -48,9 +48,9 @@ def test_pick(lang: str, allowed: list[str] | None, picked: str | None) -> None:
 
 
 def test_names_carry_versions() -> None:
-    assert VARIANTS["cpp23"].name == "C++ 23 (GCC 14.2.0)"
-    assert VARIANTS["python312"].name == "Python 3.12 (3.12.3)"
-    assert VARIANTS["python313"].name == "Python 3.13 (3.13.18)"
+    assert VARIANTS["cpp23"].name == "C++23, GCC 14.2"
+    assert VARIANTS["python312"].name == "Python 3.12.3"
+    assert VARIANTS["python313"].name == "Python 3.13.18"
     assert all(
         v.base in ("c", "cpp", "python", "go", "rust", "java")
         for v in VARIANTS.values()
@@ -58,9 +58,9 @@ def test_names_carry_versions() -> None:
 
 
 def test_display_name() -> None:
-    assert display_name("cpp20") == "C++ 20 (GCC 14.2.0)"
-    assert display_name("cpp") == "C++ 17 (GCC 14.2.0)"  # stored before the variants
-    assert display_name("python") == "Python 3.12 (3.12.3)"
+    assert display_name("cpp20") == "C++20, GCC 14.2"
+    assert display_name("cpp") == "C++17, GCC 14.2"  # stored before the variants
+    assert display_name("python") == "Python 3.12.3"
     assert display_name("brainfuck") == "brainfuck"
 
 
@@ -72,3 +72,15 @@ def test_every_variant_runs_somewhere() -> None:
         ("-std=gnu++2a",),
         ("-std=gnu++23",),
     }
+
+
+def test_label_is_one_look_everywhere() -> None:
+    """The sandbox's version in one format, whatever it reports it as."""
+    from app.sandbox.langs import label
+
+    assert label("cpp17", "GCC 14.2.0") == "C++17, GCC 14.2"
+    assert label("c", "14.2.0") == "C, GCC 14.2"
+    assert label("python312", "3.12.3") == "Python 3.12.3"
+    assert label("go", "1.27.4") == "Go 1.27.4"
+    assert label("java", "OpenJDK 21.0.13.1") == "Java 21"
+    assert label("rust", "1.40.0") == "Rust 1.40.0"

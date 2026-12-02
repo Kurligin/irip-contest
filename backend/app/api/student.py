@@ -48,6 +48,8 @@ SessionDep = Annotated[Session, Depends(get_session)]
 class Published(BaseModel):
     score: float | None
     comment: str | None
+    # when it was published: a newer submission is not in it
+    at: datetime | None = None
 
 
 class Progress(BaseModel):
@@ -249,7 +251,11 @@ def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> Practi
         tasks=tasks,
         progress=Progress(solved=sum(t.solved for t in tasks), total=len(tasks)),
         published=(
-            Published(score=grade.published_score, comment=grade.published_comment)
+            Published(
+                score=grade.published_score,
+                comment=grade.published_comment,
+                at=grade.published_at,
+            )
             if grade
             else None
         ),

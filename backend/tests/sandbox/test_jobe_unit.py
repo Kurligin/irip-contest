@@ -325,14 +325,14 @@ async def test_versions_from_jobe() -> None:
         )
     )
     assert await JobeSandbox(URL).versions() == {
-        "c": "C (GCC 14.2.0)",
-        "cpp17": "C++ 17 (GCC 14.2.0)",
-        "cpp20": "C++ 20 (GCC 14.2.0)",
-        "cpp23": "C++ 23 (GCC 14.2.0)",
-        "python312": "Python 3.12 (3.12.3)",
-        "python313": "Python 3.13 (3.13.18)",
-        "go": "Go (1.27.4)",
-        "java": "Java (OpenJDK 21.0.13.1)",
+        "c": "C, GCC 14.2",
+        "cpp17": "C++17, GCC 14.2",
+        "cpp20": "C++20, GCC 14.2",
+        "cpp23": "C++23, GCC 14.2",
+        "python312": "Python 3.12.3",
+        "python313": "Python 3.13.18",
+        "go": "Go 1.27.4",
+        "java": "Java 21",
     }
 
 
@@ -345,10 +345,10 @@ async def test_versions_leave_out_languages_jobe_lacks() -> None:
         )
     )
     assert await JobeSandbox(URL).versions() == {
-        "cpp17": "C++ 17 (GCC 15.2.0)",
-        "cpp20": "C++ 20 (GCC 15.2.0)",
-        "cpp23": "C++ 23 (GCC 15.2.0)",
-        "python312": "Python 3.12 (3.14.4)",
+        "cpp17": "C++17, GCC 15.2",
+        "cpp20": "C++20, GCC 15.2",
+        "cpp23": "C++23, GCC 15.2",
+        "python312": "Python 3.14.4",
     }
 
 

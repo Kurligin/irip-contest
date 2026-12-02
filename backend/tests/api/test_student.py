@@ -145,7 +145,7 @@ def test_submit_code_returns_uploaded_text(
     body = r.json()
     assert body["status_text"] == WAITING
     assert set(body) == {"id", "created_at", "status_text", "lang", "lang_name"}
-    assert (body["lang"], body["lang_name"]) == ("python312", "Python 3.12 (3.12.3)")
+    assert (body["lang"], body["lang_name"]) == ("python312", "Python 3.12.3")
     sub = session.get(Submission, body["id"])
     assert sub is not None
     assert (sub.user_id, sub.lang, sub.source, sub.late) == (
@@ -294,7 +294,11 @@ def test_verdicts_after_publish(
     assert old["verdicts"] == ["OK", "WA"]
     assert old["status_text"] == "Проверено"
     practice = client.get(f"/api/practices/{world.practice.id}").json()
-    assert practice["published"] == {"score": 5.0, "comment": "Хорошо"}
+    published = practice["published"]
+    assert (published["score"], published["comment"]) == (5.0, "Хорошо")
+    # the comment is dated: a newer submission is not in it
+    grade = session.scalars(select(Grade).where(Grade.user_id == world.student.id)).one()
+    assert published["at"] == grade.published_at.isoformat().replace("+00:00", "Z")
     assert practice["progress"] == {"solved": 1, "total": 2}
     assert [t["solved"] for t in practice["tasks"]] == [True, False]
 
@@ -324,7 +328,10 @@ def test_student_sees_only_the_published_snapshot(
     assert body["score"] == 5.0
     assert body["submissions"][0]["verdicts"] == ["OK", "OK"]
     practice = client.get(f"/api/practices/{world.practice.id}").json()
-    assert practice["published"] == {"score": 5.0, "comment": "Хорошо"}
+    assert {k: practice["published"][k] for k in ("score", "comment")} == {
+        "score": 5.0,
+        "comment": "Хорошо",
+    }
 
 
 def test_snapshot_takes_final_over_prelim(session: Session, world: World) -> None:
@@ -400,8 +407,8 @@ def test_task_hides_tests_and_reference(client: TestClient, world: World) -> Non
     assert body["title"] == "Сумма"
     assert body["languages"] == ["python312", "cpp17"]
     assert body["variants"] == [
-        {"key": "python312", "name": "Python 3.12 (3.12.3)", "base": "python"},
-        {"key": "cpp17", "name": "C++ 17 (GCC 14.2.0)", "base": "cpp"},
+        {"key": "python312", "name": "Python 3.12.3", "base": "python"},
+        {"key": "cpp17", "name": "C++17, GCC 14.2", "base": "cpp"},
     ]
     assert body["examples"] == [{"input": "1 2", "output": "3"}]
     assert body["time_limit_ms"] == 1000
@@ -418,7 +425,7 @@ def test_history_shows_only_own_submissions(client: TestClient, world: World) ->
     assert [s["id"] for s in client.get(url).json()["submissions"]] == [mine["id"]]
     # the variant by name with its version, not the raw key
     assert (
-        client.get(url).json()["submissions"][0]["lang_name"] == "Python 3.12 (3.12.3)"
+        client.get(url).json()["submissions"][0]["lang_name"] == "Python 3.12.3"
     )
 
 
@@ -579,7 +586,7 @@ def test_variant_not_chosen_by_teacher_422(
         json={"lang": "cpp20", "source": "int main() {}"},
     )
     assert r.status_code == 422
-    assert "C++ 17 (GCC 14.2.0)" in r.json()["detail"]
+    assert "C++17, GCC 14.2" in r.json()["detail"]
     assert session.scalars(select(Submission)).all() == []
 
 

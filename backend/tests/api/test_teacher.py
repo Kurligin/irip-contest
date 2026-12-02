@@ -619,7 +619,7 @@ def test_submission_detail(client: TestClient, world: World) -> None:
     assert r.status_code == 200
     data = r.json()
     assert data["source"] == "a" and data["user"]["name"] == "Орлова"
-    assert data["lang_name"] == "Python 3.12 (3.12.3)"
+    assert data["lang_name"] == "Python 3.12.3"
     tests = data["tests"]
     assert [(t["label"], t["verdict"]) for t in tests] == [
         ("пример", "OK"),
@@ -1519,3 +1519,10 @@ def test_put_tests_invalidates_runs_once(
     ) as invalidate:
         put_one(client, world, "2 3\n", "6")
     assert invalidate.call_count == 1
+
+
+def test_reference_named_with_its_version(client: TestClient, world: World) -> None:
+    """The «Тесты» tab names the reference as the work page names a language."""
+    login(client, world.teacher)
+    task = client.get(f"/api/teacher/practices/{world.practice.id}").json()["tasks"][0]
+    assert task["reference_name"] == "Python 3.12.3"

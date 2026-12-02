@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 from app.sandbox.base import Limits, RunResult, RunStatus
-from app.sandbox.langs import ALIASES, VARIANTS, Variant
+from app.sandbox.langs import ALIASES, VARIANTS, Variant, label
 
 log = logging.getLogger(__name__)
 
@@ -120,13 +120,10 @@ class JobeSandbox:
             for item in (reply if isinstance(reply, list) else [])
             if isinstance(item, list) and len(item) == 2
         }
-        labels = {
-            key: VERSION_LABELS.get(v.base, "{}").format(found[v.jobe_id])
+        return {
+            key: label(key, VERSION_LABELS.get(v.base, "{}").format(found[v.jobe_id]))
             for key, v in VARIANTS.items()
             if v.jobe_id in found
-        }
-        return {
-            key: f"{VARIANTS[key].title} ({label})" for key, label in labels.items()
         }
 
     async def run_many(

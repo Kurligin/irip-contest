@@ -13,7 +13,14 @@ import httpx
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+)
 from sqlalchemy import delete, distinct, func, inspect, select
 from sqlalchemy.orm import Session
 
@@ -254,6 +261,17 @@ class TaskOut(BaseModel):
     reference_lang: str | None
     reference_source: str | None
     rules: dict[str, Any]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def reference_name(self) -> str | None:
+        """The reference's language with the version it runs on, "Python 3.12.3":
+        the task's variant of it, as fill_expected runs it."""
+        if not self.reference_lang:
+            return None
+        return display_name(
+            pick(self.reference_lang, self.languages) or self.reference_lang
+        )
 
 
 class PracticeIn(BaseModel):

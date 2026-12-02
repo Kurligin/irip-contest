@@ -314,10 +314,10 @@ async def test_versions_from_judge0() -> None:
     )
     versions = await Judge0Sandbox(URL, auth_token="tok").versions()
     assert versions == {
-        "cpp17": "C++ 17 (GCC 9.2.0)",
-        "cpp20": "C++ 20 (GCC 9.2.0)",
-        # Judge0 runs Python 3.12 tasks on its 3.8.1, and the name says so
-        "python312": "Python 3.12 (3.8.1)",
+        "cpp17": "C++17, GCC 9.2",
+        "cpp20": "C++20, GCC 9.2",
+        # Judge0 runs Python 3.12 tasks on its 3.8.1: the name shows what runs
+        "python312": "Python 3.8.1",
     }
     assert route.calls.last.request.headers["X-Auth-Token"] == "tok"
 

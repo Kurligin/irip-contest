@@ -21,7 +21,22 @@ class Variant:
 
     @property
     def name(self) -> str:
-        return f"{self.title} ({self.compiler})"
+        return label(self.key, self.compiler)
+
+
+def label(key: str, version: str) -> str:
+    """A variant with the version that runs it, one look everywhere: "Python 3.12.3",
+    "C++17, GCC 14.2", "Go 1.27.4", "Java 21". `version` as a sandbox reports it:
+    "GCC 14.2.0", "14.2.0", "OpenJDK 21.0.13.1"."""
+    v = VARIANTS[ALIASES.get(key, key)]
+    number = version.removeprefix("OpenJDK ").removeprefix("GCC ").strip()
+    if v.base in ("c", "cpp"):
+        # the patch level says nothing to a teacher
+        return f"{v.title.replace(' ', '')}, GCC {'.'.join(number.split('.')[:2])}"
+    if v.base == "java":
+        return f"Java {number.split('.')[0]}"
+    # Python, Go, Rust: the family without its minor, then the exact version
+    return f"{v.title.split()[0]} {number}"
 
 
 # Versions are of our Jobe image (sandbox/jobe/Dockerfile): change them together. Both
