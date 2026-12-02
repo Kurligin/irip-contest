@@ -119,13 +119,6 @@ export function StudentLesson() {
           )}
         </aside>
       </div>
-      <div className="activity-nav">
-        <a href="#">◄ ❓✅ Тест для самоподготовки</a>
-        <select>
-          <option>Перейти к активности…</option>
-        </select>
-        <a href="#">🎁 Дополнительные материалы ►</a>
-      </div>
     </Layout>
   );
 }

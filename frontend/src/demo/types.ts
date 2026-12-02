@@ -94,7 +94,8 @@ export type Work = {
   maxMemory: string;
   /** «before <code>code</code> after · ссылка на строку» */
   rules: { before: string; code: string; after: string; ref?: Ref }[];
-  similar: { name: string; percent: number }[];
+  /** sid — id похожей отправки, ссылка на неё; в макете его нет */
+  similar: { name: string; percent: number; group?: string; sid?: number }[];
   /** null — подозрения нет */
   ai: { level: string | null; reasons: { text: string; ref?: Ref }[] };
 };
