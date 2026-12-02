@@ -454,6 +454,43 @@ describe("свой тест и эталон", () => {
     expect(screen.queryByText("Взять ответ эталона")).toBeNull();
   });
 
+  it("свой тест, эталон не уложился — ответ преподавателя виден, не «—»", async () => {
+    routes["GET /api/teacher/tasks/7/tests"] = () =>
+      json([
+        ...tests,
+        {
+          ...wrong,
+          expected: "18",
+          invalid_reason: "эталон: TLE",
+          reference_output: null,
+        },
+      ]);
+    renderAt("/teacher/practice/1/tasks/tests");
+    await screen.findAllByText("✕ эталон: TLE", { selector: "span" });
+    expect(screen.getByText("18", { selector: "pre" })).toBeTruthy();
+  });
+
+  it("длинные ответы рядом — «Показать полностью» подтягивает и ответ эталона", async () => {
+    const long = "5".repeat(3000);
+    routes["GET /api/teacher/tasks/7/tests"] = () =>
+      json([
+        ...tests,
+        {
+          ...wrong,
+          reference_output: long.slice(0, 2000),
+          truncated: true,
+        },
+      ]);
+    routes["GET /api/teacher/tests/4"] = () =>
+      json({ ...wrong, reference_output: long });
+    renderAt("/teacher/practice/1/tasks/tests");
+    await screen.findByText("Оставить свой");
+    await userEvent.click(screen.getAllByText(/Показать полностью/).at(-1)!);
+    await waitFor(() =>
+      expect(screen.getByText(long, { selector: "pre" })).toBeTruthy(),
+    );
+  });
+
   it("эталон не проверил ответ — так и сказано", async () => {
     routes["GET /api/teacher/tasks/7/tests"] = () =>
       json([

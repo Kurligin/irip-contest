@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 import httpx
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import delete, distinct, func, inspect, select
 from sqlalchemy.orm import Session
@@ -418,6 +419,17 @@ async def put_tests(
 ) -> list[TestPreview]:
     """Replace the whole set. The expected given here is kept as the teacher wrote
     it; a new or changed one is checked by the reference, when the task has one."""
+    # a killer is up to ~4 MB: the write goes to a worker thread, so the event loop
+    # (and student submissions) are not held up while it runs
+    to_check = await run_in_threadpool(_save_tests, session, task, body)
+    if to_check:
+        await _check_own_answers(session, sandbox, task.id, to_check)
+    return _tests_out(session, task)
+
+
+def _save_tests(session: Session, task: Task, body: list[TestIn]) -> list[int]:
+    """The write of put_tests; ids of the saved tests whose answers wait for the
+    reference."""
     _no_running_batch(session, task.practice_id)
     old = {t.id: t for t in task.tests}
     rows, to_check = [], []
@@ -457,9 +469,7 @@ async def put_tests(
     session.execute(delete(TestCase).where(TestCase.task_id == task.id))
     session.add_all(rows)
     session.commit()
-    if to_check:
-        await _check_own_answers(session, sandbox, task.id, [r.id for r in to_check])
-    return _tests_out(session, task)
+    return [r.id for r in to_check]
 
 
 async def _check_own_answers(
@@ -492,7 +502,7 @@ async def _check_own_answers(
     by_id = {t.id: t for t in task.tests}
     for test_id, checked in zip(ids, copies, strict=True):
         _mark(by_id[test_id], checked)
-    invalidate_task_runs(session, task.id)
+    # the runs were dropped on save, and _reread found no run started since
     session.commit()
 
 

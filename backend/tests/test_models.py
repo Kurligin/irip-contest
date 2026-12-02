@@ -198,7 +198,9 @@ def test_lang_check_rewritten_on_postgres() -> None:
 
     conn = _Conn("postgresql")
     sync_lang_check(conn)  # type: ignore[arg-type]
-    drop, add = conn.sql
+    timeout, drop, add = conn.sql
+    # an old worker mid-run holds the table: give up instead of hanging the start
+    assert timeout == "SET LOCAL lock_timeout = '5s'"
     assert "DROP CONSTRAINT IF EXISTS submission_lang" in drop
     assert "ADD CONSTRAINT submission_lang CHECK (lang IN (" in add
     # new variants and the values old rows were stored with
@@ -233,6 +235,32 @@ def test_test_case_columns_added_to_an_old_table() -> None:
         ).one()
     assert {"reference_output", "ref_checked"} <= columns
     assert row.reference_output is None and row.ref_checked == 1
+
+
+def test_lock_timeout_only_on_postgres() -> None:
+    from app.models import lock_timeout
+
+    pg, lite = _Conn("postgresql"), _Conn("sqlite")
+    lock_timeout(pg)  # type: ignore[arg-type]
+    lock_timeout(lite)  # type: ignore[arg-type]
+    assert pg.sql == ["SET LOCAL lock_timeout = '5s'"] and lite.sql == []
+
+
+def test_new_columns_wait_for_the_lock_no_longer_than_the_timeout() -> None:
+    from unittest import mock
+
+    from sqlalchemy import create_engine
+
+    from app import models
+
+    engine = create_engine("sqlite://")
+    models.Base.metadata.create_all(engine)
+    with (
+        mock.patch.object(models, "lock_timeout") as timeout,
+        engine.begin() as conn,
+    ):
+        models.sync_test_case_columns(conn)
+    timeout.assert_called_once()
 
 
 def test_lang_check_untouched_on_sqlite(session: Session) -> None:
