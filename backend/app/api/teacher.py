@@ -283,6 +283,9 @@ def _check_sandbox(body: TaskIn, sandbox: Sandbox) -> None:
         raise HTTPException(
             422, f"Память — не больше {sandbox.max_memory_mb} МБ: это предел песочницы"
         )
+    if body.time_limit_ms > sandbox.max_time_ms:
+        seconds = f"{sandbox.max_time_ms / 1000:g}"
+        raise HTTPException(422, f"Время — не больше {seconds} с: это предел песочницы")
 
 
 def _apply_task(task: Task, body: TaskIn) -> None:

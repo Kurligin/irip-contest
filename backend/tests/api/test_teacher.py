@@ -284,6 +284,12 @@ def test_task_over_the_current_sandbox_is_422(
     new = f"/api/teacher/practices/{world.practice.id}/tasks"
     assert client.post(new, json=task_body(languages=["rust"])).status_code == 422
     assert client.post(new, json=task_body(memory_mb=300)).status_code == 422
+    # Jobe: 10 s at most, a run holds one of its users up to 3x that
+    fakes.sandbox.max_time_ms = 10_000
+    assert client.put(url, json=task_body(time_limit_ms=10_000)).status_code == 200
+    r = client.put(url, json=task_body(time_limit_ms=10_001))
+    assert r.status_code == 422
+    assert r.json()["detail"] == "Время — не больше 10 с: это предел песочницы"
     assert client.post(new, json=task_body()).status_code == 201
 
 

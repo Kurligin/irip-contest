@@ -207,6 +207,33 @@ def test_language_not_allowed_422(
     assert session.scalars(select(Submission)).all() == []
 
 
+class OnlyPython:
+    """A sandbox without C++: the task was saved for another one."""
+
+    def languages(self) -> list[str]:
+        return ["python312"]
+
+
+def test_variant_the_sandbox_lacks_422(
+    client: TestClient, session: Session, world: World
+) -> None:
+    client.app.dependency_overrides[student.sandbox_dep] = OnlyPython  # type: ignore[attr-defined]
+    login(client, world.student)
+    r = client.post(
+        f"/api/tasks/{world.task.id}/submissions",
+        json={"lang": "cpp", "source": "int main(){}"},
+    )
+    assert r.status_code == 422
+    assert "C++ 17" in r.json()["detail"] and "не проверяется" in r.json()["detail"]
+    assert "Можно: Python 3.12" in r.json()["detail"]
+    assert session.scalars(select(Submission)).all() == []
+    ok = client.post(
+        f"/api/tasks/{world.task.id}/submissions",
+        json={"lang": "python", "source": "print(1)"},
+    )
+    assert ok.status_code == 201
+
+
 def test_file_too_large_413(client: TestClient, session: Session, world: World) -> None:
     login(client, world.student)
     code, _ = submit_file(client, world.task, "big.py", b"#" * (256 * 1024 + 1))

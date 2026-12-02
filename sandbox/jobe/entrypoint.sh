@@ -3,12 +3,18 @@
 # not root) cannot undo. Any failure stops the container: no sandbox without these.
 set -eu
 
-# No network for student programs: every socket of group jobe is refused, loopback
-# included, so Jobe's own API on :80, the app and the host stay out of reach.
-# Needs cap NET_ADMIN (compose.yaml).
+# No network for student programs: every socket of group jobe, and of the uids of the
+# users jobe00.. whatever their group, is refused, loopback included, so Jobe's own API
+# on :80, the app and the host stay out of reach. Needs cap NET_ADMIN (compose.yaml).
+uids=$(getent passwd | awk -F: '$1 ~ /^jobe[0-9][0-9]$/ { print $3 }' | sort -n)
+[ -n "$uids" ]
+uid_range="$(echo "$uids" | head -1)-$(echo "$uids" | tail -1)"
 for ipt in iptables ip6tables; do
-    "$ipt" -C OUTPUT -m owner --gid-owner jobe -j REJECT 2>/dev/null \
-        || "$ipt" -I OUTPUT 1 -m owner --gid-owner jobe -j REJECT
+    for match in "--gid-owner jobe" "--uid-owner $uid_range"; do
+        # shellcheck disable=SC2086 # $match is two words on purpose
+        "$ipt" -C OUTPUT -m owner $match -j REJECT 2>/dev/null \
+            || "$ipt" -I OUTPUT 1 -m owner $match -j REJECT
+    done
 done
 
 # The API key: made once and kept in the volume jobe-key, which app and worker

@@ -84,12 +84,23 @@ COPY --chmod=755 ipc-clean.sh /usr/local/sbin/jobe-ipc-clean
 # cores of the stand (4): more runs than cores stretch a run's wall time past its kill
 # time and Jobe calls it tle. compose.yaml passes the same JOBE_USERS to the app.
 ARG JOBE_USERS=4
+# Processes and threads of one Java run or javac, Jobe's minimum is 256: the JVM on one
+# core starts 13 threads, javac fits in 24 (measured on the stand, 2026-12-02). jobe.py
+# sends the same (JAVA_NUMPROCS).
+ARG JAVA_NUMPROCS=64
 # Jobe's own limits, patched in its sources of the pinned commit:
 # - a compilation gets at least 10 s of CPU, not 2: GCC 14 with <bits/stdc++.h> and
 #   -std=gnu++23 takes 2-3 s alone, and over 2 s on a busy server was a false ce;
 # - the wall clock kill comes at 3x CPU time + 1 s, not 2x: with every core busy a run
 #   waits for its CPU and was killed as tle well before its CPU limit;
-# - after a run, the System V IPC objects of its user are removed (jobe-ipc-clean);
+# - after a run, every process of its user is killed and its System V IPC objects are
+#   removed (jobe-ipc-clean), before Jobe deletes its files: Jobe's one pkill misses a
+#   program that keeps forking, and it would live on into the next run of that user;
+# - a run (not a compilation) appends the exit code of its shell to stderr as a last
+#   line "@exit=N": Jobe gives a verdict by stderr alone, jobe.py takes it by the code;
+#   runguard's own --outexit is not used, its file is opened by a path in the run's
+#   directory, which the student owns (a symlink there would be written by root);
+# - Java gets JAVA_NUMPROCS processes, not 256;
 # - Jobe's semaphore over its users is 0600, not PHP's default 0666: a program that
 #   took it (semop without SEM_UNDO) would stall every run after it.
 # As in jobeinabox: logs to the container output, no server version in replies.
@@ -105,8 +116,17 @@ RUN cd /var/www/html/jobe \
         app/Libraries/LanguageTask.php \
     && grep -q "'cputime' *=> *10," app/Libraries/LanguageTask.php \
     && grep -q 'killtime = 3 \* \$cputime + 1;' app/Libraries/LanguageTask.php \
-    && sed -i 's|^\( *\)\$this->removeTemporaryFiles(\$this->user);|&\n\1exec("sudo /usr/local/sbin/jobe-ipc-clean {\$this->user}");|' \
+    && sed -i 's|^\( *\)\$this->removeTemporaryFiles(\$this->user);|\1exec("sudo /usr/local/sbin/jobe-ipc-clean {\$this->user}");\n&|' \
         app/Libraries/LanguageTask.php \
+    && grep -A1 'jobe-ipc-clean {$this->user}' app/Libraries/LanguageTask.php \
+        | grep -q 'removeTemporaryFiles($this->user);' \
+    && sed -i "s/escapeshellarg(\$wrappedCmd)/escapeshellarg(\$iscompile ? \$wrappedCmd : \$wrappedCmd . '; e=\$?; echo @exit=\$e >\&2; exit \$e')/" \
+        app/Libraries/LanguageTask.php \
+    && grep -q "wrappedCmd . '; e=\$?; echo @exit=\$e >&2; exit \$e')" app/Libraries/LanguageTask.php \
+    && sed -i "/numprocs/s/ 256;/ ${JAVA_NUMPROCS};/; /numprocs/s/< 256/< ${JAVA_NUMPROCS}/" \
+        app/Libraries/JavaTask.php \
+    && ! grep -q 'numprocs.*256' app/Libraries/JavaTask.php \
+    && test "$(grep -c "numprocs.*${JAVA_NUMPROCS}" app/Libraries/JavaTask.php)" = 3 \
     && grep -q 'exec("sudo /usr/local/sbin/jobe-ipc-clean {$this->user}");' \
         app/Libraries/LanguageTask.php \
     && sed -i 's/sem_get(\$key);/sem_get($key, 1, 0600);/' app/Libraries/LanguageTask.php \
@@ -128,6 +148,8 @@ RUN cd /var/www/html/jobe \
     && apache2ctl stop
 
 EXPOSE 80
-HEALTHCHECK --interval=1m --timeout=5s CMD python3 -c "import urllib.request as u; \
+# healthy = Apache answers and the API key is made (app and worker wait for it)
+HEALTHCHECK --interval=1m --timeout=5s --start-period=1m --start-interval=2s \
+    CMD test -s /etc/jobe/key/api_key && python3 -c "import urllib.request as u; \
 u.urlopen('http://localhost/jobe/index.php/restapi/languages', timeout=4)"
 ENTRYPOINT ["/usr/local/bin/jobe-entrypoint"]

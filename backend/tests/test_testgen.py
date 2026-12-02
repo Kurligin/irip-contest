@@ -51,6 +51,7 @@ class FakeSandbox:
 
     name = "fake"
     max_memory_mb = 500
+    max_time_ms = MAX_CPU_S * 1000
 
     def __init__(self, programs: dict[str, dict[str, RunResult]]) -> None:
         self.programs = {GEN: {"": ok("0 0\n")}, **programs}

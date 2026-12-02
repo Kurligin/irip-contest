@@ -69,7 +69,13 @@ services:
   #   MAX_MEMORY_MB; measured peaks: 4 compilations of <bits/stdc++.h> -std=gnu++23 1168 MiB,
   #   4 Java runs of 240 MB 1078 MiB) + the tmpfs below when full (336 MB) + Apache;
   #   memswap_limit = mem_limit: no swap;
-  # - processes: 4 Java runs of 257 (Jobe's minimum for the JVM) + Apache's workers.
+  # - processes: 4 runs of at most 65 (Go and Java, JAVA_NUMPROCS in the Dockerfile) +
+  #   Apache's workers, with room to spare;
+  # - System V shared memory: 64 MB in all (shmall, in 4 KB pages), as much as /dev/shm
+  #   (POSIX, shm_size): detached segments outlive their program until jobe-ipc-clean,
+  #   so without this cap one run could pile them up past the container's memory.
+  #   Not shm_rmid_forced: Jobe's own segment (its table of busy users) is attached only
+  #   while in use, and would be removed under it.
   # The root is read-only; what Jobe and students may write is tmpfs, emptied of a run's
   # files when it ends (Jobe.php, clean_up_path; System V IPC by jobe-ipc-clean), so nothing
   # passes from run to run and nothing reaches the host's disk.
@@ -96,6 +102,9 @@ services:
       - /var/www/html/jobe/writable/cache:size=8m,uid=33,gid=33,mode=0770
       - /var/www/html/jobe/writable/logs:size=8m,uid=33,gid=33,mode=0770
     shm_size: 64m
+    sysctls:
+      kernel.shmmax: 67108864
+      kernel.shmall: 16384
     volumes:
       - jobe-key:/etc/jobe/key
     <<: *default-logging
@@ -182,7 +191,12 @@ services:
       - app-keys:/data
       - jobe-key:/run/jobe-key:ro
     networks: [default, sandbox]
-    depends_on: [app-db]
+    # Jobe healthy: Apache answers and the API key is in jobe-key (sandbox/jobe/Dockerfile)
+    depends_on:
+      app-db:
+        condition: service_started
+      jobe:
+        condition: service_healthy
     <<: *default-logging
     restart: unless-stopped
 
@@ -194,7 +208,13 @@ services:
     volumes:
       - jobe-key:/run/jobe-key:ro
     networks: [default, sandbox]
-    depends_on: [app-db, app]
+    depends_on:
+      app-db:
+        condition: service_started
+      app:
+        condition: service_started
+      jobe:
+        condition: service_healthy
     <<: *default-logging
     restart: unless-stopped
 

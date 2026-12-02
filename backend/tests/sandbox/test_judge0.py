@@ -76,7 +76,7 @@ async def test_memory_limit(sandbox: Sandbox) -> None:
 
 
 async def test_stand_maximum_limits_accepted(sandbox: Sandbox) -> None:
-    limits = Limits(time_ms=15000, memory_mb=sandbox.max_memory_mb, output_kb=4095)
+    limits = Limits(sandbox.max_time_ms, sandbox.max_memory_mb, output_kb=4095)
     runs = await sandbox.run_many("cpp", evil("sum.cpp"), ["1 2"], limits)
     assert [r.status for r in runs] == ["ok"], runs
 

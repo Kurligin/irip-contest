@@ -108,6 +108,7 @@ def _result(sub: dict[str, Any], limits: Limits, wall_ms: int) -> RunResult:
 class Judge0Sandbox:
     name = "judge0"
     max_memory_mb = MAX_MEMORY_KB // 1024
+    max_time_ms = MAX_CPU_S * 1000
 
     def __init__(
         self,

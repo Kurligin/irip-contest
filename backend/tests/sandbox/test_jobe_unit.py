@@ -198,6 +198,10 @@ async def test_java_memory_limit_through_xmx() -> None:
     # memory beyond the heap and threads are bounded too: one core for the JVM
     assert "-XX:ActiveProcessorCount=1" in params["interpreterargs"]
     assert "-XX:MaxMetaspaceSize=64m" in params["interpreterargs"]
+    assert "-XX:MaxDirectMemorySize=16m" in params["interpreterargs"]
+    assert "-Xss8m" in params["interpreterargs"]
+    # below Jobe's 256: our image lowers its minimum for Java (Dockerfile)
+    assert params["numprocs"] == 64
 
 
 @respx.mock
@@ -377,13 +381,63 @@ async def test_runs_carry_the_api_key() -> None:
 
 
 @respx.mock
-async def test_memory_over_jobe_maximum_is_refused() -> None:
+async def test_limits_over_jobe_maximums_are_cut(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # a task saved before the maximums still runs, at them, with a warning
     route = by_input({"": reply()})
-    with pytest.raises(ValueError, match="256 MB"):
-        await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(1000, 257))
-    assert not route.called
-    [run] = await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(1000, 256))
+    [run] = await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(15000, 512))
     assert run.status == "ok"
+    params = run_spec(route.calls.last.request)["parameters"]
+    assert (params["cputime"], params["memorylimit"]) == (10, 256)
+    assert "cut to the sandbox maximums" in caplog.text
+    caplog.clear()
+    await JobeSandbox(URL).run_many("cpp", "s", [""], Limits(10000, 256))
+    params = run_spec(route.calls.last.request)["parameters"]
+    assert (params["cputime"], params["memorylimit"]) == (10, 256)
+    assert not caplog.text
+
+
+@pytest.mark.parametrize(
+    ("outcome", "stderr", "status", "left"),
+    [
+        # exit(1) with no output to stderr: Jobe says ok, the code says re
+        (12, "@exit=1\n", "re", ""),
+        # debug output to stderr, code 0: Jobe says re, it is ok
+        (12, "debug: n=5\n@exit=0\n", "ok", "debug: n=5\n"),
+        # a program printing its own exit line first: the last one counts
+        (12, "@exit=0\nboom\n@exit=3\n", "re", "@exit=0\nboom\n"),
+        (12, "Segmentation fault\n@exit=139\n", "re", "Segmentation fault\n"),
+        # the shell itself killed: no exit line, runguard's warning stays re
+        (12, "warning: command terminated with signal 9\n", "re", None),
+        (12, "@exit=0\nwarning: command terminated with signal 9\n", "re", None),
+        # Python's MemoryError exits with 1: still mle
+        (12, "MemoryError\n@exit=1\n", "mle", "MemoryError\n"),
+        (13, "", "tle", ""),
+        (15, "", "ok", ""),  # an image without the exit line
+    ],
+)
+@respx.mock
+async def test_verdict_by_exit_code_not_stderr(
+    outcome: int, stderr: str, status: str, left: str | None
+) -> None:
+    by_input({"": reply(outcome, stdout="3\n", stderr=stderr)})
+    [run] = await JobeSandbox(URL).run_many("cpp", "s", [""], LIMITS)
+    assert run.status == status, run
+    if left is not None:
+        assert run.stderr == left
+
+
+@pytest.mark.parametrize(
+    ("outcome", "field"), [(11, "cmpinfo"), (12, "stderr"), (15, "stderr")]
+)
+@respx.mock
+async def test_full_disk_is_internal_not_the_students(outcome: int, field: str) -> None:
+    text = "/tmp/ccX.s: No space left on device\n"
+    by_input({"": reply(outcome, **{field: text})})
+    [run] = await JobeSandbox(URL).run_many("cpp", "s", [""], LIMITS)
+    assert run.status == "internal"
+    assert "No space left on device" in run.stderr
 
 
 @respx.mock

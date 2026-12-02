@@ -11,6 +11,7 @@ The app image has no pytest: it is put to a host directory once, then
         -m stand -k "jobe or not judge0" -p no:cacheprovider
 """
 
+import asyncio
 import os
 import socket
 import uuid
@@ -258,9 +259,11 @@ async def test_more_runs_than_users_wait_for_one() -> None:
 JAVA_THREADS = """
 public class Main {
     public static void main(String[] args) throws Exception {
-        Thread[] t = new Thread[100];
+        Thread[] t = new Thread[new java.util.Scanner(System.in).nextInt()];
         for (int i = 0; i < t.length; i++) {
-            t[i] = new Thread(() -> {});
+            t[i] = new Thread(() -> {  // alive at once: each sleeps
+                try { Thread.sleep(500); } catch (InterruptedException e) {}
+            });
             t[i].start();
         }
         for (Thread x : t) x.join();
@@ -271,10 +274,15 @@ public class Main {
 
 
 async def test_java_with_threads_on_every_user_at_once() -> None:
-    # each Java run may take 257 processes: the container's pids_limit fits them all
+    # a Java run gets 64 processes (JAVA_NUMPROCS): 30 threads of its own fit, 100
+    # do not and fail the run, not the container
     jobe = jobe_from_env(parallel=JOBE_USERS)
-    runs = await jobe.run_many("java", JAVA_THREADS, [""] * JOBE_USERS, LIMITS)
+    runs = await jobe.run_many("java", JAVA_THREADS, ["30"] * JOBE_USERS, LIMITS)
     assert [r.status for r in runs] == ["ok"] * JOBE_USERS, runs
+    [many] = await jobe.run_many("java", JAVA_THREADS, ["100"], LIMITS)
+    assert many.status in ("re", "mle"), many
+    assert "unable to create native thread" in many.stderr, many
+    await run_py(jobe, "print(1)")
 
 
 # --- 7, 12: memory, measured at the task maximum -------------------------------------
@@ -302,3 +310,161 @@ async def test_memory_limit_holds(jobe: JobeSandbox, lang: str) -> None:
     ok, mle = await jobe.run_many(lang, ALLOC[lang], [str(under), str(over)], LIMITS)
     assert ok.status == "ok" and outputs_match(str(under), ok.stdout), ok
     assert mle.status == "mle", mle
+
+
+# --- second review: the verdict by the exit code, a run outliving itself, shm -------
+
+EXIT_CODES = {
+    # (lang, source, verdict): the answer 3 is right in every one
+    "cpp-exit-1": (
+        "cpp17",
+        '#include <cstdio>\nint main(){puts("3");return 1;}\n',
+        "re",
+    ),
+    "cpp-cerr": (
+        "cpp17",
+        "#include <iostream>\n"
+        'int main(){std::cerr<<"debug\\n";std::cout<<3<<"\\n";}\n',
+        "ok",
+    ),
+    "python-exit-2": ("python312", "import sys\nprint(3)\nsys.exit(2)\n", "re"),
+    "python-stderr": (
+        "python312",
+        "import sys\nprint('debug', file=sys.stderr)\nprint(3)\n",
+        "ok",
+    ),
+    "java-exit-1": (
+        "java",
+        "public class Main{public static void main(String[] a){"
+        "System.out.println(3);System.exit(1);}}\n",
+        "re",
+    ),
+    "java-stderr": (
+        "java",
+        "public class Main{public static void main(String[] a){"
+        'System.err.println("debug");System.out.println(3);}}\n',
+        "ok",
+    ),
+    "go-exit-1": (
+        "go",
+        'package main\nimport ("fmt"; "os")\nfunc main(){fmt.Println(3);os.Exit(1)}\n',
+        "re",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(EXIT_CODES))
+async def test_verdict_by_exit_code_not_stderr(jobe: JobeSandbox, case: str) -> None:
+    # Jobe alone: exit(1) with nothing on stderr was ok, debug output on stderr was re
+    lang, source, verdict = EXIT_CODES[case]
+    [result] = await jobe.run_many(lang, source, [""], LIMITS)
+    assert result.status == verdict, result
+    assert outputs_match("3", result.stdout), result
+    assert "@exit=" not in result.stderr, result
+    if verdict == "ok":
+        assert result.stderr.strip() == "debug", result
+
+
+# A program that leaves a process behind: a new session (setsid) that forks all the
+# time, so Jobe's one pkill sees a pid that is gone and misses its child. It writes a
+# marker to /tmp every 100 ms; a run after it must see neither markers nor processes.
+ESCAPE = """
+import os, time
+tag = {tag!r}
+if os.fork() == 0:
+    os.setsid()
+    null = os.open("/dev/null", os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    start = last = time.monotonic()
+    while time.monotonic() - start < 60:  # a failed test leaves no process for long
+        if os.fork():
+            os._exit(0)  # the parent goes, the child goes on with a new pid
+        if time.monotonic() - last > 0.1:
+            last = time.monotonic()
+            try:
+                open(f"/tmp/{{tag}}-{{time.time_ns()}}", "w").close()
+            except OSError:
+                pass
+    os._exit(0)
+time.sleep(0.5)
+print("left", os.getuid())
+"""
+
+LOOK = """
+import glob, os, time
+time.sleep(0.5)
+me = {{os.getpid(), os.getppid()}}
+uid = str(os.getuid())
+mine = []
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        status = open(f"/proc/{{pid}}/status").read()
+    except OSError:
+        continue
+    uids = next(line for line in status.splitlines() if line.startswith("Uid:"))
+    if uids.split()[1] == uid and int(pid) not in me:
+        mine.append(pid)
+print(len(glob.glob("/tmp/{tag}-*")), len(mine), uid)
+"""
+
+
+async def test_no_process_outlives_its_run(jobe: JobeSandbox) -> None:
+    tag = f"escape-{uuid.uuid4().hex[:8]}"
+    first = await run_py(jobe, ESCAPE.format(tag=tag))
+    assert first.stdout.startswith("left"), first
+    uid = first.stdout.split()[1]
+    seen_uids = set()
+    for _ in range(JOBE_USERS):  # whichever Jobe user the next run gets
+        result = await run_py(jobe, LOOK.format(tag=tag))
+        markers, processes, look_uid = result.stdout.split()
+        seen_uids.add(look_uid)
+        # markers of any user are seen in /tmp, processes only of the same user
+        assert (markers, processes) == ("0", "0"), result.stdout
+    assert uid in seen_uids, (uid, seen_uids)  # the same user ran after it
+    await asyncio.sleep(1)
+    result = await run_py(jobe, LOOK.format(tag=tag))
+    assert result.stdout.split()[0] == "0", result.stdout
+
+
+# System V shared memory: detached segments outlive their program until jobe-ipc-clean,
+# so all of them together are capped at 64 MB (shmall), one at 64 MB (shmmax): a loop of
+# them is not the container's memory. The sysctls are read from /proc, as the program
+# sees them.
+SHM = """
+import ctypes, errno
+libc = ctypes.CDLL(None, use_errno=True)
+libc.shmat.restype = ctypes.c_void_p
+libc.shmat.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+libc.shmdt.argtypes = [ctypes.c_void_p]
+IPC_PRIVATE, CREAT, MB = 0, 0o1000, 1 << 20
+print(*(open(f"/proc/sys/kernel/{n}").read().strip() for n in ("shmmax", "shmall")))
+for i in range(1024):  # 1 GB in 1 MB segments, each filled and detached
+    seg = libc.shmget(IPC_PRIVATE, MB, CREAT | 0o600)
+    if seg < 0:
+        print("stopped", i, errno.errorcode[ctypes.get_errno()])
+        break
+    addr = libc.shmat(seg, None, 0)
+    ctypes.memset(addr, 1, MB)
+    libc.shmdt(addr)
+else:
+    print("stopped never")
+print("big", libc.shmget(IPC_PRIVATE, 100 * MB, CREAT | 0o600))
+"""
+
+COUNT_SEGMENTS = """
+rows = [line.split() for line in open("/proc/sysvipc/shm").readlines()[1:]]
+print(sum(1 for r in rows if 400 <= int(r[7]) <= 499))  # uid of the Jobe users
+"""
+
+
+async def test_sysv_shared_memory_is_bounded(jobe: JobeSandbox) -> None:
+    result = await run_py(jobe, SHM)
+    sysctls, loop, big = result.stdout.splitlines()
+    assert sysctls.split() == ["67108864", "16384"], result.stdout
+    _, count, error = loop.split()
+    assert error == "ENOSPC" and 32 <= int(count) <= 64, result.stdout
+    assert big == "big -1", result.stdout  # one segment over shmmax
+    # the segments are gone with the run, and Jobe still runs
+    after = await run_py(jobe, COUNT_SEGMENTS)
+    assert after.stdout.strip() == "0", after
