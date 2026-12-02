@@ -97,7 +97,8 @@ ARG JAVA_NUMPROCS=64
 #   removed (jobe-ipc-clean), before Jobe deletes its files: Jobe's one pkill misses a
 #   program that keeps forking, and it would live on into the next run of that user;
 # - a run (not a compilation) appends the exit code of its shell to stderr as a last
-#   line "@exit=N": Jobe gives a verdict by stderr alone, jobe.py takes it by the code;
+#   line "@exit=N", after a newline of its own (stderr may end mid-line): Jobe gives a
+#   verdict by stderr alone, jobe.py takes it by the code;
 #   runguard's own --outexit is not used, its file is opened by a path in the run's
 #   directory, which the student owns (a symlink there would be written by root);
 # - Java gets JAVA_NUMPROCS processes, not 256;
@@ -120,9 +121,9 @@ RUN cd /var/www/html/jobe \
         app/Libraries/LanguageTask.php \
     && grep -A1 'jobe-ipc-clean {$this->user}' app/Libraries/LanguageTask.php \
         | grep -q 'removeTemporaryFiles($this->user);' \
-    && sed -i "s/escapeshellarg(\$wrappedCmd)/escapeshellarg(\$iscompile ? \$wrappedCmd : \$wrappedCmd . '; e=\$?; echo @exit=\$e >\&2; exit \$e')/" \
+    && sed -i "s/escapeshellarg(\$wrappedCmd)/escapeshellarg(\$iscompile ? \$wrappedCmd : \$wrappedCmd . '; e=\$?; echo >\&2; echo @exit=\$e >\&2; exit \$e')/" \
         app/Libraries/LanguageTask.php \
-    && grep -q "wrappedCmd . '; e=\$?; echo @exit=\$e >&2; exit \$e')" app/Libraries/LanguageTask.php \
+    && grep -q "wrappedCmd . '; e=\$?; echo >&2; echo @exit=\$e >&2; exit \$e')" app/Libraries/LanguageTask.php \
     && sed -i "/numprocs/s/ 256;/ ${JAVA_NUMPROCS};/; /numprocs/s/< 256/< ${JAVA_NUMPROCS}/" \
         app/Libraries/JavaTask.php \
     && ! grep -q 'numprocs.*256' app/Libraries/JavaTask.php \

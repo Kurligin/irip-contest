@@ -51,9 +51,9 @@ OUTCOMES: dict[int, RunStatus] = {
     19: "re",  # illegal system call
 }
 OUTCOME_TEXT = {20: "internal error", 21: "server overloaded"}
-# the exit code of the run's shell, appended to stderr by our image (Dockerfile); the
-# last one counts: a program may print its own before it
-EXIT_LINE = re.compile(r"^@exit=(\d+)\n?", re.MULTILINE)
+# the exit code of the run's shell, appended to stderr by our image (Dockerfile) after a
+# newline of its own, as stderr may end mid-line; only at the very end counts
+EXIT_LINE = re.compile(r"\n@exit=(\d+)\n\Z")
 # runguard: the run's shell itself got a signal (a program killing its parent)
 SIGNALED = "terminated with signal"
 NO_SPACE = "No space left on device"
@@ -124,17 +124,17 @@ def _result(reply: dict[str, Any], limits: Limits, wall_ms: int) -> RunResult:
     if outcome not in OUTCOMES:
         text = OUTCOME_TEXT.get(outcome, "unknown outcome")
         return _internal(f"jobe: {text} (outcome {outcome})\n{stderr}", wall_ms)
-    exits = list(EXIT_LINE.finditer(stderr))
-    if exits:
-        stderr = stderr[: exits[-1].start()] + stderr[exits[-1].end() :]
+    exit_line = EXIT_LINE.search(stderr)
+    if exit_line:
+        stderr = stderr[: exit_line.start()]
     if NO_SPACE in stderr or NO_SPACE in cmpinfo:
         return _internal(
             f"jobe: the sandbox's disk is full\n{cmpinfo}{stderr}", wall_ms
         )
     status = OUTCOMES[outcome]
     # Jobe's ok/re is by stderr; without the exit line (its shell was killed) it stays
-    if status in ("ok", "re") and exits:
-        code = int(exits[-1].group(1))
+    if status in ("ok", "re") and exit_line:
+        code = int(exit_line.group(1))
         status = "ok" if code == 0 and SIGNALED not in stderr else "re"
     if status == "re" and any(marker in stderr for marker in OUT_OF_MEMORY):
         status = "mle"

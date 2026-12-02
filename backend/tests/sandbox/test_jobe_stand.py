@@ -321,6 +321,11 @@ EXIT_CODES = {
         '#include <cstdio>\nint main(){puts("3");return 1;}\n',
         "re",
     ),
+    "cpp-cerr-no-endl": (
+        "cpp17",
+        "#include <iostream>\n" 'int main(){std::cerr<<"debug";std::cout<<3<<"\\n";}\n',
+        "ok",
+    ),
     "cpp-cerr": (
         "cpp17",
         "#include <iostream>\n"
@@ -452,9 +457,14 @@ else:
 print("big", libc.shmget(IPC_PRIVATE, 100 * MB, CREAT | 0o600))
 """
 
-COUNT_SEGMENTS = """
-rows = [line.split() for line in open("/proc/sysvipc/shm").readlines()[1:]]
-print(sum(1 for r in rows if 400 <= int(r[7]) <= 499))  # uid of the Jobe users
+COUNT_IPC = """
+# the creator's uid: a column of its own in each file
+cuid = {"shm": 9, "msg": 9, "sem": 6}
+left = 0
+for kind, col in cuid.items():
+    rows = [line.split() for line in open(f"/proc/sysvipc/{kind}").readlines()[1:]]
+    left += sum(1 for r in rows if 400 <= int(r[col]) <= 499)  # the Jobe users
+print(left)
 """
 
 
@@ -466,5 +476,79 @@ async def test_sysv_shared_memory_is_bounded(jobe: JobeSandbox) -> None:
     assert error == "ENOSPC" and 32 <= int(count) <= 64, result.stdout
     assert big == "big -1", result.stdout  # one segment over shmmax
     # the segments are gone with the run, and Jobe still runs
-    after = await run_py(jobe, COUNT_SEGMENTS)
+    after = await run_py(jobe, COUNT_IPC)
     assert after.stdout.strip() == "0", after
+
+
+# A program hands its IPC objects to another uid (IPC_SET): they are still removed, by
+# their creator. ipc_perm starts every *_ds struct: key, then uid at offset 4.
+HAND_OVER = """
+import ctypes
+libc = ctypes.CDLL(None, use_errno=True)
+KEY, CREAT, IPC_SET, IPC_STAT = {key}, 0o1000, 1, 2
+if input() == "leave":
+    ids = [
+        ("shm", libc.shmget(KEY, 4096, CREAT | 0o666), libc.shmctl),
+        ("msg", libc.msgget(KEY, CREAT | 0o666), libc.msgctl),
+        ("sem", libc.semget(KEY, 1, CREAT | 0o666), None),
+    ]
+    for name, i, ctl in ids:
+        buf = ctypes.create_string_buffer(512)
+        if ctl is None:  # semctl(id, semnum, cmd, union semun): a pointer
+            stat = libc.semctl(i, 0, IPC_STAT, buf)
+            ctypes.c_uint32.from_buffer(buf, 4).value = 4242
+            print(name, i >= 0, stat, libc.semctl(i, 0, IPC_SET, buf))
+        else:
+            stat = ctl(i, IPC_STAT, buf)
+            ctypes.c_uint32.from_buffer(buf, 4).value = 4242
+            print(name, i >= 0, stat, ctl(i, IPC_SET, buf))
+else:
+    found = [libc.shmget(KEY, 0, 0), libc.msgget(KEY, 0), libc.semget(KEY, 0, 0)]
+    print(*(int(x >= 0) for x in found))
+"""
+
+
+async def test_ipc_handed_to_another_uid_is_removed(jobe: JobeSandbox) -> None:
+    source = HAND_OVER.format(key=0x2BADF00D)
+    [first] = await jobe.run_many("python312", source, ["leave"], LIMITS)
+    lines = first.stdout.splitlines()
+    # made, IPC_STAT and IPC_SET to uid 4242 went through
+    assert first.status == "ok" and lines[:3] == [
+        f"{name} True 0 0" for name in ("shm", "msg", "sem")
+    ], first
+    for _ in range(JOBE_USERS):  # whichever Jobe user the next run gets
+        [second] = await jobe.run_many("python312", source, ["look"], LIMITS)
+        assert second.status == "ok" and second.stdout.split() == ["0"] * 3, second
+
+
+# Tens of thousands of IPC objects made the cleaning after a run take a minute: their
+# counts are capped (compose.yaml sysctls), and they go in one ipcrm per kind
+MANY_IPC = """
+import ctypes, errno
+libc = ctypes.CDLL(None, use_errno=True)
+CREAT = 0o1000
+makers = {
+    "msg": lambda: libc.msgget(0, CREAT | 0o600),
+    "sem": lambda: libc.semget(0, 1, CREAT | 0o600),
+    "shm": lambda: libc.shmget(0, 4096, CREAT | 0o600),
+}
+for name, make in makers.items():
+    for i in range(1000):
+        if make() < 0:
+            print(name, i, errno.errorcode[ctypes.get_errno()])
+            break
+    else:
+        print(name, 1000, "no-limit")
+"""
+
+
+async def test_ipc_counts_are_capped_and_cleaned_fast(jobe: JobeSandbox) -> None:
+    result = await run_py(jobe, MANY_IPC)
+    for line in result.stdout.splitlines():
+        name, count, error = line.split()
+        # Jobe's own segment and semaphore set count against the 64
+        assert error == "ENOSPC" and 32 <= int(count) <= 64, result.stdout
+    assert result.wall_ms < 10_000, result
+    after = await run_py(jobe, COUNT_IPC)
+    assert after.stdout.strip() == "0", after
+    assert after.wall_ms < 5_000, after
