@@ -299,6 +299,7 @@ export function MaterialsDialog({
               <span>Что за задача</span>
               <textarea
                 rows={6}
+                maxLength={4000}
                 aria-required="true"
                 autoFocus
                 placeholder="Например: Дейкстра с кучей, граф до 10⁵ вершин"

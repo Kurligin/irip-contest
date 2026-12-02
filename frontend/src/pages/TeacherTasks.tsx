@@ -55,7 +55,7 @@ export function TeacherTasks() {
 
   return (
     <TeacherLayout practice={layoutPractice(data)} id={id}>
-      <GenerationStatus id={id} started={job} onTasks={reload} />
+      <GenerationStatus key={id} id={id} started={job} onTasks={reload} />
       <TaskStrip
         count={count}
         current={task ? n : 0}

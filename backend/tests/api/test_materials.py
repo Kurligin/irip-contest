@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Iterator
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
@@ -285,12 +285,27 @@ def test_generation_keeps_going_past_a_bad_draft(
     assert note.startswith("эталон не прошёл примеры")
 
 
+def test_a_lost_run_does_not_block_the_practice(
+    client: TestClient, world: World, session: Session, fakes: type[Holder]
+) -> None:
+    lost = GenerationJob(practice_id=world.practice.id)
+    lost.created_at = datetime.now(UTC) - timedelta(hours=1)
+    session.add(lost)
+    session.commit()
+    login(client, world.teacher)
+    fakes.llm = DownLLM()
+
+    assert generate(client, world).status_code == 202
+    session.refresh(lost)
+    assert lost.status == "failed"
+
+
 def test_generation_refuses_foreign_material_and_a_second_run(
     client: TestClient, world: World, session: Session
 ) -> None:
     login(client, world.teacher)
     assert generate(client, world, own_ids=[999]).status_code == 404
-    assert generate(client, world, material_ids=["x"] * 201).status_code == 422
+    assert generate(client, world, material_ids=["x"] * 5001).status_code == 422
     session.add(GenerationJob(practice_id=world.practice.id))
     session.commit()
     # the unique index refuses it, not a select a second click would race past

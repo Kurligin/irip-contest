@@ -12,7 +12,7 @@ import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
 from fastapi import UploadFile as FastAPIUploadFile
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -53,7 +53,6 @@ log = logging.getLogger("app.api.materials")
 
 # a run is cancelled after this; one cut by a restart is failed on start
 TIMEOUT = timedelta(minutes=30)
-# memory of a draft when the sandbox does not tell its maximum: any sandbox runs it
 UPLOAD_SUFFIXES = (".pdf", ".docx", ".pptx", ".txt", ".md")
 
 
@@ -170,7 +169,8 @@ def delete_material(material_id: int, user: UserDep, session: SessionDep) -> Res
 
 
 class GenerateIn(BaseModel):
-    material_ids: list[str] = Field(default_factory=list, max_length=200)
+    # a whole big section may be ticked: the budget cuts it, this only stops abuse
+    material_ids: list[str] = Field(default_factory=list, max_length=5000)
     own_ids: list[int] = Field(default_factory=list, max_length=100)
     prompt: str = Field(min_length=3, max_length=4000)  # what the task checks
     difficulty: Difficulty = "medium"
@@ -222,6 +222,18 @@ def generate(
     ).all()
     if set(own) != set(body.own_ids):
         raise HTTPException(404, "Материал не найден")
+    # a run lost without a word (cancelled task, failed final commit) would keep
+    # the one-running index taken until a restart
+    lost_before = datetime.now(UTC) - TIMEOUT - timedelta(minutes=5)
+    session.execute(
+        update(GenerationJob)
+        .where(
+            GenerationJob.practice_id == practice.id,
+            GenerationJob.status == "running",
+            GenerationJob.created_at < lost_before,
+        )
+        .values(status="failed", error="Генерация прервалась, запустите ещё раз")
+    )
     job = GenerationJob(practice_id=practice.id, stage="Читаю материалы…")
     session.add(job)
     try:  # the one-running index, not a select: two clicks at once both see none
