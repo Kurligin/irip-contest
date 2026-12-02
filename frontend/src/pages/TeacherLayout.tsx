@@ -2,6 +2,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import type { Practice } from "../demo/types";
 import { Layout, type Crumb } from "../Layout";
+import { AddMenu } from "./Drafts";
 
 // названия как в Moodle; «Ответы на задание» — ежедневная, открывается по умолчанию
 const TABS = [
@@ -62,6 +63,8 @@ export function TaskStrip({
   name,
   onSelect,
   onAdd,
+  onAddFromMaterials,
+  drafts = [],
 }: {
   count: number;
   current: number;
@@ -69,6 +72,10 @@ export function TaskStrip({
   onSelect: (n: number) => void;
   /** «+» — добавить задачу */
   onAdd?: () => void;
+  /** второй пункт меню «+» — задача по материалам курса */
+  onAddFromMaterials?: () => void;
+  /** задачи по номерам: черновики — серым */
+  drafts?: { draft?: boolean; draft_note?: string }[];
 }) {
   const go = (n: number) => (e: MouseEvent) => {
     e.preventDefault();
@@ -79,31 +86,29 @@ export function TaskStrip({
       <a href="#" title="Предыдущая" onClick={go(current - 1)}>
         ◄
       </a>
-      {Array.from({ length: count }, (_, i) => i + 1).map((n) => (
-        <a
-          key={n}
-          href="#"
-          className={n === current ? "active" : undefined}
-          onClick={go(n)}
-        >
-          {n}
-        </a>
-      ))}
+      {Array.from({ length: count }, (_, i) => i + 1).map((n) => {
+        const d = drafts[n - 1];
+        return (
+          <a
+            key={n}
+            href="#"
+            className={
+              [n === current && "active", d?.draft && "draft"]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
+            title={d?.draft ? d.draft_note || "Черновик" : undefined}
+            onClick={go(n)}
+          >
+            {n}
+            {d?.draft && <small>черновик</small>}
+          </a>
+        );
+      })}
       <a href="#" title="Следующая" onClick={go(current + 1)}>
         ►
       </a>
-      {onAdd && (
-        <a
-          href="#"
-          title="Добавить задачу"
-          onClick={(e) => {
-            e.preventDefault();
-            onAdd();
-          }}
-        >
-          +
-        </a>
-      )}
+      {onAdd && <AddMenu onAdd={onAdd} onMaterials={onAddFromMaterials} />}
       <span className="name">{name}</span>
     </div>
   );

@@ -7,7 +7,10 @@ import {
   layoutPractice,
   orError,
 } from "../api/tasks";
+import type { Job } from "../api/materials";
 import { useLoad } from "../useLoad";
+import { DraftBar, GenerationStatus } from "./Drafts";
+import { MaterialsDialog } from "./MaterialsDialog";
 import { LoadError, TaskStrip, TeacherLayout } from "./TeacherLayout";
 import { TaskForm } from "./TeacherTaskEdit";
 import { TaskTests } from "./TeacherTests";
@@ -25,6 +28,8 @@ export function TeacherTasks() {
   const data = useLoad(() => orError(getTeacherPractice(id)), [id, version]);
   const [n, setN] = useState(1);
   const [error, setError] = useState("");
+  const [dialog, setDialog] = useState(false);
+  const [job, setJob] = useState<Job | null>(null);
   if (!data) return null;
   if ("error" in data) return <LoadError text={data.error} />;
   const count = data.tasks.length;
@@ -50,14 +55,30 @@ export function TeacherTasks() {
 
   return (
     <TeacherLayout practice={layoutPractice(data)} id={id}>
+      <GenerationStatus id={id} started={job} onTasks={reload} />
       <TaskStrip
         count={count}
         current={task ? n : 0}
         name={task?.title ?? ""}
         onSelect={select}
         onAdd={add}
+        onAddFromMaterials={() => setDialog(true)}
+        drafts={data.tasks}
       />
       {error && <p className="bad-text">{error}</p>}
+      {task?.draft && (
+        <DraftBar key={task.id} task={task} onPublished={reload} />
+      )}
+      {dialog && (
+        <MaterialsDialog
+          id={id}
+          onClose={() => setDialog(false)}
+          onStarted={(j) => {
+            setDialog(false);
+            setJob(j);
+          }}
+        />
+      )}
       {task && (
         <>
           <nav className="tabs sub">
