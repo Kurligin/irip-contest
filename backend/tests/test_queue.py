@@ -398,6 +398,22 @@ def test_requeue_interrupted(session: Session) -> None:
     assert batch.status == "queued" and done.status == "done"
 
 
+def test_worker_start_adds_draft_columns_before_the_app(session: Session) -> None:
+    from sqlalchemy import inspect, text
+
+    from app.queue import on_start
+
+    # a tasks table from before drafts, the app not started yet
+    session.execute(text("ALTER TABLE tasks DROP COLUMN draft_note"))
+    session.execute(text("ALTER TABLE tasks DROP COLUMN draft"))
+    session.commit()
+
+    on_start(session)
+
+    columns = {c["name"] for c in inspect(session.connection()).get_columns("tasks")}
+    assert {"draft", "draft_note"} <= columns
+
+
 def test_student_counted_in_primary_group_only(session: Session) -> None:
     practice, first = _practice(session, (2.0,))
     second = Group(course_id=first.course_id, moodle_group_id=2, name="G2")
@@ -454,7 +470,7 @@ def test_worker_loop_passes_the_analyzer(monkeypatch: pytest.MonkeyPatch) -> Non
         raise asyncio.CancelledError  # stop the endless loop after one poll
 
     monkeypatch.setattr(queue, "run_once", first_poll)
-    monkeypatch.setattr(queue, "requeue_interrupted", lambda session: None)
+    monkeypatch.setattr(queue, "on_start", lambda session: None)
     monkeypatch.setattr(queue, "SessionLocal", lambda: contextlib.nullcontext())
     monkeypatch.setattr(queue, "get_sandbox", lambda settings, worker: FakeSandbox())
     with pytest.raises(asyncio.CancelledError):
@@ -540,3 +556,21 @@ def test_draft_comment_names_tasks_not_counted(session: Session) -> None:
     assert _grade(session, user, practice).prelim_comment == (
         "Засчитано всё, кроме 2 (тесты 1 из 2), 3 (не сдана)."
     )
+
+
+def test_draft_task_is_not_judged_or_graded(session: Session) -> None:
+    practice, group = _practice(session, (2.0, 3.0))
+    t1, t2 = practice.tasks
+    t2.draft = True
+    a = _student(session, group, 1)
+    _submit(session, a, t1, "OK OK")
+    draft_sub = _submit(session, a, t2, "OK OK")
+    sandbox = FakeSandbox()
+
+    _run(session, sandbox, practice, group)
+
+    assert sandbox.calls == 1
+    grade = _grade(session, a, practice)
+    assert grade.task_scores == {str(t1.id): 2.0}
+    assert grade.prelim_comment == "Засчитаны все задачи."  # the draft is not named
+    assert draft_sub.status == "uploaded"

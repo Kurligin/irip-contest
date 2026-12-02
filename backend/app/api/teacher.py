@@ -250,6 +250,8 @@ class TaskOut(BaseModel):
     reference_lang: str | None
     reference_source: str | None
     rules: dict[str, Any]
+    draft: bool = False
+    draft_note: str = ""
 
 
 class PracticeIn(BaseModel):
@@ -814,7 +816,7 @@ def report(
         .where(Membership.group_id == group.id)
         .order_by(User.name, User.id)
     ).all()
-    task_ids = [t.id for t in practice.tasks]
+    task_ids = [t.id for t in practice.live_tasks]
     subs: dict[tuple[int, int], list[Submission]] = {}
     for s in session.scalars(
         select(Submission).where(
@@ -849,7 +851,7 @@ def report(
                 grade,
                 deadline,
             )
-            for t in practice.tasks
+            for t in practice.live_tasks
         ]
         rows.append(
             ReportRow(
@@ -980,10 +982,10 @@ def put_grade(
         and session.get(CourseStudent, (user_id, practice.course_id)) is None
     ):
         raise HTTPException(404, "Студент не найден")
-    total = sum(t.max_score for t in practice.tasks)
+    total = sum(t.max_score for t in practice.live_tasks)
     if body.final_score is not None and body.final_score > total:
         raise HTTPException(422, f"Балл больше максимума практики ({total:g})")
-    tasks = {t.id: t for t in practice.tasks}
+    tasks = {t.id: t for t in practice.live_tasks}
     for task_id, score in body.task_scores.items():
         if task_id not in tasks:
             raise HTTPException(422, "Задача не из этой практики")
@@ -1030,7 +1032,7 @@ def publish(practice: PracticeDep, group: GroupDep, session: SessionDep) -> Publ
         raise HTTPException(
             409, "Практика не связана с журналом: откройте её из Moodle заново"
         )
-    max_score = sum(t.max_score for t in practice.tasks)
+    max_score = sum(t.max_score for t in practice.live_tasks)
     primary = primary_groups(practice.course_id)
     grades = session.scalars(
         select(Grade)

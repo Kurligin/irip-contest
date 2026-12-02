@@ -92,7 +92,7 @@ def snapshot_for_publish(session: Session, grade: Grade) -> None:
     gs = session.get(GroupSettings, (practice.id, group_id)) if group_id else None
     deadline = gs.deadline if gs else None
     details = {}
-    for task in practice.tasks:
+    for task in practice.live_tasks:
         subs = list(
             session.scalars(
                 select(Submission).where(

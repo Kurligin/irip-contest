@@ -23,6 +23,9 @@ export type ApiTask = {
   reference_lang: string | null;
   reference_source: string | null;
   rules: Rules;
+  /** черновик из генерации по материалам: студенты не видят до публикации */
+  draft?: boolean;
+  draft_note?: string;
 };
 
 export type TaskBody = Omit<

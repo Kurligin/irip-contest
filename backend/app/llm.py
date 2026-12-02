@@ -87,6 +87,18 @@ class OpenAIClient:
         return strip_fence(await self._ask(system, user))
 
 
+# seconds before each repeat of a request GigaChat answered 429 to
+RETRY_PAUSES = (2.0, 4.0)
+
+
+def _retry_after(resp: httpx.Response, default: float) -> float:
+    """Retry-After in seconds when the answer has it (capped at 30), else `default`."""
+    try:
+        return min(float(resp.headers["Retry-After"]), 30.0)
+    except (KeyError, ValueError):
+        return default
+
+
 GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 
 
@@ -165,6 +177,11 @@ class GigaChatClient:
                 resp = await self._chat(http, body)
                 if resp.status_code == 401:  # revoked or expired early: new token
                     self._expires_at = 0
+                    resp = await self._chat(http, body)
+                for pause in RETRY_PAUSES:  # too many requests: wait and repeat
+                    if resp.status_code != 429:
+                        break
+                    await asyncio.sleep(_retry_after(resp, pause))
                     resp = await self._chat(http, body)
                 resp.raise_for_status()
                 return resp.json()["choices"][0]["message"]["content"] or ""

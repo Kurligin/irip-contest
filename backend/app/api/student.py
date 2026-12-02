@@ -204,7 +204,10 @@ def _open_task(user: User, task_id: int, session: Session) -> tuple[Task, Group 
     task = session.get(Task, task_id)
     if task is None:
         raise HTTPException(404, "Задача не найдена")
-    _, group = _open_practice(user, task.practice_id, session)
+    practice, group = _open_practice(user, task.practice_id, session)
+    # a draft exists for its course teachers only
+    if task.draft and not session.get(CourseTeacher, (user.id, practice.course_id)):
+        raise HTTPException(404, "Задача не найдена")
     return task, group
 
 
@@ -224,7 +227,7 @@ def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> Practi
         session.scalars(
             select(Submission.task_id).where(
                 Submission.user_id == user.id,
-                Submission.task_id.in_([t.id for t in practice.tasks]),
+                Submission.task_id.in_([t.id for t in practice.live_tasks]),
             )
         )
     )
@@ -241,7 +244,7 @@ def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> Practi
             submitted=t.id in submitted,
             score=scores.get(str(t.id)),
         )
-        for t in practice.tasks
+        for t in practice.live_tasks
     ]
     return PracticeOut(
         id=practice.id,
