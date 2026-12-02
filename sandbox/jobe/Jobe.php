@@ -25,8 +25,9 @@ class Jobe extends BaseConfig
     public int $cputime_upper_limit_secs = 120;
 
     // Writable by all: files of a run's user are deleted here after the run.
-    // /dev/shm and /var/lib/php/sessions are added to Jobe's list.
-    public string $clean_up_path = '/tmp;/var/tmp;/var/crash;/run/lock;/var/lock;/dev/shm;/var/lib/php/sessions';
+    // /dev/shm, /dev/mqueue (POSIX queues) and /var/lib/php/sessions are added to
+    // Jobe's list; System V IPC objects go by jobe-ipc-clean (Dockerfile).
+    public string $clean_up_path = '/tmp;/var/tmp;/var/crash;/run/lock;/var/lock;/dev/shm;/dev/mqueue;/var/lib/php/sessions';
     public bool $debugging = false;
 
     public string $python3_version = 'python3';

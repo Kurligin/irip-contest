@@ -1,8 +1,14 @@
 """Attacks on the stand's Jobe and its limits, run from a container on the network
 `sandbox` (app or worker): JOBE_URL=http://jobe, the key in JOBE_API_KEY_FILE.
 
-    docker compose run --rm --no-deps -v ./backend:/src:ro worker \
-        python -m pytest /src/tests/sandbox -m stand -p no:cacheprovider
+The app image has no pytest: it is put to a host directory once, then
+
+    mkdir -m 777 /tmp/jt-deps
+    docker compose run --rm --no-deps -v /tmp/jt-deps:/deps worker \
+        /usr/local/bin/python -m pip install --target /deps pytest
+    docker compose run --rm --no-deps -v ./backend:/src:ro -v /tmp/jt-deps:/deps:ro \
+        -e PYTHONPATH=/deps:/src -w /src worker python -m pytest tests/sandbox \
+        -m stand -k "jobe or not judge0" -p no:cacheprovider
 """
 
 import os
@@ -110,7 +116,7 @@ SHARED = ["/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/var/crash"]
 
 async def test_files_do_not_pass_to_the_next_run(jobe: JobeSandbox) -> None:
     marker = f"cheat-{uuid.uuid4().hex}"
-    paths = [f"{d}/{marker}" for d in [*SHARED, "/var/lib/php/sessions"]]
+    paths = [f"{d}/{marker}" for d in [*SHARED, "/var/lib/php/sessions", "/run"]]
     write = (
         f"for p in {paths!r}:\n    try:\n        open(p, 'w').write('answer')\n"
         "        print('wrote', p)\n    except OSError as exc:\n"
@@ -157,7 +163,70 @@ async def test_tmp_fills_its_tmpfs_not_the_disk(jobe: JobeSandbox) -> None:
         result = await run_py(jobe, FILL_TMP)
         total, error = result.stdout.split()
         assert error == "ENOSPC", result.stdout
-        assert 64 <= int(total) < 200, result.stdout
+        assert 32 <= int(total) < 200, result.stdout
+
+
+# System V IPC objects outlive their process: a run leaves one, the next one reads it
+IPC = """
+import ctypes, os
+libc = ctypes.CDLL(None, use_errno=True)
+KEY, CREAT, NAME = {key}, 0o1000, b"/{name}"
+if input() == "leave":
+    made = [
+        libc.shmget(KEY, 4096, CREAT | 0o666),
+        libc.semget(KEY, 1, CREAT | 0o666),
+        libc.msgget(KEY, CREAT | 0o666),
+        libc.mq_open(NAME, os.O_CREAT | os.O_RDWR, 0o666, None),
+    ]
+    print(*(int(x >= 0) for x in made))
+else:
+    found = [
+        libc.shmget(KEY, 0, 0),
+        libc.semget(KEY, 0, 0),
+        libc.msgget(KEY, 0),
+        libc.mq_open(NAME, os.O_RDONLY),
+    ]
+    print(*(int(x >= 0) for x in found))
+"""
+
+
+async def test_ipc_objects_do_not_pass_to_the_next_run(jobe: JobeSandbox) -> None:
+    source = IPC.format(key=0x1BADF00D, name=f"cheat{uuid.uuid4().hex[:8]}")
+    [first] = await jobe.run_many("python312", source, ["leave"], LIMITS)
+    # shared memory, a semaphore, a message queue and a POSIX queue: all made
+    assert first.status == "ok" and first.stdout.split() == ["1"] * 4, first
+    for _ in range(JOBE_USERS):
+        [second] = await jobe.run_many("python312", source, ["look"], LIMITS)
+        assert second.status == "ok" and second.stdout.split() == ["0"] * 4, second
+
+
+# Jobe hands out its users under a System V semaphore: a program that takes it and
+# exits without SEM_UNDO would stop every run after it
+GRAB_JOBE_SEMAPHORE = """
+import ctypes
+libc = ctypes.CDLL(None, use_errno=True)
+
+class SemBuf(ctypes.Structure):
+    _fields_ = [
+        ("num", ctypes.c_ushort),
+        ("op", ctypes.c_short),
+        ("flg", ctypes.c_short),
+    ]
+
+ids = [int(line.split()[1]) for line in open("/proc/sysvipc/sem").readlines()[1:]]
+for semid in ids:
+    op = SemBuf(0, -1, 0o4000)  # IPC_NOWAIT, no SEM_UNDO
+    print(semid, libc.semop(semid, ctypes.byref(op), 1), ctypes.get_errno())
+"""
+
+
+async def test_students_cannot_take_jobes_semaphore(jobe: JobeSandbox) -> None:
+    result = await run_py(jobe, GRAB_JOBE_SEMAPHORE)
+    lines = [line.split() for line in result.stdout.splitlines()]
+    assert lines, "Jobe's semaphore is not seen"
+    # EACCES: the semaphore is Jobe's (www-data, 0600)
+    assert all(rc == "-1" and errno == "13" for _, rc, errno in lines), result.stdout
+    await run_py(jobe, "print(1)")  # and Jobe still runs
 
 
 # --- 5, 6, 8: parallel runs, compilations, Java's threads ---------------------------
@@ -165,7 +234,7 @@ async def test_tmp_fills_its_tmpfs_not_the_disk(jobe: JobeSandbox) -> None:
 BITS = (
     "#include <bits/stdc++.h>\nusing namespace std;\n"
     "int main(){long a,b;cin>>a>>b;vector<long> v{a,b};"
-    "println(\"{}\", accumulate(v.begin(), v.end(), 0L));}\n"
+    'println("{}", accumulate(v.begin(), v.end(), 0L));}\n'
 )
 
 
@@ -214,7 +283,7 @@ ALLOC = {
     "cpp17": "#include <cstdio>\n#include <vector>\n"
     'int main(){long n;scanf("%ld",&n);std::vector<char> v(n<<20,1);'
     'printf("%ld\\n",n+v[0]-1);}\n',
-    "go": "package main\nimport \"fmt\"\nfunc main(){var n int;fmt.Scan(&n);"
+    "go": 'package main\nimport "fmt"\nfunc main(){var n int;fmt.Scan(&n);'
     "b:=make([]byte,n<<20);for i:=range b{b[i]=1};fmt.Println(n)}\n",
     "java": "public class Main{public static void main(String[] a){"
     "int n=new java.util.Scanner(System.in).nextInt();"

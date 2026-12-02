@@ -78,6 +78,7 @@ COPY --from=fetch /jobe /var/www/html/jobe
 COPY GoTask.php Python313Task.php /var/www/html/jobe/app/Libraries/
 COPY Jobe.php /var/www/html/jobe/app/Config/Jobe.php
 COPY --chmod=755 entrypoint.sh /usr/local/bin/jobe-entrypoint
+COPY --chmod=755 ipc-clean.sh /usr/local/sbin/jobe-ipc-clean
 
 # Runs at once: one per Jobe user, the rest wait up to 60 s (Jobe.php). As many as the
 # cores of the stand (4): more runs than cores stretch a run's wall time past its kill
@@ -87,7 +88,10 @@ ARG JOBE_USERS=4
 # - a compilation gets at least 10 s of CPU, not 2: GCC 14 with <bits/stdc++.h> and
 #   -std=gnu++23 takes 2-3 s alone, and over 2 s on a busy server was a false ce;
 # - the wall clock kill comes at 3x CPU time + 1 s, not 2x: with every core busy a run
-#   waits for its CPU and was killed as tle well before its CPU limit.
+#   waits for its CPU and was killed as tle well before its CPU limit;
+# - after a run, the System V IPC objects of its user are removed (jobe-ipc-clean);
+# - Jobe's semaphore over its users is 0600, not PHP's default 0666: a program that
+#   took it (semop without SEM_UNDO) would stall every run after it.
 # As in jobeinabox: logs to the container output, no server version in replies.
 # install needs the web server running to find its user; it makes the users jobe00..
 # (uids up to 500, below the host's own) and builds runguard (root, mode 700: www-data
@@ -101,6 +105,15 @@ RUN cd /var/www/html/jobe \
         app/Libraries/LanguageTask.php \
     && grep -q "'cputime' *=> *10," app/Libraries/LanguageTask.php \
     && grep -q 'killtime = 3 \* \$cputime + 1;' app/Libraries/LanguageTask.php \
+    && sed -i 's|^\( *\)\$this->removeTemporaryFiles(\$this->user);|&\n\1exec("sudo /usr/local/sbin/jobe-ipc-clean {\$this->user}");|' \
+        app/Libraries/LanguageTask.php \
+    && grep -q 'exec("sudo /usr/local/sbin/jobe-ipc-clean {$this->user}");' \
+        app/Libraries/LanguageTask.php \
+    && sed -i 's/sem_get(\$key);/sem_get($key, 1, 0600);/' app/Libraries/LanguageTask.php \
+    && test "$(grep -c 'sem_get(\$key, 1, 0600);' app/Libraries/LanguageTask.php)" = 2 \
+    && ! grep -q 'sem_get(\$key);' app/Libraries/LanguageTask.php \
+    && echo 'www-data ALL=(root) NOPASSWD: /usr/local/sbin/jobe-ipc-clean' \
+        > /etc/sudoers.d/jobe-ipc && chmod 440 /etc/sudoers.d/jobe-ipc \
     && chown www-data:www-data app/Config/Jobe.php \
     && ln -sf /proc/self/fd/1 /var/log/apache2/access.log \
     && ln -sf /proc/self/fd/1 /var/log/apache2/other_vhosts_access.log \

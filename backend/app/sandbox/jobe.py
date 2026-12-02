@@ -10,13 +10,17 @@ What differs from Judge0 and shows in the results:
   -Werror would turn every warning (an unused variable) into a compile error;
 - our Jobe image (sandbox/jobe) has one GCC: C++ variants differ only by their -std;
   Python 3.12 and 3.13 are two Jobe languages, python3 and python313;
-- a run needs the API key (X-API-KEY), made by the Jobe container at its start;
+- a run needs the API key (X-API-KEY), made by the Jobe container at its start and
+  read from its file on every call, so a key made after our start is picked up;
+- `parallel` caps the runs of one JobeSandbox, across all its calls: the app and the
+  worker each share their part of the Jobe users (app/sandbox/__init__.py);
 - a task gets at most MAX_MEMORY_MB: JOBE_USERS runs of it fit the container.
 """
 
 import asyncio
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -63,7 +67,7 @@ JOBE_WAIT_S = 60  # jobe_wait_timeout in sandbox/jobe/Jobe.php
 # CPU, and a run is killed after 3x its CPU time + 1 s of wall time
 COMPILE_CPU_S = 10
 # A task's memory limit at most: JOBE_USERS runs of it plus the container's tmpfs and
-# Apache fit its mem_limit (compose.yaml, 2 GB)
+# Apache fit its mem_limit (compose.yaml)
 MAX_MEMORY_MB = 256
 
 
@@ -119,10 +123,25 @@ class JobeSandbox:
     name = "jobe"
     max_memory_mb = MAX_MEMORY_MB
 
-    def __init__(self, base_url: str, api_key: str = "", parallel: int = 1) -> None:
+    def __init__(
+        self, base_url: str, api_key: str = "", parallel: int = 1, key_file: str = ""
+    ) -> None:
         self.base_url = base_url.rstrip("/")
-        self.headers = {"X-API-KEY": api_key} if api_key else {}
+        self.api_key = api_key
+        self.key_file = key_file
         self.parallel = parallel
+        # one gate for every call: concurrent run_many calls share `parallel` runs
+        self.gate = asyncio.Semaphore(parallel)
+
+    @property
+    def headers(self) -> dict[str, str]:
+        key = self.api_key
+        if not key and self.key_file:
+            try:
+                key = Path(self.key_file).read_text().strip()
+            except OSError:
+                key = ""  # Jobe has not made it yet: runs get 403 -> internal
+        return {"X-API-KEY": key} if key else {}
 
     def languages(self) -> list[str]:
         return [k for k, v in VARIANTS.items() if v.jobe_id]
@@ -167,7 +186,6 @@ class JobeSandbox:
                 f"memory limit {limits.memory_mb} MB is over the sandbox maximum"
                 f" {MAX_MEMORY_MB} MB"
             )
-        gate = asyncio.Semaphore(self.parallel)
         # the longest a request takes: waiting for a free Jobe user, the compilation
         # and the run, each to its kill time
         cpu_s = limits.time_ms / 1000
@@ -177,7 +195,7 @@ class JobeSandbox:
         ) as client:
 
             async def one(stdin: str) -> RunResult:
-                async with gate:
+                async with self.gate:
                     return await self._run(client, v, source, stdin, limits)
 
             return list(await asyncio.gather(*(one(stdin) for stdin in stdins)))

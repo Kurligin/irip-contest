@@ -313,19 +313,23 @@ def test_get_sandbox_jobe(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("users", "max_parallel", "parallel"), [(4, 4, 1), (8, 4, 2), (16, 4, 4), (4, 8, 1)]
+    ("users", "app", "worker"), [(4, 1, 3), (8, 1, 7), (2, 1, 1), (1, 1, 1)]
 )
-def test_runs_at_once_fit_jobe_users(
-    users: int, max_parallel: int, parallel: int
-) -> None:
-    # max_parallel submissions at once, each with `parallel` runs: no more runs than
-    # Jobe has users, or the rest wait and fail with outcome 21
-    settings = Settings(
-        sandbox="jobe", jobe_url=URL, jobe_users=users, max_parallel=max_parallel
-    )
-    sandbox = get_sandbox(settings)
-    assert isinstance(sandbox, JobeSandbox)
-    assert sandbox.parallel == parallel
+def test_app_and_worker_share_jobe_users(users: int, app: int, worker: int) -> None:
+    # the app's runs and the worker's at once are no more than Jobe's users (a single
+    # user is shared), or the rest wait for one and fail with outcome 21
+    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_users=users, max_parallel=4)
+    app_box, worker_box = get_sandbox(settings), get_sandbox(settings, worker=True)
+    assert isinstance(app_box, JobeSandbox) and isinstance(worker_box, JobeSandbox)
+    assert (app_box.parallel, worker_box.parallel) == (app, worker)
+    assert users == 1 or app + worker == users
+
+
+def test_app_requests_share_one_sandbox() -> None:
+    # the app makes a sandbox per request: they must share one gate
+    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_users=4)
+    assert get_sandbox(settings) is get_sandbox(settings)
+    assert get_sandbox(settings) is not get_sandbox(settings, worker=True)
 
 
 def test_no_key_file_sends_no_key() -> None:
@@ -333,6 +337,36 @@ def test_no_key_file_sends_no_key() -> None:
     sandbox = get_sandbox(settings)
     assert isinstance(sandbox, JobeSandbox)
     assert sandbox.headers == {}
+
+
+def test_key_made_after_start_is_picked_up(tmp_path: Path) -> None:
+    # the worker starts before Jobe has made its key
+    key = tmp_path / "api_key"
+    sandbox = JobeSandbox(URL, key_file=str(key))
+    assert sandbox.headers == {}
+    key.write_text("n" * 64 + "\n")
+    assert sandbox.headers == {"X-API-KEY": "n" * 64}
+
+
+@respx.mock
+async def test_calls_at_once_share_parallel() -> None:
+    # two run_many calls of one sandbox never have more than `parallel` runs in Jobe
+    running = peak = 0
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.02)
+        running -= 1
+        return httpx.Response(200, json=reply())
+
+    respx.post(f"{URL}/jobe/index.php/restapi/runs").mock(side_effect=slow)
+    sandbox = JobeSandbox(URL, parallel=2)
+    await asyncio.gather(
+        *(sandbox.run_many("python", "s", [""] * 3, LIMITS) for _ in range(3))
+    )
+    assert peak == 2
 
 
 @respx.mock

@@ -456,7 +456,7 @@ def test_worker_loop_passes_the_analyzer(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(queue, "run_once", first_poll)
     monkeypatch.setattr(queue, "requeue_interrupted", lambda session: None)
     monkeypatch.setattr(queue, "SessionLocal", lambda: contextlib.nullcontext())
-    monkeypatch.setattr(queue, "get_sandbox", lambda settings: FakeSandbox())
+    monkeypatch.setattr(queue, "get_sandbox", lambda settings, worker: FakeSandbox())
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(queue._loop())
     assert isinstance(seen[0], Analyzer)

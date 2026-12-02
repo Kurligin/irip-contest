@@ -30,4 +30,6 @@ chmod 771 /home/jobe/runs
 setfacl -m u:jobe00:--- /home/jobe/runs
 setfacl -b /home/jobe/runs
 
-exec /usr/sbin/apache2ctl -D FOREGROUND
+# NET_ADMIN was for the rules above only: Apache and everything it starts go without it
+exec setpriv --bounding-set -net_admin -- \
+    /usr/sbin/apache2ctl -D FOREGROUND

@@ -287,6 +287,17 @@ def test_task_over_the_current_sandbox_is_422(
     assert client.post(new, json=task_body()).status_code == 201
 
 
+def test_reference_in_a_language_the_sandbox_lacks_is_422(
+    client: TestClient, world: World, fakes: type[Holder]
+) -> None:
+    login(client, world.teacher)
+    fakes.sandbox.runs = ["python312", "cpp17"]  # Jobe: no Rust
+    url = f"/api/teacher/tasks/{world.task.id}/reference"
+    r = client.put(url, json={"lang": "rust", "source": "fn main() {}"})
+    assert r.status_code == 422
+    assert "Rust" in r.json()["detail"]
+
+
 def test_task_languages_are_variants(
     client: TestClient, world: World, session: Session
 ) -> None:

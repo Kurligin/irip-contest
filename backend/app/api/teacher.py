@@ -554,6 +554,8 @@ async def put_reference(
 ) -> TaskOut:
     """Save the reference, recompute expected of generated tests and recheck
     the examples with it."""
+    if not any(variant(k).base == body.lang for k in sandbox.languages()):
+        raise HTTPException(422, f"Песочница не запускает: {display_name(body.lang)}")
     _no_running_batch(session, task.practice_id)
     before = _fingerprint(task, reference=False)
     ref = _detached(task)

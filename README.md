@@ -152,7 +152,7 @@ Moodle, Judge0, приложение и worker поднимаются из `comp
 | `GIGACHAT_SCOPE` | `GIGACHAT_API_PERS` (физлицо, по умолчанию), `GIGACHAT_API_B2B`, `GIGACHAT_API_CORP` |
 | `GIGACHAT_BASE_URL` | по умолчанию `https://api.giga.chat/v1` |
 | `GIGACHAT_CA_FILE` | корневой сертификат Минцифры, по умолчанию `backend/certs/russian_trusted_root_ca.pem` |
-| `MAX_PARALLEL` | сколько посылок одновременно гонять в песочнице; в Jobe у каждой `JOBE_USERS // MAX_PARALLEL` запусков разом |
+| `MAX_PARALLEL` | сколько посылок одновременно гонять в песочнице; в Jobe запусков разом у worker `JOBE_USERS - 1` на все посылки, у приложения 1 |
 | `RUN_HOUR` | час ночного прогона по умолчанию |
 | `TZ` | часовой пояс для расписания прогонов |
 | `FRONTEND_DIST` | путь к собранному фронту, по умолчанию `frontend/dist` |
