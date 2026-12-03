@@ -1,10 +1,10 @@
 """Cost of one solution: every sample in bench/samples on all its tests, --repeat times.
 
-uv run --project backend python bench/measure_single.py --sandbox judge0 --repeat 20 \
-    --out bench/results/single-judge0.csv
+JOBE_URL=http://127.0.0.1:4000 JOBE_API_KEY_FILE=.jobe-key/api_key \
+    uv run --project backend python bench/measure_single.py --repeat 20
 
-The sandbox URL comes from the environment, as for the app: JUDGE0_URL (and
-JUDGE0_AUTH_TOKEN) or JOBE_URL. See bench/README.md for the columns.
+Jobe's address and key come from the environment, as for the app. See
+bench/README.md for the columns.
 """
 
 import argparse
@@ -35,10 +35,6 @@ COLUMNS = [
     "lang",
     "variant",
     "verdicts",
-    "cpu_ms_median",
-    "cpu_ms_p95",
-    "mem_kb_median",
-    "mem_kb_p95",
     "wall_ms_median",
     "wall_ms_p95",
 ]
@@ -59,9 +55,7 @@ class Run:
     """One run_many of a sample on all its tests."""
 
     verdicts: list[str]
-    cpu_ms: int | None  # CPU time summed over the tests
-    mem_kb: int | None  # peak memory over the tests
-    wall_ms: int  # the whole run_many, seen from here
+    wall_ms: int  # the whole run_many, seen from here: Jobe reports no CPU time
 
 
 def load_samples(root: Path = SAMPLES) -> list[Sample]:
@@ -95,12 +89,9 @@ def p95(values: list[int]) -> int:
     return ordered[math.ceil(0.95 * len(ordered)) - 1]
 
 
-def stats(values: list[int | None]) -> tuple[str, str]:
-    """Median and p95, or empty cells when the sandbox does not report the value."""
-    known = [v for v in values if v is not None]
-    if not known or len(known) < len(values):
-        return "", ""
-    return str(round(statistics.median(known))), str(p95(known))
+def stats(values: list[int]) -> tuple[str, str]:
+    """Median and p95."""
+    return str(round(statistics.median(values))), str(p95(values))
 
 
 def verdict_cell(runs: list[Run]) -> str:
@@ -119,25 +110,15 @@ async def run_once(sandbox: Sandbox, sample: Sample) -> Run:
         verdict_for(result, expected)
         for result, expected in zip(results, sample.expected, strict=True)
     ]
-    times = [r.time_ms for r in results]
-    memory = [r.memory_kb for r in results]
-    return Run(
-        verdicts=verdicts,
-        cpu_ms=None if None in times else sum(times),
-        mem_kb=None if None in memory else max(memory),
-        wall_ms=wall_ms,
-    )
+    return Run(verdicts=verdicts, wall_ms=wall_ms)
 
 
 def row(sample: Sample, runs: list[Run]) -> dict[str, str]:
-    cpu = stats([r.cpu_ms for r in runs])
-    mem = stats([r.mem_kb for r in runs])
     wall = stats([r.wall_ms for r in runs])
     return dict(
         zip(
             COLUMNS,
-            [sample.task, sample.lang, sample.variant, verdict_cell(runs)]
-            + [*cpu, *mem, *wall],
+            [sample.task, sample.lang, sample.variant, verdict_cell(runs)] + [*wall],
             strict=True,
         )
     )
@@ -166,7 +147,6 @@ async def measure(sandbox: Sandbox, samples: list[Sample], repeat: int, out: Pat
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--sandbox", choices=["judge0", "jobe"], required=True)
     parser.add_argument("--repeat", type=int, default=20)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
@@ -175,11 +155,10 @@ def main() -> int:
     # required by Settings; the bench does not touch the database
     os.environ.setdefault("DATABASE_URL", "sqlite://")
     os.environ.setdefault("SECRET_KEY", "bench")
-    settings = Settings(sandbox=args.sandbox)
-    url = {"judge0": settings.judge0_url, "jobe": settings.jobe_url}[args.sandbox]
-    if not url:
-        parser.error(f"set {args.sandbox.upper()}_URL in the environment")
-    out = args.out or BENCH / "results" / f"single-{args.sandbox}.csv"
+    settings = Settings()
+    if not settings.jobe_url:
+        parser.error("set JOBE_URL (and JOBE_API_KEY_FILE) in the environment")
+    out = args.out or BENCH / "results" / "single-jobe.csv"
     samples = load_samples()
     mismatches = asyncio.run(measure(get_sandbox(settings), samples, args.repeat, out))
     print(f"{len(samples)} samples x {args.repeat} repeats -> {out}")

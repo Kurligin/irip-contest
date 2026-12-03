@@ -71,7 +71,6 @@ from app.moodle_ws import MoodleError, sync_groups
 from app.queue import plan_nightly, schedule_batch
 from app.sandbox import get_sandbox
 from app.sandbox.base import Limits, Sandbox, SandboxUnavailable
-from app.sandbox.judge0 import MAX_CPU_S, MAX_MEMORY_KB
 from app.sandbox.langs import canonical, display_name, pick, variant
 
 router = APIRouter(prefix="/api/teacher")
@@ -79,7 +78,7 @@ log = logging.getLogger("app.api.teacher")
 
 SessionDep = Annotated[Session, Depends(get_session)]
 UserDep = Annotated[User, Depends(current_user)]
-SandboxLang = Literal["c", "cpp", "python", "go", "rust", "java"]
+SandboxLang = Literal["c", "cpp", "python", "go", "java"]
 
 
 def _variant_key(key: str) -> str:
@@ -240,9 +239,9 @@ class TaskIn(BaseModel):
     title: str = Field(min_length=1)
     statement_md: str = ""
     examples: list[Example] = []
-    # sandbox maximums, as in judge0._check
-    time_limit_ms: int = Field(1000, gt=0, le=MAX_CPU_S * 1000)
-    memory_mb: int = Field(256, gt=0, le=MAX_MEMORY_KB // 1024)
+    # the sandbox's maximums: _check_sandbox, with the limit in its message
+    time_limit_ms: int = Field(1000, gt=0)
+    memory_mb: int = Field(256, gt=0)
     max_score: float = Field(gt=0)
     languages: VariantKeys = Field(default_factory=lambda: list(LANGS))
     scoring: Literal["proportional", "all_or_nothing"] = "proportional"
@@ -1143,7 +1142,7 @@ class SubmissionOut(BaseModel):
     user: UserRef
     task_id: int
     lang: str
-    lang_name: str  # "C++ 20 (GCC 9.2.0)"
+    lang_name: str  # "C++20, GCC 14.2"
     source: str
     filename: str
     created_at: datetime

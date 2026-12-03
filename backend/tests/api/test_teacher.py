@@ -274,7 +274,7 @@ def test_task_limits_over_sandbox_maximum_are_422(
 def test_task_over_the_current_sandbox_is_422(
     client: TestClient, world: World, fakes: type[Holder]
 ) -> None:
-    # Jobe: 256 MB at most and no Rust; Judge0: no C++ 23
+    # Jobe: 256 MB at most and no Rust; a sandbox without C++ 23
     login(client, world.teacher)
     url = f"/api/teacher/tasks/{world.task.id}"
     fakes.sandbox.max_memory_mb = 256
@@ -302,11 +302,14 @@ def test_reference_in_a_language_the_sandbox_lacks_is_422(
     client: TestClient, world: World, fakes: type[Holder]
 ) -> None:
     login(client, world.teacher)
-    fakes.sandbox.runs = ["python312", "cpp17"]  # Jobe: no Rust
+    fakes.sandbox.runs = ["python312", "cpp17"]  # a sandbox without Go
     url = f"/api/teacher/tasks/{world.task.id}/reference"
+    r = client.put(url, json={"lang": "go", "source": "package main"})
+    assert r.status_code == 422
+    assert "Go" in r.json()["detail"]
+    # Rust runs nowhere: not a reference language at all
     r = client.put(url, json={"lang": "rust", "source": "fn main() {}"})
     assert r.status_code == 422
-    assert "Rust" in r.json()["detail"]
 
 
 def test_task_languages_are_variants(

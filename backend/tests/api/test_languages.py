@@ -65,19 +65,17 @@ def test_wired_into_app() -> None:
 
 
 def test_requires_session(session: Session) -> None:
-    client = client_with(session, FakeSandbox({"python": "Python (3.8.1)"}))
+    client = client_with(session, FakeSandbox({"python312": "Python 3.12.3"}))
     assert client.get("/api/languages").status_code == 401
 
 
 def test_returns_variants_the_sandbox_has(session: Session) -> None:
-    sandbox = FakeSandbox(
-        {"cpp17": "C++ 17 (GCC 9.2.0)", "cpp20": "C++ 20 (GCC 9.2.0)"}
-    )
+    sandbox = FakeSandbox({"cpp17": "C++17, GCC 14.2", "cpp20": "C++20, GCC 14.2"})
     response = logged_in(session, sandbox).get("/api/languages")
     assert response.status_code == 200
     assert response.json() == {
-        "cpp17": "C++ 17 (GCC 9.2.0)",
-        "cpp20": "C++ 20 (GCC 9.2.0)",
+        "cpp17": "C++17, GCC 14.2",
+        "cpp20": "C++20, GCC 14.2",
     }
 
 
@@ -93,7 +91,6 @@ def test_sandbox_down_gives_our_table(session: Session) -> None:
         "python312",
         "python313",
         "go",
-        "rust",
         "java",
     ]
     assert body["cpp20"] == "C++20, GCC 14.2"

@@ -30,7 +30,7 @@ dev = [
 
 [tool.pytest.ini_options]
 addopts = "-m \"not stand\""
-markers = ["stand: needs the running stand (Postgres, Judge0, Moodle)"]
+markers = ["stand: needs the running stand (Postgres, Jobe, Moodle)"]
 testpaths = ["tests"]
 pythonpath = ["."]
 

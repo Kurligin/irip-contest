@@ -1,8 +1,6 @@
-# Test stand: two sandboxes, Jobe (sandbox/jobe) and Judge0 CE 1.13.1, SANDBOX in .env picks
-# one + Moodle 5.3 copy (as the university LMS) + the contest service (app). Judge0 part follows the official
-# v1.13.1 release docker-compose.yml and needs cgroup v1 on the host.
-# Secrets: ./judge0.conf (Judge0) and ./.env (Moodle), both stay on the host. See moodle/README.md.
-# Port 2358 is open to the LAN, so judge0.conf sets AUTHN_TOKEN (header X-Auth-Token).
+# Test stand: a Moodle 5.3 copy (as the university LMS), the contest service (app and
+# worker) and its sandbox Jobe (sandbox/jobe). Secrets: ./.env, stays on the host.
+# See moodle/README.md.
 
 x-logging: &default-logging
   logging:
@@ -15,47 +13,6 @@ x-logging: &default-logging
 x-jobe-users: &jobe-users ${JOBE_USERS:-4}
 
 services:
-  judge0-server:
-    image: judge0/judge0:1.13.1
-    volumes:
-      - ./judge0.conf:/judge0.conf:ro
-    ports:
-      - "2358:2358"
-    privileged: true
-    <<: *default-logging
-    restart: unless-stopped
-    depends_on: [judge0-db, judge0-redis]
-
-  judge0-workers:
-    image: judge0/judge0:1.13.1
-    command: ["./scripts/workers"]
-    volumes:
-      - ./judge0.conf:/judge0.conf:ro
-    privileged: true
-    <<: *default-logging
-    restart: unless-stopped
-    depends_on: [judge0-db, judge0-redis]
-
-  judge0-db:
-    image: postgres:16.2
-    env_file: judge0.conf
-    volumes:
-      - judge0-data:/var/lib/postgresql/data/
-    <<: *default-logging
-    restart: unless-stopped
-
-  judge0-redis:
-    image: redis:7.2.4
-    command:
-      [
-        "bash",
-        "-c",
-        'docker-entrypoint.sh --appendonly no --requirepass "$$REDIS_PASSWORD"',
-      ]
-    env_file: judge0.conf
-    <<: *default-logging
-    restart: unless-stopped
-
   # The sandbox: Jobe, the engine of the CodeRunner plugin, with our language versions
   # (sandbox/jobe/Dockerfile). It sits only on the internal network `sandbox`: no published
   # port, only app and worker reach it, at http://jobe. Jobe itself neither cuts the network
@@ -164,7 +121,7 @@ services:
     <<: *default-logging
     restart: unless-stopped
 
-  # The app reaches Moodle and Judge0 by their external addresses (MOODLE_URL, JUDGE0_URL), not
+  # The app reaches Moodle by its external address (MOODLE_URL), not
   # http://moodle:8080: LTI iss and the token endpoint audience must equal Moodle wwwroot, and the
   # LTI login cookie needs the app on the same host 192.168.1.125 as Moodle.
   app:
@@ -175,9 +132,6 @@ services:
       SECRET_KEY: ${SECRET_KEY:?set in .env}
       MOODLE_URL: ${MOODLE_URL}
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN:-}
-      JUDGE0_URL: ${JUDGE0_URL:-}
-      JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-}
-      SANDBOX: ${SANDBOX:-jobe}
       JOBE_URL: ${JOBE_URL:-http://jobe}
       JOBE_API_KEY_FILE: /run/jobe-key/api_key
       JOBE_USERS: *jobe-users
@@ -201,14 +155,12 @@ services:
       - app-keys:/data
       - jobe-key:/run/jobe-key:ro
     networks: [default, sandbox]
-    # Jobe healthy: Apache answers and the API key is in jobe-key (sandbox/jobe/Dockerfile);
-    # not required: with SANDBOX=judge0 the stand starts without it
+    # Jobe healthy: Apache answers and the API key is in jobe-key (sandbox/jobe/Dockerfile)
     depends_on:
       app-db:
         condition: service_started
       jobe:
         condition: service_healthy
-        required: false
     <<: *default-logging
     restart: unless-stopped
 
@@ -227,7 +179,6 @@ services:
         condition: service_started
       jobe:
         condition: service_healthy
-        required: false
     <<: *default-logging
     restart: unless-stopped
 
@@ -239,6 +190,5 @@ volumes:
   app-db:
   app-keys:
   jobe-key:
-  judge0-data:
   moodle-db-17:
   moodledata:

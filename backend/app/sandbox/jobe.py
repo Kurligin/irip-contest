@@ -1,6 +1,6 @@
 """Jobe, the sandbox of the Moodle CodeRunner plugin (github.com/trampgeek/jobe).
 
-What differs from Judge0 and shows in the results:
+What shows in the results:
 - one request per run, no batches; runs go in parallel, at most `parallel` at once;
 - Jobe reports neither CPU time nor memory: time_ms and memory_kb are None;
 - the verdict of a run is its exit code, not its stderr (Jobe's own rule): our image
@@ -8,7 +8,7 @@ What differs from Judge0 and shows in the results:
   take it and cut it off; a program writing to stderr (debug output) with code 0 is ok;
 - the memory limit is an rlimit, a program over it just fails to allocate, so a runtime
   error with an out-of-memory message is taken as mle;
-- C and C++ are compiled with the variant's -std only, as in Judge0: Jobe's default
+- C and C++ are compiled with the variant's -std only: Jobe's default
   -Werror would turn every warning (an unused variable) into a compile error;
 - our Jobe image (sandbox/jobe) has one GCC: C++ variants differ only by their -std;
   Python 3.12 and 3.13 are two Jobe languages, python3 and python313;
@@ -40,7 +40,8 @@ log = logging.getLogger(__name__)
 
 RUNS_PATH = "/jobe/index.php/restapi/runs"
 LANGUAGES_PATH = "/jobe/index.php/restapi/languages"
-# Jobe gives bare numbers; versions are named as Judge0 does: "GCC 9.2.0", "OpenJDK 13"
+# Jobe gives bare numbers; versions are named as compilers call themselves:
+# "GCC 14.2.0", "OpenJDK 21"
 VERSION_LABELS = {"c": "GCC {}", "cpp": "GCC {}", "java": "OpenJDK {}"}
 OUTCOMES: dict[int, RunStatus] = {
     15: "ok",

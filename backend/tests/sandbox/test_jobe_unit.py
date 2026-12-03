@@ -171,7 +171,7 @@ async def test_streamsize_lets_overflow_through(output_kb: int) -> None:
         ("c", "c", []),
         ("cpp", "cpp", ["-std=gnu++17"]),  # an old value: C++ 17
         ("cpp17", "cpp", ["-std=gnu++17"]),
-        ("cpp20", "cpp", ["-std=gnu++2a"]),
+        ("cpp20", "cpp", ["-std=gnu++20"]),
         ("cpp23", "cpp", ["-std=gnu++23"]),
     ],
 )
@@ -179,8 +179,8 @@ async def test_streamsize_lets_overflow_through(output_kb: int) -> None:
 async def test_c_and_cpp_compiled_without_werror(
     lang: str, jobe_id: str, args: list[str]
 ) -> None:
-    # Jobe's default is -Wall -Werror: an unused variable would be a compile error,
-    # while Judge0 compiles with the variant's -std only
+    # Jobe's default is -Wall -Werror: an unused variable would be a compile error;
+    # we compile with the variant's -std only
     route = by_input({"": reply()})
     await JobeSandbox(URL).run_many(lang, "s", [""], LIMITS)
     spec = run_spec(route.calls.last.request)
@@ -309,7 +309,7 @@ async def test_reply_that_is_not_a_result_is_internal() -> None:
 def test_get_sandbox_jobe(tmp_path: Path) -> None:
     key = tmp_path / "api_key"
     key.write_text("k" * 64 + "\n")
-    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_api_key_file=str(key))
+    settings = Settings(jobe_url=URL, jobe_api_key_file=str(key))
     sandbox = get_sandbox(settings)
     assert isinstance(sandbox, JobeSandbox)
     assert sandbox.name == "jobe"
@@ -322,7 +322,7 @@ def test_get_sandbox_jobe(tmp_path: Path) -> None:
 def test_app_and_worker_share_jobe_users(users: int, app: int, worker: int) -> None:
     # the app's runs and the worker's at once are no more than Jobe's users (a single
     # user is shared), or the rest wait for one and fail with outcome 21
-    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_users=users, max_parallel=4)
+    settings = Settings(jobe_url=URL, jobe_users=users, max_parallel=4)
     app_box, worker_box = get_sandbox(settings), get_sandbox(settings, worker=True)
     assert isinstance(app_box, JobeSandbox) and isinstance(worker_box, JobeSandbox)
     assert (app_box.parallel, worker_box.parallel) == (app, worker)
@@ -331,13 +331,13 @@ def test_app_and_worker_share_jobe_users(users: int, app: int, worker: int) -> N
 
 def test_app_requests_share_one_sandbox() -> None:
     # the app makes a sandbox per request: they must share one gate
-    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_users=4)
+    settings = Settings(jobe_url=URL, jobe_users=4)
     assert get_sandbox(settings) is get_sandbox(settings)
     assert get_sandbox(settings) is not get_sandbox(settings, worker=True)
 
 
 def test_no_key_file_sends_no_key() -> None:
-    settings = Settings(sandbox="jobe", jobe_url=URL, jobe_api_key_file="/nonexistent")
+    settings = Settings(jobe_url=URL, jobe_api_key_file="/nonexistent")
     sandbox = get_sandbox(settings)
     assert isinstance(sandbox, JobeSandbox)
     assert sandbox.headers == {}

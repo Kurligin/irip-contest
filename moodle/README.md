@@ -1,4 +1,4 @@
-# Стенд: копия Moodle 5.3 и Judge0
+# Стенд: копия Moodle 5.3, приложение и песочница Jobe
 
 Одна ВМ (Ubuntu 24.04, 4 vCPU, 6 ГБ, диск от 19 ГБ), файлы стенда — в `/opt/irip/`.
 Описание контейнеров — `compose.yaml` в корне репозитория.
@@ -6,15 +6,11 @@
 | Что | Адрес |
 |---|---|
 | Moodle (админ — `admin`) | http://192.168.1.125:8080 |
-| Judge0 CE 1.13.1 API (заголовок `X-Auth-Token`) | http://192.168.1.125:2358 |
 | Приложение (сервис контеста, LTI-инструмент) | http://192.168.1.125:8000 |
 
 ## Секреты
 
 - `/opt/irip/.env` на ВМ — пароли Moodle и токены веб-сервисов (имена — в `moodle/.env.example`).
-- `/opt/irip/judge0.conf` на ВМ — пароли Postgres и Redis для Judge0 и токен API `AUTHN_TOKEN`.
-  Порт 2358 открыт в сеть (бэкенд и замеры ходят с ноутбука), поэтому без токена Judge0 не отвечает;
-  тот же токен лежит в `.env` как `JUDGE0_AUTH_TOKEN`.
 - `moodle/.env` на ноутбуке — копия `/opt/irip/.env`, нужна `seed.py` и бэкенду; в git не попадает.
 
 Токены веб-сервисов:
@@ -26,51 +22,34 @@
 ## Подъём с нуля
 
 1. Docker Engine и плагин compose из официального репозитория Docker, пользователь в группе `docker`.
-2. Judge0 1.13.1 работает только на cgroup v1: в `/etc/default/grub`
-   `GRUB_CMDLINE_LINUX="systemd.unified_cgroup_hierarchy=0"`, затем `sudo update-grub && sudo reboot`.
-   Проверка: `stat -fc %T /sys/fs/cgroup` даёт `tmpfs`.
-3. `/etc/docker/daemon.json`:
+2. `/etc/docker/daemon.json` — зеркало реестра: Docker Hub напрямую отдаёт около 100 КБ/с:
    ```json
-   {"features": {"containerd-snapshotter": false}, "registry-mirrors": ["https://mirror.gcr.io"]}
+   {"registry-mirrors": ["https://mirror.gcr.io"]}
    ```
-   Классическое хранилище overlay2 не держит сжатые слои рядом с распакованными (образ Judge0 — около
-   3,3 ГБ в сжатом виде), зеркало нужно, потому что Docker Hub напрямую отдаёт около 100 КБ/с.
    `sudo systemctl restart docker`.
-4. Файлы:
+3. Файлы:
    ```sh
    sudo mkdir -p /opt/irip && sudo chown "$USER" /opt/irip && cd /opt/irip
-   # сюда кладём compose.yaml из корня репозитория, в /opt/irip/moodle/ — содержимое moodle/
-   curl -fsSLO https://github.com/judge0/judge0/releases/download/v1.13.1/judge0-v1.13.1.zip
-   unzip judge0-v1.13.1.zip && cp judge0-v1.13.1/judge0.conf judge0.conf
-   sed -i -e "s/^REDIS_HOST=.*/REDIS_HOST=judge0-redis/" \
-     -e "s/^POSTGRES_HOST=.*/POSTGRES_HOST=judge0-db/" \
-     -e "s/^REDIS_PASSWORD=.*/REDIS_PASSWORD=$(openssl rand -hex 16)/" \
-     -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/" \
-     -e "s/^AUTHN_TOKEN=.*/AUTHN_TOKEN=$(openssl rand -hex 32)/" \
-     -e "s/^ENABLE_NETWORK=.*/ENABLE_NETWORK=false/" \
-     -e "s/^ALLOW_ENABLE_NETWORK=.*/ALLOW_ENABLE_NETWORK=false/" judge0.conf
+   # сюда кладём compose.yaml из корня репозитория, в /opt/irip/moodle/ — содержимое moodle/,
+   # в /opt/irip/sandbox/jobe/ — образ песочницы
    ```
-   `.env` — по образцу `moodle/.env.example`: `MOODLE_URL=http://192.168.1.125:8080`,
-   `JUDGE0_URL=http://192.168.1.125:2358`, случайные `MOODLE_ADMIN_PASSWORD` (с цифрой, заглавной и
-   спецсимволом — политика паролей Moodle) и `MOODLE_DB_PASSWORD`. Токен Judge0 — из `judge0.conf`:
-   ```sh
-   umask 077 && echo "JUDGE0_AUTH_TOKEN=$(sed -n 's/^AUTHN_TOKEN=//p' judge0.conf)" >> .env
-   chmod 600 .env judge0.conf
-   ```
-5. `docker compose up -d`. Первый запуск Moodle ставит базу несколько минут
+   `.env` — по образцу `moodle/.env.example`: `MOODLE_URL=http://192.168.1.125:8080`, случайные
+   `MOODLE_ADMIN_PASSWORD` (с цифрой, заглавной и спецсимволом — политика паролей Moodle) и
+   `MOODLE_DB_PASSWORD`; `chmod 600 .env`.
+4. `docker compose up -d`. Первый запуск Moodle ставит базу несколько минут
    (`docker compose logs -f moodle`).
-6. Веб-сервисы и токены (повторный запуск ничего не дублирует, токены те же):
+5. Веб-сервисы и токены (повторный запуск ничего не дублирует, токены те же):
    ```sh
    cd /opt/irip && sh moodle/setup_ws.sh
    ```
    Скрипт включает REST, создаёт сервисы `irip-groups` и `irip-admin` и записывает оба токена в
    `/opt/irip/.env`, не печатая их. Затем скопировать `/opt/irip/.env` в `moodle/.env` на ноутбуке
    (`scp irip-vm:/opt/irip/.env moodle/.env`).
-7. Политику паролей выключить (на стенде логин = пароль):
+6. Политику паролей выключить (на стенде логин = пароль):
    ```sh
    docker compose exec -T moodle php admin/cli/cfg.php --name=passwordpolicy --set=0
    ```
-8. Сид курса — на ВМ (`cd /opt/irip`) или с ноутбука из корня репозитория, только stdlib:
+7. Сид курса — на ВМ (`cd /opt/irip`) или с ноутбука из корня репозитория, только stdlib:
    ```sh
    python3 moodle/seed.py
    ```
@@ -88,7 +67,7 @@
 `app-db`. Стоит на той же ВМ, что и Moodle: кука входа по LTI ставится на хост `192.168.1.125`, на другом
 хосте она не дойдёт.
 
-Moodle и Judge0 приложение зовёт по внешним адресам (`MOODLE_URL`, `JUDGE0_URL`), а не `http://moodle:8080`:
+Moodle приложение зовёт по внешнему адресу (`MOODLE_URL`), а не `http://moodle:8080`:
 `iss` в токене запуска и адресат токена AGS (`aud` = `…/mod/lti/token.php`) Moodle сверяет со своим
 `wwwroot`, то есть с `http://192.168.1.125:8080`. Из контейнера этот адрес доступен через опубликованный порт.
 Ключ подписи инструмента бэкенд создаёт сам при первом старте в томе `app-keys` (`/data/lti_private.pem`),
@@ -260,9 +239,6 @@ docker compose exec -T moodle-db psql -U moodle -d moodle -tAc \
 
 ```sh
 set -a && . moodle/.env && set +a
-curl -s -X POST "http://192.168.1.125:2358/submissions?base64_encoded=false&wait=true" \
-  -H "X-Auth-Token: $JUDGE0_AUTH_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"language_id":71,"source_code":"print(\"hi\")"}'
 curl -s "http://192.168.1.125:8080/webservice/rest/server.php" -d wstoken="$MOODLE_WS_TOKEN" \
   -d wsfunction=core_group_get_course_groups -d moodlewsrestformat=json -d courseid=2
 ```
