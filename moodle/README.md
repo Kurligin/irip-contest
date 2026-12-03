@@ -229,6 +229,20 @@ PostgreSQL не переносятся, поэтому база Moodle пере�
    docker compose exec -T moodle-db psql -U moodle -d moodle -tAc \
        "select value from mdl_config where name='release'"                     # 5.3.1 (…)
    ```
+   **Если в логе `cannotdownloadzipfile` для `ru`** и Moodle перезапускается по кругу (так было на
+   стенде 03.12: download.moodle.org отдавал ему 20 КБ за 2,5 мин): перед обновлением базы Moodle
+   качает свежий языковой пакет. Пакет скачать там, где он качается, положить руками и выключить
+   эту загрузку при обновлениях:
+   ```sh
+   curl -L -o ru.zip https://download.moodle.org/download.php/direct/langpack/5.3/ru.zip  # на ноутбуке, ~3,5 МБ; scp на ВМ в /tmp/ru.zip
+   docker compose stop moodle
+   docker run --rm -v "${P}_moodledata":/data -v /tmp/ru.zip:/ru.zip:ro alpine \
+       sh -c 'cd /data/lang && rm -rf ru && unzip -q /ru.zip && chown -R 65534:65534 ru'
+   docker compose exec -T moodle-db psql -U moodle -d moodle -c \
+       "insert into mdl_config(name,value) values ('skiplangupgrade','1')
+        on conflict (name) do update set value='1'"
+   docker compose start moodle      # обновление ~7 мин, до healthy
+   ```
 5. Вид СДО заново (на 5.x верхнее меню другое, и здесь же ответ окнам приложения о видимой высоте)
    и функции веб-сервисов (идемпотентно, токены те же: на случай, если сервис заводили до задач по
    материалам). Регистрация инструмента и курсы лежат в базе — их не повторять (если всё же
