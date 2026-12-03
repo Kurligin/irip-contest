@@ -1,3 +1,7 @@
+"""The stand's Jobe on everyday programs: verdicts, limits, isolation and
+every variant. Run from a container on the network `sandbox`, as
+test_jobe_stand.py says."""
+
 import os
 import uuid
 from pathlib import Path
@@ -7,7 +11,6 @@ import pytest
 from app.judging.compare import outputs_match
 from app.sandbox.base import Limits, RunResult, Sandbox
 from app.sandbox.jobe import JobeSandbox
-from app.sandbox.judge0 import Judge0Sandbox
 from app.sandbox.langs import VARIANTS
 
 EVIL = Path(__file__).parent / "evil"
@@ -32,14 +35,8 @@ def jobe_from_env(parallel: int = 1) -> JobeSandbox:
     return JobeSandbox(url, api_key=key, parallel=parallel)
 
 
-@pytest.fixture(params=["judge0", "jobe"])
-def sandbox(request: pytest.FixtureRequest) -> Sandbox:
-    """Every test runs on each sandbox whose URL is set: JUDGE0_URL, JOBE_URL."""
-    if request.param == "judge0":
-        url = os.environ.get("JUDGE0_URL")
-        if not url:
-            pytest.skip("JUDGE0_URL not set")
-        return Judge0Sandbox(url, auth_token=os.environ.get("JUDGE0_AUTH_TOKEN", ""))
+@pytest.fixture
+def sandbox() -> Sandbox:
     return jobe_from_env()
 
 
@@ -125,10 +122,6 @@ SUMS = {
     "java": "public class Main{public static void main(String[] x){"
     "var s=new java.util.Scanner(System.in);"
     "System.out.println(s.nextInt()+s.nextInt());}}\n",
-    "rust": "use std::io::*;fn main(){let mut s=String::new();"
-    "stdin().read_to_string(&mut s).unwrap();"
-    "let v:i64=s.split_whitespace().map(|x|x.parse::<i64>().unwrap()).sum();"
-    'println!("{}",v);}\n',
 }
 NEWER = {
     "cpp20": "#include <format>\n#include <iostream>\n"
@@ -142,10 +135,6 @@ NEWER = {
 
 @pytest.mark.parametrize("key", list(VARIANTS))
 async def test_every_variant_runs(sandbox: Sandbox, key: str) -> None:
-    if key not in sandbox.languages():
-        pytest.skip(f"{sandbox.name} has no {key}")
-    if sandbox.name == "judge0" and key == "cpp20":
-        pytest.skip("Judge0's GCC 9 has no <format>")
     source = NEWER.get(key, SUMS[VARIANTS[key].base])
     runs = await sandbox.run_many(key, source, ["1 2", "5 7"], Limits(5000, 256))
     assert [r.status for r in runs] == ["ok", "ok"], runs

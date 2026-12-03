@@ -13,11 +13,10 @@ class Variant:
     key: str
     title: str  # "C++ 20"
     base: str  # "cpp": for analysis, highlighting and file extensions
-    judge0_id: int | None  # None: Judge0 CE 1.13.1 cannot run this version
     compiler: str  # its version in our Jobe image (sandbox/jobe), as Jobe reports it
-    # compiler options, the same in Judge0 (compiler_options) and Jobe (compileargs)
+    jobe_id: str  # Jobe's language_id
+    # compiler options: Jobe's compileargs
     flags: tuple[str, ...] = ()
-    jobe_id: str | None = None  # Jobe's language_id; None: not in our Jobe image
 
     @property
     def name(self) -> str:
@@ -35,30 +34,24 @@ def label(key: str, version: str) -> str:
         return f"{v.title.replace(' ', '')}, GCC {'.'.join(number.split('.')[:2])}"
     if v.base == "java":
         return f"Java {number.split('.')[0]}"
-    # Python, Go, Rust: the family without its minor, then the exact version
+    # Python, Go: the family without its minor, then the exact version
     return f"{v.title.split()[0]} {number}"
 
 
-# Versions are of our Jobe image (sandbox/jobe/Dockerfile): change them together. Both
-# sandboxes check them by their /languages, and /api/languages shows what they report.
-# shortcut: Judge0 CE 1.13.1, the second sandbox, runs a variant on its one version of
-# the language (GCC 9.2, Python 3.8.1) and names it: "Python 3.12 (3.8.1)".
+# The variants of our Jobe image (sandbox/jobe/Dockerfile), its versions: change them
+# together. Jobe checks them by its /languages, /api/languages shows what it reports.
+# No Rust: its toolchain alone is 525 MB.
 VARIANTS = {
     v.key: v
     for v in (
-        Variant("c", "C", "c", 50, "GCC 14.2.0", jobe_id="c"),
-        Variant("cpp17", "C++ 17", "cpp", 54, "GCC 14.2.0", ("-std=gnu++17",), "cpp"),
-        # gnu++2a, not gnu++20: the only name Judge0's GCC 9 knows; GCC 14 takes it too
-        Variant("cpp20", "C++ 20", "cpp", 54, "GCC 14.2.0", ("-std=gnu++2a",), "cpp"),
-        Variant("cpp23", "C++ 23", "cpp", None, "GCC 14.2.0", ("-std=gnu++23",), "cpp"),
-        Variant("python312", "Python 3.12", "python", 71, "3.12.3", jobe_id="python3"),
-        Variant(
-            "python313", "Python 3.13", "python", None, "3.13.18", jobe_id="python313"
-        ),
-        Variant("go", "Go", "go", 60, "1.27.4", jobe_id="go"),
-        # not in our Jobe image: the Rust toolchain alone is 525 MB
-        Variant("rust", "Rust", "rust", 73, "1.40.0"),
-        Variant("java", "Java", "java", 62, "OpenJDK 21.0.13.1", jobe_id="java"),
+        Variant("c", "C", "c", "GCC 14.2.0", "c"),
+        Variant("cpp17", "C++ 17", "cpp", "GCC 14.2.0", "cpp", ("-std=gnu++17",)),
+        Variant("cpp20", "C++ 20", "cpp", "GCC 14.2.0", "cpp", ("-std=gnu++20",)),
+        Variant("cpp23", "C++ 23", "cpp", "GCC 14.2.0", "cpp", ("-std=gnu++23",)),
+        Variant("python312", "Python 3.12", "python", "3.12.3", "python3"),
+        Variant("python313", "Python 3.13", "python", "3.13.18", "python313"),
+        Variant("go", "Go", "go", "1.27.4", "go"),
+        Variant("java", "Java", "java", "OpenJDK 21.0.13.1", "java"),
     )
 }
 # values stored before the variants: a base language means its default variant

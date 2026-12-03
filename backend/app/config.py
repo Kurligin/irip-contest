@@ -10,15 +10,12 @@ class Settings(BaseSettings):
     secret_key: str
     # Secure flag on the session cookie; turn on behind https
     cookie_secure: bool = False
-    judge0_url: str = ""
-    judge0_auth_token: str = ""
-    # second sandbox for comparison, used with sandbox = "jobe"
+    # the sandbox: our Jobe image (sandbox/jobe), http://jobe in compose.yaml
     jobe_url: str = ""
     # the key Jobe's container makes, in the volume it shares with app and worker
     jobe_api_key_file: str = ""
     # users of the Jobe image (its build arg JOBE_USERS): runs Jobe does at once
     jobe_users: int = 4
-    sandbox: str = "judge0"
     # statement examples run right after a submission, this many at a time for the
     # whole service (the worker's own loop); the rest wait in the queue
     examples_parallel: int = 2

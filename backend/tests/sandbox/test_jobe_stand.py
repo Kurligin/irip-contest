@@ -8,7 +8,7 @@ The app image has no pytest: it is put to a host directory once, then
         /usr/local/bin/python -m pip install --target /deps pytest
     docker compose run --rm --no-deps -v ./backend:/src:ro -v /tmp/jt-deps:/deps:ro \
         -e PYTHONPATH=/deps:/src -w /src worker python -m pytest tests/sandbox \
-        -m stand -k "jobe or not judge0" -p no:cacheprovider
+        -m stand -p no:cacheprovider
 """
 
 import asyncio
@@ -22,7 +22,7 @@ import pytest
 from app.judging.compare import outputs_match
 from app.sandbox.base import Limits, RunResult
 from app.sandbox.jobe import MAX_MEMORY_MB, RUNS_PATH, JobeSandbox
-from tests.sandbox.test_judge0 import jobe_from_env
+from tests.sandbox.test_jobe_live import jobe_from_env
 
 pytestmark = [pytest.mark.stand, pytest.mark.anyio]
 
