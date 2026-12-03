@@ -18,10 +18,15 @@ run() {
 }
 run setup
 run submit
+# the sandbox comes back even if submit-down fails: without it nothing on the stand is checked
+trap 'docker compose start jobe' EXIT
 docker compose stop jobe
 run submit-down
 docker compose start jobe
+i=0
 until [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q jobe)")" = healthy ]; do
+    i=$((i + 1))
+    [ "$i" -le 60 ] || { echo "jobe is not healthy after 2 minutes" >&2; exit 1; }
     sleep 2
 done
 run batch

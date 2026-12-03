@@ -72,7 +72,8 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
     && ln -s gcc-14 /usr/bin/gcc && ln -s gcc-14 /usr/bin/cc && ln -s g++-14 /usr/bin/g++ \
     && rm -rf /usr/lib/jvm/*/jmods \
     && rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/lib/jvm/*/man \
-    && rm -f /usr/lib/gcc/x86_64-linux-gnu/14/lib*san* /usr/lib/x86_64-linux-gnu/lib*san.so* \
+    && a=$(gcc-14 -print-multiarch) \
+    && rm -f /usr/lib/gcc/$a/14/lib*san* /usr/lib/$a/lib*san.so* \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 # Above, in the same layer (a later one would not shrink the image): the sanitizers
 # (-fsanitize, 40 MB) and the docs. A student compiles with the variant's -std only
@@ -87,7 +88,7 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
 # would be 153 and 167 MB more. A directory of .gch: GCC tries each file in it, so
 # another -std can be added later. The build fails if GCC does not take it.
 RUN set -e; \
-    h=/usr/include/x86_64-linux-gnu/c++/14/bits/stdc++.h; \
+    h=/usr/include/$(gcc -print-multiarch)/c++/14/bits/stdc++.h; \
     mkdir "$h.gch"; \
     g++ -std=gnu++17 -x c++-header "$h" -o "$h.gch/gnu++17.gch"; \
     printf '#include <bits/stdc++.h>\nint main() {}\n' > /tmp/pch.cpp; \
