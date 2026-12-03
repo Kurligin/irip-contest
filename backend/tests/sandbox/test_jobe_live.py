@@ -78,6 +78,18 @@ async def test_stand_maximum_limits_accepted(sandbox: Sandbox) -> None:
     assert [r.status for r in runs] == ["ok"], runs
 
 
+async def test_cpp17_has_the_precompiled_header(sandbox: Sandbox) -> None:
+    """The image carries bits/stdc++.h precompiled for C++17 (sandbox/jobe/Dockerfile):
+    a work that starts with it compiles in ~0.3 s instead of ~1.5 s on every test."""
+    source = (
+        "#include <bits/stdc++.h>\n"
+        "int main() { std::cout << std::filesystem::exists("
+        '"/usr/include/x86_64-linux-gnu/c++/14/bits/stdc++.h.gch/gnu++17.gch"); }\n'
+    )
+    [run] = await sandbox.run_many("cpp17", source, [""], LIMITS)
+    assert (run.status, run.stdout.strip()) == ("ok", "1"), run
+
+
 async def test_compile_error(sandbox: Sandbox) -> None:
     result = await run_one(sandbox, "cpp", "syntax_error.cpp")
     assert result.status == "ce", result

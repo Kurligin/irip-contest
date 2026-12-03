@@ -1,6 +1,7 @@
 import pytest
 
 from app.sandbox.langs import (
+    ALIASES,
     VARIANTS,
     base_lang,
     canonical,
@@ -83,3 +84,15 @@ def test_label_is_one_look_everywhere() -> None:
     assert label("python312", "3.12.3") == "Python 3.12.3"
     assert label("go", "1.27.4") == "Go 1.27.4"
     assert label("java", "OpenJDK 21.0.13.1") == "Java 21"
+
+
+def test_precompiled_header_matches_the_cpp17_flags() -> None:
+    """GCC takes the image's bits/stdc++.h.gch only with the flags it was built with:
+    sandbox/jobe/Dockerfile builds it with exactly the flags of the default C++."""
+    import re
+    from pathlib import Path
+
+    dockerfile = Path(__file__).parents[3] / "sandbox" / "jobe" / "Dockerfile"
+    built = re.findall(r"g\+\+ (.+?) -x c\+\+-header", dockerfile.read_text())
+    assert built == [" ".join(VARIANTS["cpp17"].flags)]
+    assert ALIASES["cpp"] == "cpp17"  # "cpp" in a task is the one that gets it
