@@ -260,10 +260,10 @@ describe("задача студента на API", () => {
   });
 
   it("файлом принимаются все языки сервера, язык — по расширению", () => {
-    for (const ext of [".cpp", ".py", ".ipynb", ".c", ".go", ".rs", ".java"])
+    for (const ext of [".cpp", ".py", ".ipynb", ".c", ".go", ".java"])
       expect(ACCEPT.split(",")).toContain(ext);
     expect(langOfFile("Main.JAVA")).toBe("java");
-    expect(langOfFile("lib.rs")).toBe("rust");
+    expect(langOfFile("lib.rs")).toBeNull();
     expect(langOfFile("a.c")).toBe("c");
     expect(langOfFile("notes.txt")).toBeNull();
     expect(langOfFile("c")).toBeNull();

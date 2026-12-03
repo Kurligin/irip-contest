@@ -10,7 +10,6 @@ _LANG_BY_SUFFIX = {
     ".ipynb": "python",
     ".c": "c",
     ".go": "go",
-    ".rs": "rust",
     ".java": "java",
 }
 

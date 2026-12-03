@@ -1,9 +1,11 @@
 """A group's night check, run inside the worker container.
 
-    python bench_group.py TASK_ID STUDENTS LANG   # LANG: python (the task's reference) | cpp17 | cpp17-std (bits/stdc++.h)
+    python bench_group.py TASK_ID STUDENTS LANG
+
+LANG: python (the task's reference) | cpp17 | cpp17-std (bits/stdc++.h).
 
 Every student's work runs on every valid test of the task, as the night batch does:
-up to 4 submissions at once, Jobe runs shared through the worker's gate (JOBE_USERS - 1).
+up to 4 submissions at once, Jobe runs through the worker's gate (JOBE_USERS - 1).
 """
 
 import asyncio
@@ -16,7 +18,7 @@ from app.models import Task
 from app.sandbox.base import Limits
 from app.sandbox.jobe import JobeSandbox
 
-# reads the whole input and sums its numbers: a real compile and a real read of each test
+# sums all numbers of the input: a real compile and a real read of each test
 CPP = (
     '#include <cstdio>\nint main(){long long s=0,x;while(scanf("%lld",&x)==1)s+=x;'
     'printf("%lld\\n",s);}\n'

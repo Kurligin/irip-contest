@@ -22,6 +22,8 @@ from app.db import Base
 from app.sandbox.langs import ALIASES, VARIANTS
 
 LANGS = ("cpp", "python")
+# rust stays for the CHECK constraint: rows saved under Judge0 may hold it;
+# Jobe does not run it, such a run gets "internal"
 SANDBOX_LANGS = ("c", "cpp", "python", "go", "rust", "java")
 # a submission stores the variant it is run with; old rows keep the base language
 SUBMISSION_LANGS = tuple(dict.fromkeys([*SANDBOX_LANGS, *ALIASES, *VARIANTS]))

@@ -227,16 +227,16 @@ describe("задание", () => {
 
   it("языки — флажками вариантов с версиями, невидимые не теряются", async () => {
     routes["GET /api/teacher/practices/1"] = () =>
-      json({ ...practice, tasks: [{ ...task, languages: ["cpp17", "rust"] }] });
+      json({ ...practice, tasks: [{ ...task, languages: ["cpp17", "go"] }] });
     routes["GET /api/languages"] = () =>
-      json({ cpp17: "C++ 17 (GCC 9.2.0)", cpp20: "C++ 20 (GCC 9.2.0)" });
+      json({ cpp17: "C++17, GCC 14.2", cpp20: "C++20, GCC 14.2" });
     routes["PUT /api/teacher/tasks/7"] = () => json(task);
     renderAt("/teacher/practice/1/task");
     const cpp20 =
-      await screen.findByLabelText<HTMLInputElement>("C++ 20 (GCC 9.2.0)");
+      await screen.findByLabelText<HTMLInputElement>("C++20, GCC 14.2");
     expect(cpp20.checked).toBe(false);
     expect(
-      screen.getByLabelText<HTMLInputElement>("C++ 17 (GCC 9.2.0)").checked,
+      screen.getByLabelText<HTMLInputElement>("C++17, GCC 14.2").checked,
     ).toBe(true);
     await userEvent.click(cpp20);
     await userEvent.click(screen.getByText("Сохранить задание"));
@@ -244,7 +244,7 @@ describe("задание", () => {
       expect(sent("PUT", "/api/teacher/tasks/7")).toHaveLength(1),
     );
     const body = sent("PUT", "/api/teacher/tasks/7")[0].body as ApiTask;
-    expect(body.languages).toEqual(["cpp17", "cpp20", "rust"]);
+    expect(body.languages).toEqual(["cpp17", "cpp20", "go"]);
   });
 
   it("примеры — столбцы «Ввод» и «Вывод»", async () => {

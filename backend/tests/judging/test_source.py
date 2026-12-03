@@ -40,7 +40,7 @@ def test_lang_from_filename() -> None:
     assert lang_from_filename("work.ipynb") == "python"
     assert lang_from_filename("a.c") == "c"
     assert lang_from_filename("a.go") == "go"
-    assert lang_from_filename("a.rs") == "rust"
+    assert lang_from_filename("a.rs") is None  # Rust left with Judge0
     assert lang_from_filename("Main.java") == "java"
     assert lang_from_filename("a.txt") is None
     assert lang_from_filename("Makefile") is None

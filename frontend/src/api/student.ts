@@ -96,7 +96,6 @@ const LANG_BY_EXT = new Map([
   [".ipynb", "python"],
   [".c", "c"],
   [".go", "go"],
-  [".rs", "rust"],
   [".java", "java"],
 ]);
 

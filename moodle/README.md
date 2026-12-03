@@ -158,8 +158,8 @@ cd /opt/irip && sh moodle/asd_seed.sh
 ### Все результаты сервиса на одной практике
 
 После `asd_seed.sh` практика «Обходы графа (BFS/DFS)» заполняется так, чтобы были видны все
-вердикты, все итоги проверки примеров, все отметки и все виды оценок; повторный запуск ничего не
-дублирует:
+вердикты, все итоги проверки примеров, все отметки и все виды оценок. Повторный запуск пропускает
+всё, что уже есть, кроме сдач «после выставления» (asd02, asd03): каждый запуск добавляет их заново:
 ```sh
 cd /opt/irip && sh moodle/asd_full.sh
 ```
@@ -267,20 +267,28 @@ PostgreSQL не переносятся, поэтому база Moodle пере�
    «Отправлено: N», в «Оценках» курса Moodle те же баллы; «Группы и прогон» → «Обновить из СДО» без
    ошибки; «Задачи» → «+» → «Задача по материалам курса» — дерево материалов, окно целиком на экране;
    студент → задача → «Отправить» → «Примеры пройдены…».
-8. Через неделю без проблем — удалить старое: `docker volume rm ${P}_moodle-db` и `backup/`.
+8. Через неделю без проблем — удалить старое: `docker volume rm ${P}_moodle-db` и `backup/`. До этого
+   том `${P}_moodle-db` не упомянут в `compose.yaml`: `docker volume prune -a` удалит его вместе с
+   возможностью отката, не запускать.
 
 Откат на 4.5 — только на старый том: на базе, уже обновлённой до 5.3, Moodle 4.5 не запустится.
+**Всё, что сделано в Moodle после обновления, пропадёт**: оценки, выставленные кнопкой «Выставить в
+журнал», новые пользователи, правки курсов. База приложения при этом не откатывается и будет считать
+эти оценки выставленными — после отката выставить их заново. Поэтому откатываться сразу, пока на 5.3
+никто не работал.
 ```sh
 cd /opt/irip && P=$(docker compose config | sed -n 's/^name: //p')
 docker compose stop moodle moodle-db
-cp backup/compose-4.5.yaml compose.yaml          # 4.5.16 и postgres:16 на нетронутом ${P}_moodle-db
 docker run --rm -v "${P}_moodledata":/data -v "$PWD/backup":/backup alpine \
     sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/moodledata-4.5.tgz -C /data'
+# 4.5.16 и postgres:16 на нетронутом ${P}_moodle-db; compose.yaml не меняется
+export COMPOSE_FILE=compose.yaml:moodle/compose.rollback-4.5.yaml   # и для всех следующих команд compose
 docker compose up -d moodle-db moodle
 docker compose exec -T moodle-db psql -U moodle -d moodle -tAc \
     "select value from mdl_config where name='release'"                          # 4.5.16 (…)
 ```
-Том `${P}_moodle-db-17` после отката не нужен: `docker volume rm ${P}_moodle-db-17`.
+Пока стенд на 4.5, `COMPOSE_FILE` должен быть выставлен в каждой сессии, иначе `docker compose up`
+вернёт 5.3. Том `${P}_moodle-db-17` после отката не нужен: `docker volume rm ${P}_moodle-db-17`.
 
 ## Проверка
 

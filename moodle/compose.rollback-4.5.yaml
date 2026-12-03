@@ -1,0 +1,11 @@
+# Rollback to Moodle 4.5 on the untouched PostgreSQL 16 volume (moodle/README.md, «Откат на 4.5»):
+#   docker compose -f compose.yaml -f moodle/compose.rollback-4.5.yaml up -d moodle-db moodle
+services:
+  moodle-db:
+    image: postgres:16-alpine
+    volumes: !override
+      - moodle-db:/var/lib/postgresql/data
+  moodle:
+    image: erseco/alpine-moodle:v4.5.16
+volumes:
+  moodle-db:

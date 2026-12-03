@@ -81,10 +81,13 @@ async def test_stand_maximum_limits_accepted(sandbox: Sandbox) -> None:
 async def test_cpp17_has_the_precompiled_header(sandbox: Sandbox) -> None:
     """The image carries bits/stdc++.h precompiled for C++17 (sandbox/jobe/Dockerfile):
     a work that starts with it compiles in ~0.3 s instead of ~1.5 s on every test."""
+    # GCC looks for stdc++.h.gch next to the stdc++.h it found, under the multiarch dir
     source = (
         "#include <bits/stdc++.h>\n"
-        "int main() { std::cout << std::filesystem::exists("
-        '"/usr/include/x86_64-linux-gnu/c++/14/bits/stdc++.h.gch/gnu++17.gch"); }\n'
+        "int main() { namespace fs = std::filesystem; int n = 0;\n"
+        '  for (auto& d : fs::directory_iterator("/usr/include"))\n'
+        '    n += fs::exists(d.path() / "c++/14/bits/stdc++.h.gch/gnu++17.gch");\n'
+        "  std::cout << n; }\n"
     )
     [run] = await sandbox.run_many("cpp17", source, [""], LIMITS)
     assert (run.status, run.stdout.strip()) == ("ok", "1"), run
