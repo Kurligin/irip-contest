@@ -47,6 +47,32 @@ function useFrameHeight() {
   return ref;
 }
 
+/** Окно поверх страницы во фрейме Moodle. Фрейм высотой во всё содержимое, окно — у его
+ * верха, а какая часть фрейма видна, знает только Moodle: окно просит его (moodle/sdo_look.php)
+ * прокрутить страницу так, чтобы окно начиналось под шапкой, и берёт высоту, оставшуюся до
+ * низа окна браузера (без нижней панели «Назад / Далее»), как --irip-viewport. Без Moodle — ничего. */
+export function useShownInParent<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || window.parent === window) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== window.parent || e.data?.type !== "irip:viewport")
+        return;
+      const height = Number(e.data.height);
+      if (height > 0)
+        el.style.setProperty("--irip-viewport", `${Math.round(height)}px`);
+    };
+    window.addEventListener("message", onMessage);
+    window.parent.postMessage(
+      { type: "irip:show", top: Math.round(el.getBoundingClientRect().top) },
+      "*",
+    );
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+  return ref;
+}
+
 /** Каркас страницы сервиса: шапку, меню и курс рисует Moodle, у нас только содержимое. */
 export function Layout({ title, heading, crumbs = [], children }: Props) {
   useEffect(() => {

@@ -194,6 +194,56 @@ describe("«+» в полосе задач", () => {
   });
 });
 
+describe("окно во фрейме Moodle", () => {
+  it("просит Moodle показать его под шапкой и берёт оставшуюся высоту окна браузера", async () => {
+    // настоящее окно-родитель: Moodle отвечает ему через postMessage
+    const host = document.createElement("iframe");
+    document.body.append(host);
+    const moodle = host.contentWindow!;
+    const post = vi.spyOn(moodle, "postMessage").mockImplementation(() => {});
+    const parent = Object.getOwnPropertyDescriptor(window, "parent");
+    Object.defineProperty(window, "parent", {
+      value: moodle,
+      configurable: true,
+    });
+    try {
+      const dialog = await openDialog();
+      expect(post).toHaveBeenCalledWith(
+        { type: "irip:show", top: expect.any(Number) },
+        "*",
+      );
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "irip:viewport", height: 512 },
+            source: moodle,
+          }),
+        );
+      });
+      expect(dialog.style.getPropertyValue("--irip-viewport")).toBe("512px");
+      // чужое окно высоту не задаёт
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "irip:viewport", height: 100 },
+            source: window,
+          }),
+        );
+      });
+      expect(dialog.style.getPropertyValue("--irip-viewport")).toBe("512px");
+    } finally {
+      if (parent) Object.defineProperty(window, "parent", parent);
+      host.remove();
+    }
+  });
+
+  it("без Moodle ничего не шлёт", async () => {
+    const post = vi.spyOn(window, "postMessage");
+    await openDialog();
+    expect(post).not.toHaveBeenCalled();
+  });
+});
+
 describe("дерево материалов", () => {
   it("по умолчанию отмечено с сервера, без текста — серым без галочки", async () => {
     await openDialog();

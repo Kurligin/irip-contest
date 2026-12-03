@@ -45,6 +45,10 @@ body { font-family: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-seri
 .navbar.fixed-top .usermenu .login, .navbar.fixed-top .popover-region-toggle .icon,
 .navbar.fixed-top .editmode-switch-form label { color: #fff !important; }
 .navbar.fixed-top .primary-navigation .nav-link.active { border-bottom-color: #fff !important; }
+// Moodle 5.x draws the primary menu as design-system pills (.mds-nav-pill), not .nav-link
+.navbar.fixed-top .mds-nav-pill { color: #fff !important; }
+.navbar.fixed-top .mds-nav-pill:hover, .navbar.fixed-top .mds-nav-pill.active,
+.navbar.fixed-top .mds-nav-pill[aria-current="true"] { background-color: rgba(255, 255, 255, .16) !important; }
 .navbar.fixed-top .navbar-brand { font-weight: 700; font-size: 20px; display: flex; align-items: center; gap: 8px; }
 .navbar.fixed-top .navbar-brand .logo { max-height: 45px; }
 // Boost shows either the logo or the site name; the university LMS shows both.
@@ -70,16 +74,29 @@ $DB->set_field('forum', 'name', 'Объявления', ['type' => 'news', 'name
 
 set_config('additionalhtmlhead', '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">');
 // The tool inside the page tells its content height (frontend/src/Layout.tsx): the frame
-// grows to it, so the page has one scroll, not a second one inside the frame. Only
-// messages from that frame count; the height is clamped.
+// grows to it, so the page has one scroll, not a second one inside the frame. A dialog of the
+// tool opens at the frame's top, which may be off screen: the page scrolls it under the
+// navbar and tells the tool the height left above the bottom of the window and Moodle 5's
+// sticky footer («Назад / Далее»). Only messages from that frame count; numbers are clamped.
 set_config('additionalhtmlfooter', <<<'HTML'
 <script>
 window.addEventListener('message', function (e) {
   var frame = document.getElementById('contentframe');
-  if (!frame || e.source !== frame.contentWindow) return;
-  if (!e.data || e.data.type !== 'irip:height') return;
-  var h = Math.min(Math.max(Number(e.data.height) || 0, 300), 20000);
-  frame.style.setProperty('height', h + 'px', 'important');
+  if (!frame || e.source !== frame.contentWindow || !e.data) return;
+  if (e.data.type === 'irip:height') {
+    var h = Math.min(Math.max(Number(e.data.height) || 0, 300), 20000);
+    frame.style.setProperty('height', h + 'px', 'important');
+  } else if (e.data.type === 'irip:show') {
+    var nav = document.querySelector('.navbar.fixed-top');
+    var foot = document.getElementById('sticky-footer');
+    var navH = nav ? nav.offsetHeight : 0;
+    var footH = foot && foot.offsetParent !== null ? foot.offsetHeight : 0;
+    var top = Math.min(Math.max(Number(e.data.top) || 0, 0), 20000);
+    var y = frame.getBoundingClientRect().top + window.scrollY + top - navH - 8;
+    window.scrollTo({ top: Math.max(y, 0), behavior: 'instant' });
+    var left = window.innerHeight - footH - 8 - (frame.getBoundingClientRect().top + top);
+    e.source.postMessage({ type: 'irip:viewport', height: Math.max(Math.round(left), 240) }, e.origin);
+  }
 });
 </script>
 HTML);
