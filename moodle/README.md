@@ -1,4 +1,4 @@
-# Стенд: копия Moodle 4.5 и Judge0
+# Стенд: копия Moodle 5.3 и Judge0
 
 Одна ВМ (Ubuntu 24.04, 4 vCPU, 6 ГБ, диск от 19 ГБ), файлы стенда — в `/opt/irip/`.
 Описание контейнеров — `compose.yaml` в корне репозитория.
@@ -123,9 +123,15 @@ Moodle и Judge0 приложение зовёт по внешним адрес�
    sh moodle/setup_ws.sh
    ```
 6. Регистрация инструмента в Moodle и запись `LTI_*` в `.env` (идемпотентно: повторный запуск обновит тот же
-   инструмент с тем же `client_id`):
+   инструмент с тем же `client_id`). Открытый ключ инструмента вставляется в Moodle как PEM
+   (`TOOL_PUBLIC_KEY`): скачивать его по адресу `/lti/jwks` Moodle не станет — частный адрес и порт не
+   80/443 он по умолчанию блокирует, и без PEM не выдаст токен для передачи оценок (`token.php` → 404):
    ```sh
-   docker compose exec -T -e TOOL_URL=http://192.168.1.125:8000 moodle php < moodle/register_lti.php \
+   PEM=$(docker compose exec -T app python -c "from app.lti import keys; from cryptography.hazmat.primitives \
+   import serialization as s; print(keys.tool_key().public_key().public_bytes(s.Encoding.PEM, \
+   s.PublicFormat.SubjectPublicKeyInfo).decode().strip())")
+   docker compose exec -T -e TOOL_URL=http://192.168.1.125:8000 -e TOOL_PUBLIC_KEY="$PEM" \
+       moodle php < moodle/register_lti.php \
      | grep '^LTI_' | while IFS= read -r line; do
          sed -i "/^${line%%=*}=/d" .env && printf '%s\n' "$line" >> .env
        done
@@ -169,6 +175,82 @@ cd /opt/irip && sh moodle/asd_seed.sh
 контейнере `app` привязывает практики к элементам курса (как это делает первый LTI-запуск) и
 заводит задачи и работы. Эталоны и примеры сверяются локально: `python3 moodle/asd_tasks.py`
 (нужны `python3` и `g++`).
+
+## Обновление Moodle 4.5 → 5.3
+
+Moodle 5.3 ставится поверх 4.4 и новее, с 4.5.16 — сразу, без промежуточной версии. Ему нужны
+PostgreSQL 17 (у 4.5 был 16) и PHP 8.3+ (в образе 8.4). Файлы базы между мажорными версиями
+PostgreSQL не переносятся, поэтому база Moodle переезжает в новый том `moodle-db-17` через
+`pg_dump`/`pg_restore`, а старый том `moodle-db` остаётся как был — на нём откат. Схему Moodle образ
+обновляет сам при старте (`admin/cli/upgrade.php --non-interactive`); на 5.1+ он при каждом старте ещё
+делает `composer install`, ему нужен доступ к `repo.packagist.org`. Moodle недоступен минут 10.
+
+1. Бэкап при остановленном Moodle (так дамп и `moodledata` согласованы):
+   ```sh
+   cd /opt/irip && mkdir -p backup
+   P=$(docker compose config | sed -n 's/^name: //p'); echo "$P"   # тома: ${P}_moodle-db, ${P}_moodledata
+   docker compose stop moodle
+   docker compose exec -T moodle-db pg_dump -U moodle -Fc moodle > backup/moodle-db-4.5.dump
+   docker run --rm -v "${P}_moodledata":/data:ro -v "$PWD/backup":/backup alpine \
+       tar czf /backup/moodledata-4.5.tgz -C /data .
+   cp compose.yaml backup/compose-4.5.yaml
+   docker compose exec -T moodle-db pg_restore -l < backup/moodle-db-4.5.dump | grep -c 'TABLE DATA'  # сотни, не 0
+   ```
+2. Новые `compose.yaml` и `moodle/` — как в «Приложение», шаг 1.
+3. База Moodle на PostgreSQL 17:
+   ```sh
+   docker compose up -d moodle-db               # postgres:17, пустой том ${P}_moodle-db-17
+   until docker compose exec -T moodle-db pg_isready -U moodle; do sleep 2; done
+   docker compose exec -T moodle-db pg_restore -U moodle -d moodle --exit-on-error < backup/moodle-db-4.5.dump
+   docker compose exec -T moodle-db psql -U moodle -d moodle -tAc \
+       "select version(); select value from mdl_config where name='release'"   # PostgreSQL 17…; 4.5.16 (…)
+   ```
+4. Moodle 5.3.1 — базу обновит образ:
+   ```sh
+   docker compose pull moodle && docker compose up -d moodle
+   docker compose logs -f moodle   # до «…upgrade from 4.5.16 … to 5.3.1 … completed successfully»
+                                   # (на русском сайте «Обновление из командной строки … успешно завершено»), Ctrl+C
+   docker compose exec -T moodle-db psql -U moodle -d moodle -tAc \
+       "select value from mdl_config where name='release'"                     # 5.3.1 (…)
+   ```
+5. Вид СДО заново (на 5.x верхнее меню другое, и здесь же ответ окнам приложения о видимой высоте)
+   и функции веб-сервисов (идемпотентно, токены те же: на случай, если сервис заводили до задач по
+   материалам). Регистрация инструмента и курсы лежат в базе — их не повторять (если всё же
+   `register_lti.php`, то с `TOOL_PUBLIC_KEY`, см. «Приложение», шаг 6, иначе оценки не уйдут):
+   ```sh
+   docker compose cp moodle/mirea-gerb.png moodle:/tmp/mirea-gerb.png
+   docker compose exec -T moodle php < moodle/sdo_look.php            # ok: lang=ru site=…
+   sh moodle/setup_ws.sh                                              # tokens written to .env
+   ```
+6. Приложение с правками для 5.3 (окна во фрейме, перенос в таблице отправок):
+   ```sh
+   docker compose build app && docker compose up -d app worker
+   ```
+7. Проверка:
+   ```sh
+   curl -fsS http://192.168.1.125:8000/api/health                                          # {"ok":true}
+   curl -fsS -o /dev/null -w '%{http_code}\n' http://192.168.1.125:8080/login/index.php    # 200
+   docker compose exec -T app python -c "from app.lti.ags import access_token; print(len(access_token()))"
+   # число: Moodle выдаёт токен для передачи оценок
+   ```
+   Руками, преподаватель и студент в двух окнах: отчёт практики во фрейме → «Выставить в журнал» →
+   «Отправлено: N», в «Оценках» курса Moodle те же баллы; «Группы и прогон» → «Обновить из СДО» без
+   ошибки; «Задачи» → «+» → «Задача по материалам курса» — дерево материалов, окно целиком на экране;
+   студент → задача → «Отправить» → «Примеры пройдены…».
+8. Через неделю без проблем — удалить старое: `docker volume rm ${P}_moodle-db` и `backup/`.
+
+Откат на 4.5 — только на старый том: на базе, уже обновлённой до 5.3, Moodle 4.5 не запустится.
+```sh
+cd /opt/irip && P=$(docker compose config | sed -n 's/^name: //p')
+docker compose stop moodle moodle-db
+cp backup/compose-4.5.yaml compose.yaml          # 4.5.16 и postgres:16 на нетронутом ${P}_moodle-db
+docker run --rm -v "${P}_moodledata":/data -v "$PWD/backup":/backup alpine \
+    sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/moodledata-4.5.tgz -C /data'
+docker compose up -d moodle-db moodle
+docker compose exec -T moodle-db psql -U moodle -d moodle -tAc \
+    "select value from mdl_config where name='release'"                          # 4.5.16 (…)
+```
+Том `${P}_moodle-db-17` после отката не нужен: `docker volume rm ${P}_moodle-db-17`.
 
 ## Проверка
 

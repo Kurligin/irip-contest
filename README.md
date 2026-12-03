@@ -14,7 +14,7 @@
 
 ```mermaid
 flowchart LR
-    M[Moodle 4.5] -- "LTI 1.3: вход" --> A[app: FastAPI + собранный фронт]
+    M[Moodle 5.3] -- "LTI 1.3: вход" --> A[app: FastAPI + собранный фронт]
     A -- "оценки, LTI AGS" --> M
     A -- "группы, веб-сервисы" --> M
     A --> DB[(Postgres)]
@@ -124,7 +124,8 @@ npm run format:check   # prettier
 
 Moodle, Judge0, приложение и worker поднимаются из `compose.yaml`. Как развернуть с нуля, завести
 веб-сервисы, зарегистрировать инструмент и добавить практику в курс — [moodle/README.md](moodle/README.md).
-Что выяснили про LTI 1.3 на Moodle 4.5 — [docs/lti-findings.md](docs/lti-findings.md).
+Что выяснили про LTI 1.3 на Moodle 4.5 — [docs/lti-findings.md](docs/lti-findings.md); на 5.3 адреса и
+поведение LTI те же, обновление стенда — в [moodle/README.md](moodle/README.md#обновление-moodle-45--53).
 
 ## Переменные окружения
 

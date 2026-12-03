@@ -87,6 +87,9 @@ input[type=checkbox], input[type=radio] { width: 17px; height: 17px; accent-colo
   display: inline-block; padding: 2px 10px; border-radius: var(--radius); font-size: 13.5px; white-space: nowrap;
   background: var(--bg-band); color: var(--fg); margin: 1px 2px 1px 0;
 }
+/* в таблице длинная отметка («Не засчитывается: есть более поздняя отправка») переносится,
+   иначе узкая колонка во фрейме Moodle расползается вбок */
+.table .chip { white-space: normal; }
 .chip.ok { background: color-mix(in srgb, var(--success) 14%, var(--bg)); color: var(--success); }
 .chip.warn { background: color-mix(in srgb, var(--warning) 22%, var(--bg)); color: var(--fg); }
 .chip.bad { background: color-mix(in srgb, var(--danger) 12%, var(--bg)); color: var(--danger); }
@@ -340,9 +343,10 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
   background: var(--bg); border-radius: var(--radius); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2); }
 .modal h2 { margin-bottom: 12px; }
 /* во фрейме Moodle, растущем по содержимому, середина фрейма может быть за экраном:
-   окно — у верха фрейма, рядом с кнопкой, и не выше обычного экрана */
+   окно — у верха фрейма, Moodle прокручивает его под свою шапку и говорит, сколько высоты
+   осталось (--irip-viewport, useShownInParent); пока не ответил — не выше обычного экрана */
 .content.embedded .modal-back { place-items: start center; }
-.content.embedded .modal { max-height: 640px; }
+.content.embedded .modal { max-height: var(--irip-viewport, 640px); }
 .mt-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 300px; grid-template-rows: minmax(0, 1fr); gap: 20px; }
 .mt-col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .mt-head { font-weight: 600; margin-bottom: 4px; }

@@ -18,6 +18,7 @@ import {
   type OwnMaterial,
 } from "../api/materials";
 import { errorText } from "../api/tasks";
+import { useShownInParent } from "../Layout";
 
 // свои файлы — ветка того же дерева; id с префиксом, чтобы не спутать с узлами Moodle
 const OWN = "own:";
@@ -89,6 +90,7 @@ export function MaterialsDialog({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const dialog = useShownInParent<HTMLFormElement>();
 
   useEffect(() => {
     let alive = true;
@@ -250,6 +252,7 @@ export function MaterialsDialog({
   return (
     <div className="modal-back">
       <form
+        ref={dialog}
         className="modal"
         role="dialog"
         aria-modal="true"

@@ -1,5 +1,5 @@
 # Test stand: two sandboxes, Jobe (sandbox/jobe) and Judge0 CE 1.13.1, SANDBOX in .env picks
-# one + Moodle 4.5 LTS copy + the contest service (app). Judge0 part follows the official
+# one + Moodle 5.3 copy (as the university LMS) + the contest service (app). Judge0 part follows the official
 # v1.13.1 release docker-compose.yml and needs cgroup v1 on the host.
 # Secrets: ./judge0.conf (Judge0) and ./.env (Moodle), both stay on the host. See moodle/README.md.
 # Port 2358 is open to the LAN, so judge0.conf sets AUTHN_TOKEN (header X-Auth-Token).
@@ -115,19 +115,24 @@ services:
     <<: *default-logging
     restart: unless-stopped
 
+  # Moodle 5.3 needs PostgreSQL 17 or later. A major version does not read the data files of
+  # another, so 17 has a volume of its own, filled from a pg_dump of the 16 one (moodle/README.md,
+  # «Обновление Moodle»); the old volume moodle-db stays as it was, for a rollback.
   moodle-db:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     environment:
       POSTGRES_DB: moodle
       POSTGRES_USER: moodle
       POSTGRES_PASSWORD: ${MOODLE_DB_PASSWORD:?set in .env}
     volumes:
-      - moodle-db:/var/lib/postgresql/data
+      - moodle-db-17:/var/lib/postgresql/data
     <<: *default-logging
     restart: unless-stopped
 
+  # The image upgrades the database itself on start (admin/cli/upgrade.php --non-interactive,
+  # AUTO_UPDATE_MOODLE). Since 5.1 the web root is public/; config.php stays in /var/www/html.
   moodle:
-    image: erseco/alpine-moodle:v4.5.16
+    image: erseco/alpine-moodle:v5.3.1
     environment:
       SITE_URL: ${MOODLE_URL:?set in .env}
       DB_TYPE: pgsql
@@ -235,5 +240,5 @@ volumes:
   app-keys:
   jobe-key:
   judge0-data:
-  moodle-db:
+  moodle-db-17:
   moodledata:
