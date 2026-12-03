@@ -23,7 +23,7 @@ async def languages(
     sandbox: Annotated[Sandbox, Depends(sandbox_dep)],
 ) -> dict[str, str]:
     """What the work is checked with: language variant -> its name with the version,
-    as the sandbox reports it ("C++ 20 (GCC 9.2.0)"), only the variants it has. When
+    as the sandbox reports it ("C++20, GCC 14.2"), only the variants it has. When
     the sandbox does not answer, the variants it runs with the versions of our table."""
     versions = await language_versions(sandbox)
     runs = sandbox.languages()

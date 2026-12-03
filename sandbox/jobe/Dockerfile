@@ -71,7 +71,28 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
         openjdk-21-jdk-headless=21.0.13.1+2-1~24.04.1 \
     && ln -s gcc-14 /usr/bin/gcc && ln -s gcc-14 /usr/bin/cc && ln -s g++-14 /usr/bin/g++ \
     && rm -rf /usr/lib/jvm/*/jmods \
+    && rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/lib/jvm/*/man \
+    && rm -f /usr/lib/gcc/x86_64-linux-gnu/14/lib*san* /usr/lib/x86_64-linux-gnu/lib*san.so* \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
+# Above, in the same layer (a later one would not shrink the image): the sanitizers
+# (-fsanitize, 40 MB) and the docs. A student compiles with the variant's -std only
+# (jobe.py, compileargs), so nothing reaches them; they pay for the header below.
+
+# Most students start with #include <bits/stdc++.h>. GCC 14 compiles that header in about
+# 1.5 s, and Jobe compiles the work anew for every test: 8 tests are 12 s of the same
+# compilation. Precompiled, it loads in about 0.3 s. GCC takes a .gch only when it was
+# built with the flags of the compilation (jobe.py sends the variant's -std and nothing
+# else, CppTask adds only -o), so this one is built with exactly -std=gnu++17: C++17 is
+# the default variant ("cpp"). C++20 and C++23 compile the header as before, their .gch
+# would be 153 and 167 MB more. A directory of .gch: GCC tries each file in it, so
+# another -std can be added later. The build fails if GCC does not take it.
+RUN set -e; \
+    h=/usr/include/x86_64-linux-gnu/c++/14/bits/stdc++.h; \
+    mkdir "$h.gch"; \
+    g++ -std=gnu++17 -x c++-header "$h" -o "$h.gch/gnu++17.gch"; \
+    printf '#include <bits/stdc++.h>\nint main() {}\n' > /tmp/pch.cpp; \
+    g++ -std=gnu++17 -H -o /tmp/pch /tmp/pch.cpp 2>&1 | grep -q '^! .*/gnu++17\.gch$'; \
+    rm -f /tmp/pch /tmp/pch.cpp
 
 COPY --from=fetch /opt/go /opt/go
 COPY --from=fetch /jobe /var/www/html/jobe

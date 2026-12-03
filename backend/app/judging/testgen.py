@@ -14,8 +14,13 @@ from typing import Any
 from app.judging.compare import outputs_match
 from app.llm import LLMClient
 from app.models import LANGS, AiSolution, Task, TestCase
-from app.sandbox.base import Limits, RunResult, Sandbox, SandboxUnavailable
-from app.sandbox.judge0 import MAX_FILE_KB
+from app.sandbox.base import (
+    MAX_FILE_KB,
+    Limits,
+    RunResult,
+    Sandbox,
+    SandboxUnavailable,
+)
 from app.sandbox.langs import pick
 
 log = logging.getLogger("app.judging.testgen")
@@ -53,7 +58,7 @@ TESTS_SYSTEM = (
     "(граничные случаи по смыслу условия: пустой ввод, ноль, один элемент и т. п.). "
     "label — короткое описание теста по-русски. Для easy, medium и edge поле input — "
     "ввод ровно в формате условия. Для killer вместо input дай поле generator: "
-    "короткую программу на Python 3.8 (без match и без list[int] в аннотациях), "
+    "короткую программу на Python 3.12, "
     "которая печатает в stdout ввод максимального размера по условию; случайные "
     "данные — только с фиксированным seed, чтобы ввод был одинаковым "
     "при каждом запуске."

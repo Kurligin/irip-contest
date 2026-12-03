@@ -4,6 +4,11 @@ from typing import Literal, Protocol
 RunStatus = Literal["ok", "tle", "mle", "re", "ce", "ole", "internal"]
 
 
+# A test's input or answer at most (a killer test is up to ~4 MB): the generator's
+# output limit, so what it prints fits
+MAX_FILE_KB = 4096
+
+
 @dataclass(frozen=True)
 class Limits:
     time_ms: int
@@ -34,7 +39,7 @@ class Sandbox(Protocol):
     def languages(self) -> list[str]: ...
 
     async def versions(self) -> dict[str, str]:
-        """Language -> label with its version, "Python (3.8.1)"; {} when the sandbox
+        """Language -> label with its version, "Python 3.12.3"; {} when the sandbox
         does not answer."""
         ...
 

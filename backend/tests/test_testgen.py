@@ -18,8 +18,8 @@ from app.judging.testgen import (
 )
 from app.llm import LLMUnavailable, OpenAIClient
 from app.models import Task, TestCase
-from app.sandbox.base import Limits, RunResult, SandboxUnavailable
-from app.sandbox.judge0 import MAX_CPU_S, MAX_FILE_KB
+from app.sandbox.base import MAX_FILE_KB, Limits, RunResult, SandboxUnavailable
+from app.sandbox.jobe import MAX_TIME_MS
 from app.sandbox.langs import VARIANTS
 
 GEN = "killer generator"
@@ -54,7 +54,7 @@ class FakeSandbox:
 
     name = "fake"
     max_memory_mb = 500
-    max_time_ms = MAX_CPU_S * 1000
+    max_time_ms = MAX_TIME_MS
 
     def __init__(self, programs: dict[str, dict[str, RunResult]]) -> None:
         self.programs = {GEN: {"": ok("0 0\n")}, **programs}
@@ -344,7 +344,7 @@ async def test_reference_gets_three_times_the_time_limit() -> None:
     await fill_expected(
         sandbox, task, [TestCase(position=0, kind="easy", input="1 1\n")]
     )
-    assert [c[3].time_ms for c in sandbox.calls] == [4500, MAX_CPU_S * 1000]
+    assert [c[3].time_ms for c in sandbox.calls] == [4500, MAX_TIME_MS]
 
 
 @pytest.mark.anyio
@@ -417,7 +417,7 @@ async def test_openai_errors_become_llm_unavailable() -> None:
 @pytest.mark.anyio
 async def test_reference_with_sandbox_down_is_unavailable_at_once() -> None:
     llm = FakeLLM(code_answers=("ref", "ref", "ref"))
-    down = RunResult("internal", "", "judge0 down", "", None, None, 0)
+    down = RunResult("internal", "", "sandbox down", "", None, None, 0)
     sandbox = FakeSandbox({"ref": {"1 2\n": down}})
 
     with pytest.raises(SandboxUnavailable):

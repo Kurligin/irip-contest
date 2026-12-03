@@ -18,19 +18,10 @@ run() {
 }
 run setup
 run submit
-case "$(docker compose exec -T app printenv SANDBOX || true)" in
-    judge0*) sandbox=judge0-server ;;
-    *) sandbox=jobe ;;
-esac
-docker compose stop "$sandbox"
+docker compose stop jobe
 run submit-down
-docker compose start "$sandbox"
-# back when healthy; a service without a healthcheck gets a few seconds
-container=$(docker compose ps -q "$sandbox")
-for _ in $(seq 1 60); do
-    state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container")
-    [ "$state" = healthy ] && break
-    [ "$state" = none ] && { sleep 10; break; }
+docker compose start jobe
+until [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q jobe)")" = healthy ]; do
     sleep 2
 done
 run batch

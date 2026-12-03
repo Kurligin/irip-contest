@@ -7,7 +7,7 @@
 // Run inside the Moodle container (TOOL_URL = where Moodle and browsers reach the backend):
 //   docker compose exec -T -e TOOL_URL=http://192.168.1.50:8000 moodle php < moodle/register_lti.php
 // Prints LTI_* lines for the backend .env.
-// Checked against Moodle 4.5 mod/lti/locallib.php: lti_add_type, lti_update_type,
+// Checked against Moodle 4.5 and 5.3 mod/lti/locallib.php: lti_add_type, lti_update_type,
 // lti_prepare_type_for_save (on update a missing lti_clientid gets regenerated).
 
 define('CLI_SCRIPT', true);

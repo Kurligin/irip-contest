@@ -9,7 +9,6 @@ dist/
 !backend/certs/russian_trusted_root_ca.pem
 .pytest_cache/
 .ruff_cache/
-judge0.conf
 ws.out
 moodle/asd_moodle.json
 # Jobe API key of a local bench container (bench/README.md)

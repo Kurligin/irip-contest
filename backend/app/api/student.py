@@ -84,7 +84,7 @@ class PracticeOut(BaseModel):
 
 class LangOut(BaseModel):
     key: str  # variant: "cpp20"
-    name: str  # with the version: "C++ 20 (GCC 9.2.0)"
+    name: str  # with the version: "C++20, GCC 14.2"
     base: str  # language of the file extension: "cpp"
 
 
@@ -100,8 +100,8 @@ class TaskOut(BaseModel):
     max_score: float
     starred: bool
     languages: list[str]
-    # shortcut: names carry the versions of Judge0 CE 1.13.1 (langs.VARIANTS); with
-    # another sandbox /api/languages has the real ones
+    # names carry the versions of our Jobe image (langs.VARIANTS); /api/languages
+    # has the ones the running sandbox reports
     variants: list[LangOut]
 
 
@@ -136,7 +136,7 @@ class Created(BaseModel):
     created_at: datetime
     status_text: str
     lang: str  # the variant it is run with
-    lang_name: str  # "C++ 20 (GCC 9.2.0)"
+    lang_name: str  # "C++20, GCC 14.2"
     examples: Examples | None = None
 
 
@@ -144,7 +144,7 @@ class HistoryItem(BaseModel):
     id: int
     created_at: datetime
     lang: str
-    lang_name: str  # "C++ 20 (GCC 9.2.0)"
+    lang_name: str  # "C++20, GCC 14.2"
     filename: str
     late: bool
     status_text: str
@@ -340,7 +340,7 @@ def submit(
         raise HTTPException(422, f"Этот язык не принимается в задаче. Можно: {allowed}")
     runs = sandbox.languages()
     if lang not in runs:
-        # a task saved for another sandbox (Judge0's Rust under Jobe)
+        # a task saved with a variant our Jobe image does not run
         left = [VARIANTS[key].name for key in canonical(task.languages) if key in runs]
         raise HTTPException(
             422,

@@ -6,7 +6,6 @@ references and the examples locally (python3 and g++ needed):
 
     python3 moodle/asd_tasks.py
 
-Code of references and works stays Python 3.8 compatible (Judge0 CE 1.13.1 runs 3.8.1).
 """
 
 from __future__ import annotations
