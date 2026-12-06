@@ -156,11 +156,19 @@ const AI_LEVEL: Record<string, string> = { strong: "сильное", weak: "сл
 const findings = (list: unknown[]) =>
   list.filter((f): f is Finding => typeof (f as Finding)?.text === "string");
 
-function flagsOf(r: TaskResult): Flag[] {
-  const flags: Flag[] = findings(r.findings).map((f) => ({
-    kind: f.kind === "formatting" ? "warn" : "bad",
-    title: f.text!,
-  }));
+export function flagsOf(r: TaskResult): Flag[] {
+  const all = findings(r.findings);
+  const style = all.filter((f) => f.kind === "formatting");
+  const flags: Flag[] = all
+    .filter((f) => f.kind !== "formatting")
+    .map((f) => ({ kind: "bad", title: f.text! }));
+  // замечаний к оформлению бывает десяток — в отчёте одна отметка, подробности в работе
+  if (style.length === 1) flags.push({ kind: "warn", title: style[0].text! });
+  else if (style.length > 1)
+    flags.push({
+      kind: "warn",
+      title: `Замечания к оформлению: ${style.length}`,
+    });
   const level = AI_LEVEL[r.ai_level ?? ""];
   if (level)
     flags.push({

@@ -10,7 +10,7 @@ import {
   type MockInstance,
 } from "vitest";
 import { App } from "./App";
-import { gradeStatus, type ReportStudent } from "./api/report";
+import { flagsOf, gradeStatus, type ReportStudent } from "./api/report";
 
 // ответы в форме backend/app/api/teacher.py
 const task = (id: number, position: number, title: string) => ({
@@ -928,5 +928,44 @@ describe("черновик задачи", () => {
     expect((await screen.findByRole("heading", { level: 2 })).textContent).toBe(
       "Орлова Полина · Задача 2. Слияние",
     );
+  });
+});
+
+describe("flagsOf", () => {
+  const base: Parameters<typeof flagsOf>[0] = {
+    task_id: 1,
+    submission_id: 1,
+    passed: 8,
+    total: 8,
+    score: 10,
+    manual_score: null,
+    late: false,
+    ai_level: null,
+    findings: [],
+    similar_to: [],
+    only_examples: false,
+  };
+  const style = (text: string) => ({ kind: "formatting", text });
+
+  it("склеивает замечания к оформлению в одну отметку", () => {
+    const flags = flagsOf({
+      ...base,
+      findings: [
+        style("a"),
+        style("b"),
+        style("c"),
+        { kind: "forbidden", text: "рекурсия" },
+      ],
+    });
+    expect(flags).toEqual([
+      { kind: "bad", title: "рекурсия" },
+      { kind: "warn", title: "Замечания к оформлению: 3" },
+    ]);
+  });
+
+  it("одно замечание показывает как есть", () => {
+    expect(flagsOf({ ...base, findings: [style("длинная строка")] })).toEqual([
+      { kind: "warn", title: "длинная строка" },
+    ]);
   });
 });
