@@ -642,7 +642,7 @@ describe("работа студента на живом API", () => {
     expect(screen.getByText("Комментарий к практике")).toBeTruthy();
   });
 
-  it("песочница без времени и памяти — прочерк, а не 0", async () => {
+  it("песочница без времени и памяти — строк нет, а не 0", async () => {
     routes["GET /api/teacher/submissions/101"] = {
       body: {
         ...submission,
@@ -657,10 +657,8 @@ describe("работа студента на живом API", () => {
     };
     renderAt("/teacher/practice/1/student/1/task/2?group=5");
     await heading();
-    const fact = (label: string) =>
-      screen.getByText(label).parentElement?.textContent;
-    expect(fact("Макс. время")).toBe("Макс. время—");
-    expect(fact("Макс. память")).toBe("Макс. память—");
+    expect(screen.queryByText("Макс. время")).toBeNull();
+    expect(screen.queryByText("Макс. память")).toBeNull();
   });
 
   it("сохранение балла задачи шлёт ручной балл задачи, итог считает сервер", async () => {

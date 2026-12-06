@@ -325,14 +325,19 @@ export function TeacherWork() {
                   {work.tests.filter((t) => t.ok).length} / {work.tests.length}
                 </span>
               </h3>
-              <div className="fact">
-                <span className="muted">Макс. время</span>
-                <span className="num">{work.maxTime}</span>
-              </div>
-              <div className="fact">
-                <span className="muted">Макс. память</span>
-                <span className="num">{work.maxMemory}</span>
-              </div>
+              {/* песочница Jobe время и память не сообщает — пустые строки не показываем */}
+              {work.maxTime !== "—" && (
+                <div className="fact">
+                  <span className="muted">Макс. время</span>
+                  <span className="num">{work.maxTime}</span>
+                </div>
+              )}
+              {work.maxMemory !== "—" && (
+                <div className="fact">
+                  <span className="muted">Макс. память</span>
+                  <span className="num">{work.maxMemory}</span>
+                </div>
+              )}
               <details style={{ marginTop: 6 }}>
                 <summary
                   className="small"
