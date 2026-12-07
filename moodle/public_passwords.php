@@ -11,9 +11,11 @@ $users = $DB->get_records_select(
     "username"
 );
 foreach ($users as $u) {
-    // 4 random bytes as hex + a fixed tail: meets the default policy (digit, upper, lower, symbol)
-    $password = bin2hex(random_bytes(4)) . "Kx-7";
+    // 64 random bits as hex (typeable) + a fixed tail for the policy (digit, upper, lower, symbol)
+    $password = bin2hex(random_bytes(8)) . "Kx-7";
     update_internal_user_password($u, $password);
     echo "$u->username $password\n";
 }
 set_config("passwordpolicy", 1);
+// public login page: lock an account after 10 failed logins in a row
+set_config("lockoutthreshold", 10);
