@@ -102,8 +102,11 @@ services:
       MOODLE_EMAIL: admin@example.com
       MOODLE_SITENAME: Kubok-IRIP-demo  # no spaces: the image passes it to install.php unquoted
       MOODLE_LANGUAGE: en
+      # true behind a proxy that terminates TLS (Caddy on the public server)
+      SSLPROXY: ${MOODLE_SSLPROXY:-false}
+    # PUBLISH_ADDR=127.0.0.1 on a public server: only the proxy on the host reaches the ports
     ports:
-      - "8080:8080"
+      - "${PUBLISH_ADDR:-0.0.0.0}:8080:8080"
     volumes:
       - moodledata:/var/www/moodledata
     depends_on: [moodle-db]
@@ -123,7 +126,8 @@ services:
 
   # The app reaches Moodle by its external address (MOODLE_URL), not
   # http://moodle:8080: LTI iss and the token endpoint audience must equal Moodle wwwroot, and the
-  # LTI login cookie needs the app on the same host 192.168.1.125 as Moodle.
+  # session cookie (SameSite=Lax) needs the app on the same site as Moodle: the same host,
+  # or subdomains of one domain.
   app:
     build: .
     image: irip-contest:latest
@@ -149,8 +153,12 @@ services:
       LTI_TOKEN_URL: ${LTI_TOKEN_URL:-}
       LTI_JWKS_URL: ${LTI_JWKS_URL:-}
       LTI_PRIVATE_KEY_PATH: /data/lti_private.pem
+      # behind HTTPS: Secure session cookie, and the proxy's X-Forwarded-Proto trusted
+      # ("*" only with PUBLISH_ADDR=127.0.0.1, the proxy is then the only caller)
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     ports:
-      - "8000:8000"
+      - "${PUBLISH_ADDR:-0.0.0.0}:8000:8000"
     volumes:
       - app-keys:/data
       - jobe-key:/run/jobe-key:ro
