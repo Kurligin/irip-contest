@@ -31,14 +31,16 @@ set_config('fullnamedisplay', 'lastname firstname');
 set_config('timezone', 'Europe/Moscow');
 set_config('forcetimezone', 'Europe/Moscow');
 
+// SITE_NAME on a public server: the university's name and crest stay on the home stand only
+$name = getenv('SITE_NAME') ?: 'Дистанционное обучение РТУ МИРЭА';
 $site = get_site();
-$site->fullname = 'Дистанционное обучение РТУ МИРЭА';
-$site->shortname = 'Дистанционное обучение РТУ МИРЭА'; // Boost shows shortname in the navbar
+$site->fullname = $name;
+$site->shortname = $name; // Boost shows shortname in the navbar
 $DB->update_record('course', $site);
 
 // Theme Boost: brand colour and SDO-like navbar (see design/sdo-tokens.md).
 set_config('brandcolor', '#355ca7', 'theme_boost');
-set_config('scss', <<<'SCSS'
+set_config('scss', str_replace('__SITE_NAME__', $name, <<<'SCSS'
 body { font-family: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-serif; font-size: 15px; }
 .navbar.fixed-top { background-color: #355ca7 !important; border-bottom: 0; height: 61px; }
 .navbar.fixed-top .navbar-brand, .navbar.fixed-top .nav-link, .navbar.fixed-top .primary-navigation .nav-link,
@@ -52,12 +54,12 @@ body { font-family: "Inter", -apple-system, "Segoe UI", Roboto, Arial, sans-seri
 .navbar.fixed-top .navbar-brand { font-weight: 700; font-size: 20px; display: flex; align-items: center; gap: 8px; }
 .navbar.fixed-top .navbar-brand .logo { max-height: 45px; }
 // Boost shows either the logo or the site name; the university LMS shows both.
-.navbar.fixed-top .navbar-brand:has(img.logo)::after { content: "Дистанционное обучение РТУ МИРЭА"; color: #fff; white-space: nowrap; }
+.navbar.fixed-top .navbar-brand:has(img.logo)::after { content: "__SITE_NAME__"; color: #fff; white-space: nowrap; }
 .btn-primary { background-color: #355ca7; border-color: #355ca7; }
 .card, .btn, .form-control, .custom-select { border-radius: 8px; }
 // LTI tools open inside the page: no default iframe border around them.
 #contentframe { border: 0; display: block; }
-SCSS, 'theme_boost');
+SCSS), 'theme_boost');
 // Navbar crest (compact logo). The PNG is piped into the container next to this script.
 $crest = '/tmp/mirea-gerb.png';
 if (is_readable($crest)) {
