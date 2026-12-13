@@ -1,4 +1,10 @@
 export type FlagKind = "bad" | "warn" | "late" | "first";
+export type WorkStyle = {
+  /** few — прошлых работ мало для вывода */
+  state: "few" | "usual" | "changed";
+  works: number;
+  reasons: { title: string; usual: string; now: string }[];
+};
 export type Flag = { kind: FlagKind; title: string };
 
 export type Student = {
@@ -123,6 +129,8 @@ export type Work = {
   }[];
   /** похожие есть, но эта работа отправлена раньше их всех */
   sentFirst?: boolean;
+  /** сравнение с прошлыми работами студента; нет — сравнить нечего */
+  style?: WorkStyle | null;
   /** null — подозрения нет */
   ai: { level: string | null; reasons: { text: string; ref?: Ref }[] };
 };

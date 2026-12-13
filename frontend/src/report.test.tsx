@@ -63,7 +63,7 @@ const result = (
   submission_id,
   passed: 1,
   total: 2,
-  failed_labels: [],
+  failed_labels: [] as string[],
   score,
   manual_score,
   late: false,
@@ -656,6 +656,66 @@ describe("работа студента на живом API", () => {
     expect(chip.parentElement!.textContent).toContain("Ершов Максим");
   });
 
+  it("почерк: что было обычно и что здесь", async () => {
+    routes["GET /api/teacher/submissions/101"] = {
+      body: {
+        ...submission,
+        style: {
+          state: "changed",
+          works: 5,
+          reasons: [
+            {
+              title: "Имена",
+              usual: "короткие (i, n)",
+              now: "длинные (total)",
+            },
+          ],
+        },
+      },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    expect(
+      await screen.findByText(
+        "Имена: обычно короткие (i, n), здесь длинные (total)",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("отличается")).toBeTruthy();
+  });
+
+  it("частые ошибки группы: по нажатию остаются студенты с этой ошибкой", async () => {
+    const failed = (
+      sid: number,
+      passed: number,
+      ...failed_labels: string[]
+    ) => ({
+      ...result(10, sid, 1),
+      passed,
+      failed_labels,
+    });
+    const none = result(11, null, null);
+    routes["GET /api/teacher/practices/1/groups/5/report"] = {
+      body: {
+        ...report,
+        rows: [
+          row(1, "Орлова Полина", [failed(100, 1, "Пустой массив"), none]),
+          row(2, "Петров Иван", [failed(102, 1, "Пустой массив"), none]),
+          row(3, "Яковлев Олег", [failed(103, 1, "Повторы"), none]),
+          // не компилируется: не прошло всё, о тесте это ничего не говорит
+          row(4, "Ершов Максим", [failed(104, 0, "Пустой массив"), none]),
+        ],
+      },
+    };
+    renderAt("/teacher/practice/1/report?group=5");
+    const button = await screen.findByRole("button", {
+      name: "1. Пустой массив: 2 из 4",
+    });
+    expect(screen.queryByRole("button", { name: /Повторы/ })).toBeNull();
+    await userEvent.click(button);
+    expect(screen.getAllByTestId("student-row")).toHaveLength(2);
+    await userEvent.click(button);
+    expect(screen.getAllByTestId("student-row")).toHaveLength(4);
+  });
+
   it("похожая работа без группы (старый анализ) — по id отправки", async () => {
     routes["GET /api/teacher/submissions/101"] = {
       body: {
@@ -887,6 +947,7 @@ describe("статус и отметки строки", () => {
     runScores: [5],
     manual: [false],
     submissions: [100],
+    failed: [[]],
     flags: [[]],
     locked: false,
     comment: "",

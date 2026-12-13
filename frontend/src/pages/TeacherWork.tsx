@@ -415,6 +415,31 @@ export function TeacherWork() {
                 </div>
               ))}
             </div>
+            {work.style && (
+              <div className="card">
+                <h3>
+                  Почерк{" "}
+                  {work.style.state === "changed" && (
+                    <span className="chip warn">отличается</span>
+                  )}
+                </h3>
+                {work.style.state === "few" && (
+                  <span className="muted">
+                    Мало прошлых работ для сравнения
+                  </span>
+                )}
+                {work.style.state === "usual" && (
+                  <span className="muted">Как в прошлых работах</span>
+                )}
+                <ul className="plain">
+                  {work.style.reasons.map((r) => (
+                    <li key={r.title}>
+                      {r.title}: обычно {r.usual}, здесь {r.now}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="card">
               <h3>
                 Подозрение на использование ИИ{" "}

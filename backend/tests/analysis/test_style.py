@@ -150,6 +150,20 @@ def test_only_earlier_works_on_other_tasks_in_the_language(course: Course10) -> 
     assert result is not None and result["works"] == 3
 
 
+def test_works_of_the_same_practice_are_not_the_profile(course: Course10) -> None:
+    course.past(0, works=3)
+    neighbour = Task(
+        practice=course.tasks[5].practice, position=2, title="T", max_score=1
+    )
+    course.tasks.append(neighbour)
+    course.session.add(neighbour)
+    course.session.flush()
+    course.send(0, 6, OTHER, 9)
+    result = judged(course, OTHER)
+    assert result is not None
+    assert (result["state"], result["works"]) == ("changed", 3)
+
+
 def test_one_work_for_a_task_the_latest(course: Course10) -> None:
     course.past(0, works=3)
     for task in range(3):

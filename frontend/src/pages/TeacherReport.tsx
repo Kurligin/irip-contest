@@ -7,6 +7,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import {
+  commonFailures,
   currentTotal,
   getReport,
   gradeStatus,
@@ -162,6 +163,8 @@ export function TeacherReport() {
     query.get("flagged") === "1" ? "flagged" : "all",
   );
   const [search, setSearch] = useState("");
+  // «задача тест», чьи студенты показаны
+  const [failure, setFailure] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
   const [run, setRun] = useState<RunApi | null>(null);
   const [sent, setSent] = useState<PublishApi | null>(null);
@@ -202,8 +205,11 @@ export function TeacherReport() {
   const workUrl = (s: ReportStudent, n: number) =>
     workPath(id, s.id, n, onlyFlags, gid);
   const needle = search.trim().toLowerCase();
+  const failures = commonFailures(students);
+  const chosen = failures.find((f) => `${f.n} ${f.label}` === failure);
   const shown = students.filter(
     (s) =>
+      (!chosen || chosen.students.includes(s.id)) &&
       s.name.toLowerCase().includes(needle) &&
       (filter === "all" ||
         (onlyFlags ? hasFlags(s) : gradeStatus(s) === filter)),
@@ -232,6 +238,7 @@ export function TeacherReport() {
             query.set("group", e.target.value);
             setQuery(query);
             setSent(null);
+            setFailure("");
           }}
         >
           {data.groups.map((g) => (
@@ -443,10 +450,29 @@ export function TeacherReport() {
           </tfoot>
         </table>
       </div>
+      {failures.length > 0 && (
+        <p className="failures">
+          Чаще всего не прошли:{" "}
+          {failures.map((f) => (
+            <button
+              type="button"
+              className={`chip${f === chosen ? " info" : ""}`}
+              aria-pressed={f === chosen}
+              title="Показать этих студентов"
+              key={`${f.n} ${f.label}`}
+              onClick={() =>
+                setFailure(f === chosen ? "" : `${f.n} ${f.label}`)
+              }
+            >
+              {f.n}. {f.label}: {f.students.length} из {f.works}
+            </button>
+          ))}
+        </p>
+      )}
       <p className="small muted legend">
         <span className="dot bad"></span> нарушение правил, сильное подозрение
         на ИИ, проходит только примеры · <span className="dot warn"></span>{" "}
-        оформление, похожесть, слабое подозрение ·{" "}
+        оформление, похожесть, почерк, слабое подозрение ·{" "}
         <span className="dot first"></span> есть похожие, сдал первым ·{" "}
         <span className="dot late"></span> после дедлайна · ✎ изменено вручную ·
         🔒 выставлено очно

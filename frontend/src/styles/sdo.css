@@ -223,6 +223,8 @@ details.test pre { max-height: 140px; overflow: auto; }
 .flags-row td { padding-top: 0; color: var(--fg-muted); }
 .flag-text { display: inline-block; margin-right: 18px; }
 .flag-text .dot { margin: 0 5px 0 0; }
+.failures { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.failures button { border: 0; font: inherit; font-size: 14px; cursor: pointer; text-align: left; }
 
 /* Работа */
 .editor { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; margin-bottom: 16px; }
@@ -373,7 +375,7 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
   input, select, textarea { font-size: 16px !important; max-width: 100%; }
   .btn { max-width: 100%; overflow-wrap: anywhere; }
   .btn.lg { padding: 8px 16px; }
-  .check, button.link { min-height: 40px; }
+  .check, button.link, .failures button { min-height: 40px; }
   .chip { white-space: normal; }
   .tag button { min-width: 32px; min-height: 40px; }
   .tags input { min-height: 40px; }

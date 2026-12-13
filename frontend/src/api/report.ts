@@ -1,5 +1,13 @@
 // Отчёт преподавателя и работа студента: запросы к /api/teacher и перевод ответов в форму экранов.
-import type { CodeLine, Flag, Ref, Student, Task, Work } from "../demo/types";
+import type {
+  CodeLine,
+  Flag,
+  Ref,
+  Student,
+  Task,
+  Work,
+  WorkStyle,
+} from "../demo/types";
 import { api } from "./http";
 
 const BASE = "/api/teacher";
@@ -42,6 +50,8 @@ type TaskResult = {
   ai_level: string | null;
   findings: unknown[];
   similar_to: unknown[];
+  failed_labels?: string[];
+  style?: WorkStyle | null;
   /** все примеры проходят, все скрытые тесты — нет */
   only_examples: boolean;
   /** время засчитанной отправки */
@@ -105,6 +115,7 @@ type SubmissionApi = {
   findings: unknown[];
   reasons: unknown[];
   similar_to: SimilarApi[];
+  style?: WorkStyle | null;
 };
 /** похожая работа, как её отдаёт analysis/analyze.py */
 type SimilarApi = {
@@ -140,6 +151,9 @@ export type GradeApi = {
 export type ReportStudent = Student & {
   /** id засчитанной отправки по каждой задаче, null — не сдано */
   submissions: (number | null)[];
+  /** названия непройденных тестов по задачам; пусто, если не пройден ни один тест:
+   * такая работа не говорит, что именно не понято */
+  failed: string[][];
   /** баллы прогона по задачам; в scores — ручной балл, если выставлен */
   runScores: (number | null)[];
   /** балл задачи правлен вручную */
@@ -204,6 +218,8 @@ export function flagsOf(r: TaskResult): Flag[] {
     });
   else if (similar.length)
     flags.push({ kind: "warn", title: "Похожа на другие работы" });
+  if (r.style?.state === "changed")
+    flags.push({ kind: "warn", title: "Почерк отличается от прошлых работ" });
   if (r.only_examples)
     flags.push({ kind: "bad", title: "Проходит только примеры" });
   if (r.late) flags.push({ kind: "late", title: "После дедлайна" });
@@ -240,6 +256,7 @@ const toStudent = (r: ReportRow): ReportStudent => ({
   runScores: r.tasks.map((t) => t.score),
   manual: r.tasks.map((t) => t.manual_score !== null),
   submissions: r.tasks.map((t) => t.submission_id),
+  failed: r.tasks.map((t) => (t.passed ? (t.failed_labels ?? []) : [])),
   flags: r.tasks.map(flagsOf),
   locked: r.locked_in_person,
   comment: r.comment ?? "",
@@ -330,6 +347,38 @@ export function gradeStatus(s: ReportStudent): GradeStatus {
     (s.changed === null || Date.parse(s.published) >= Date.parse(s.changed));
   if (fresh || s.locked || s.total !== undefined) return "graded";
   return s.submissions.some((x) => x !== null) ? "submitted" : "none";
+}
+
+export type CommonFailure = {
+  /** номер задачи */
+  n: number;
+  label: string;
+  students: number[];
+  /** сколько студентов сдали задачу */
+  works: number;
+};
+
+/** тесты, которые не прошли хотя бы двое, самые частые первыми */
+export function commonFailures(students: ReportStudent[], top = 3) {
+  const found = new Map<string, CommonFailure>();
+  for (const s of students)
+    s.failed.forEach((labels, i) => {
+      for (const label of new Set(labels.filter(Boolean))) {
+        const key = `${i} ${label}`;
+        const f = found.get(key) ?? {
+          n: i + 1,
+          label,
+          students: [],
+          works: students.filter((x) => x.submissions[i] !== null).length,
+        };
+        f.students.push(s.id);
+        found.set(key, f);
+      }
+    });
+  return [...found.values()]
+    .filter((f) => f.students.length > 1)
+    .sort((a, b) => b.students.length - a.students.length || a.n - b.n)
+    .slice(0, top);
 }
 
 /** последний прогон группы или null */
@@ -445,6 +494,7 @@ function toWork(
       first: s === origin,
     })),
     sentFirst: sentFirst(sub.similar_to),
+    style: sub.style,
     ai: {
       level: AI_LEVEL[sub.ai_level ?? ""] ?? null,
       reasons: reasons.map((r) => ({

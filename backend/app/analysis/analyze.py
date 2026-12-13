@@ -298,14 +298,17 @@ def _norm(
 def _style(
     session: Session, sub: Submission, work: style.Features, norms: Norms
 ) -> dict[str, Any] | None:
-    """This work against the student's earlier ones on other tasks, of any course."""
+    """This work against the student's earlier ones in other practices, of any course:
+    two borrowed answers in one practice would otherwise vouch for the third."""
     lang = base_lang(sub.lang)
     rows = session.execute(
         select(*_WORK)
         .outerjoin(Analysis)
         .where(
             Submission.user_id == sub.user_id,
-            Submission.task_id != sub.task_id,
+            Submission.task_id.not_in(
+                select(Task.id).where(Task.practice_id == sub.task.practice_id)
+            ),
             Submission.created_at < sub.created_at,
         )
         .order_by(*_LATEST_FIRST)
