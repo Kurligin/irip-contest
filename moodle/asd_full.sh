@@ -29,5 +29,6 @@ until [ "$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q 
     [ "$i" -le 60 ] || { echo "jobe is not healthy after 2 minutes" >&2; exit 1; }
     sleep 2
 done
-run batch
+# the exam of a month ago, the last works and the batch runs
+sh moodle/asd_past.sh
 run teacher
