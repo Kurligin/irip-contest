@@ -112,7 +112,7 @@ export function TeacherGroups() {
         </button>
       </div>
       <div className="grid-wrap">
-        <table className="grid" data-testid="groups">
+        <table className="grid groups" data-testid="groups">
           <thead>
             <tr>
               {/* главное действие — в начале строки, его не надо искать прокруткой */}
@@ -148,9 +148,13 @@ export function TeacherGroups() {
                   <td className="pin nowrap">
                     <b>{g.name}</b>
                   </td>
-                  <td className="c num">{g.students}</td>
-                  <td className="c num">{g.submitted}</td>
-                  <td>
+                  <td className="c num" data-label="Студентов">
+                    {g.students}
+                  </td>
+                  <td className="c num" data-label="Сдали">
+                    {g.submitted}
+                  </td>
+                  <td data-label="Дедлайн">
                     <input
                       type="datetime-local"
                       aria-label={`Дедлайн ${g.name}`}
@@ -164,7 +168,7 @@ export function TeacherGroups() {
                       }
                     />
                   </td>
-                  <td>
+                  <td data-label="Строгость">
                     <select
                       aria-label={`Строгость ${g.name}`}
                       value={g.strictness}
@@ -181,7 +185,7 @@ export function TeacherGroups() {
                       ))}
                     </select>
                   </td>
-                  <td>
+                  <td data-label="Проверка после дедлайна">
                     <select
                       aria-label={`Проверка после дедлайна ${g.name}`}
                       value={g.run_hour ?? ""}
