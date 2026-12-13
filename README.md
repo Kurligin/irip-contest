@@ -183,8 +183,8 @@ GigaChat. Запросы идут по одному: бесплатный дос
 
 ### Остальное
 
-- Сборка и первый запуск: Docker Hub, npm, PyPI, архивы Ubuntu и Launchpad, GitHub, go.dev, Packagist,
-  download.moodle.org (русский язык Moodle). Учётные записи не нужны.
+- Сборка и первый запуск: Docker Hub, npm, PyPI, архивы Ubuntu и Launchpad, GitHub, go.dev, Packagist.
+  Учётные записи не нужны.
 - Во время работы браузер берёт шрифты с Google Fonts; без них подставятся системные.
 
 ## Сторонняя основа
@@ -199,7 +199,8 @@ GigaChat. Запросы идут по одному: бесплатный дос
 - больше времени на компиляцию, предкомпилированный `bits/stdc++.h` для C++ 17.
 
 Moodle — готовый образ [erseco/alpine-moodle](https://github.com/erseco/alpine-moodle), код Moodle не
-изменён.
+изменён. Русский языковой пакет `moodle/lang-ru-5.3.zip` взят с download.moodle.org без изменений
+(лицензия GPL v3, как у Moodle).
 
 ## Ограничения
 

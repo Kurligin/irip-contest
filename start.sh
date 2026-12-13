@@ -97,6 +97,7 @@ seeded=$(in_moodle admin/cli/cfg.php --name=irip_demo 2> /dev/null < /dev/null |
 if [ "$seeded" != 1 ]; then
     step "Вид СДО"
     docker compose cp moodle/mirea-gerb.png moodle:/tmp/mirea-gerb.png
+    docker compose cp moodle/lang-ru-5.3.zip moodle:/tmp/lang-ru.zip
     in_moodle < moodle/sdo_look.php
     step "Демо-курс: задачи, студенты и работы"
     sh moodle/asd_seed.sh

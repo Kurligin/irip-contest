@@ -88,7 +88,9 @@ docker compose build app jobe && docker compose up -d
 curl -fsS http://<адрес>:8000/api/health      # {"ok":true}
 ```
 Moodle обновляет свою базу сам при старте нового образа (`admin/cli/upgrade.php`); перед сменой версии
-образа нужна копия базы (`pg_dump`) и тома `moodledata`.
+образа нужна копия базы (`pg_dump`) и тома `moodledata`. При смене версии Moodle сам качает свежий языковой
+пакет; если `download.moodle.org` недоступен, эту загрузку отключает параметр `skiplangupgrade`:
+`docker compose exec -T moodle php admin/cli/cfg.php --name=skiplangupgrade --set=1`.
 
 ## Публичный сервер (HTTPS)
 
@@ -116,6 +118,7 @@ Moodle обновляет свою базу сам при старте ново�
 docker compose build && docker compose up -d      # дальше — когда Moodle ответит
 sh moodle/setup_ws.sh
 TOOL_URL=https://app.<домен> sh moodle/register_lti.sh
+docker compose cp moodle/lang-ru-5.3.zip moodle:/tmp/lang-ru.zip
 docker compose exec -T -e SITE_NAME="<название сайта>" moodle php < moodle/sdo_look.php
 sh moodle/asd_seed.sh
 sh moodle/asd_full.sh
