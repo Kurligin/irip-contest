@@ -8,9 +8,10 @@ moodle/asd_full.sh phase by phase, inside the app container:
     PYTHONPATH=/app/backend:/tmp/asd \
         python /tmp/asd/asd_full.py <phase> /tmp/asd/asd_moodle.json
 
-Phases: setup, submit, submit-down (the sandbox stopped meanwhile), batch, teacher.
-Safe to run again: what is there already is skipped, the works sent after the
-publication wait for a run again.
+Phases: setup, submit, submit-down (the sandbox stopped meanwhile), teacher; before
+the last one asd_past.sh gives the students a past and runs the batches. Safe to run
+again: what is there already is skipped, the works sent after the publication wait for
+a run again.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from asd_full_works import (
     WORKS_AFTER_PUBLISH,
     only_examples,
 )
+from fastapi import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -178,7 +180,7 @@ def _submit(
             continue
         name = "solution.cpp" if lang == "cpp" else "solution.py"
         upload = student.Upload(lang, source, name)
-        out = student.submit(task.id, user, upload, session, sandbox)
+        out = student.submit(task.id, user, upload, session, sandbox, Response())
         sub = session.get(Submission, out.id)
         late = " late" if sub is not None and sub.late else ""
         print(f"  {login} task {number}: submission {out.id}{late} — {what}")
@@ -217,14 +219,15 @@ def submit_down(stand: Stand) -> None:
     _wait_checks(stand.session, _submit(stand, [WORK_SANDBOX_DOWN]))
 
 
-def batch(stand: Stand) -> None:
+def batch(stand: Stand, practice: Practice) -> None:
+    """Run every group of the practice and wait; asd_past.py calls it."""
     session = stand.session
     runs = [
-        schedule_batch(session, stand.bfs.id, g.id, None) for g in stand.groups.values()
+        schedule_batch(session, practice.id, g.id, None) for g in stand.groups.values()
     ]
     session.commit()
     ids = [r.id for r in runs]
-    print(f"batch runs queued: {ids}")
+    print(f"{practice.title}: batch runs queued: {ids}")
     deadline = time.monotonic() + WAIT_S
     while time.monotonic() < deadline:
         session.expire_all()
@@ -296,7 +299,6 @@ PHASES = {
     "setup": setup,
     "submit": submit,
     "submit-down": submit_down,
-    "batch": batch,
     "teacher": teacher_side,
 }
 

@@ -969,6 +969,35 @@ def _tests_topo(rng: random.Random) -> list[Test]:
     ]
 
 
+def _tests_island(rng: random.Random) -> list[Test]:
+    def field(n: int, m: int, land: float) -> str:
+        rows = [
+            "".join("#" if rng.random() < land else "." for _ in range(m))
+            for _ in range(n)
+        ]
+        return "\n".join([f"{n} {m}", *rows]) + "\n"
+
+    return [
+        ("edge", "Одна вода", "2 3\n...\n...\n"),
+        ("edge", "Клетки касаются углами", "3 3\n#.#\n.#.\n#.#\n"),
+        ("easy", "Остров изогнут", "4 5\n###..\n..#.#\n###.#\n#...#\n"),
+        ("medium", "Случайная карта 100 × 100", field(100, 100, 0.55)),
+        ("killer", "Сплошная суша 300 × 300", field(300, 300, 1.1)),
+        ("killer", "Случайная карта 300 × 300", field(300, 300, 0.6)),
+    ]
+
+
+def _tests_knight(_: random.Random) -> list[Test]:
+    return [
+        ("edge", "Конь уже на месте", "8\n3 3 3 3\n"),
+        ("edge", "До клетки не добраться", "3\n1 1 2 2\n"),
+        ("easy", "Соседняя клетка", "8\n4 4 4 5\n"),
+        ("easy", "Угол доски 4 × 4", "4\n1 1 2 2\n"),
+        ("medium", "Из угла в угол, n = 50", "50\n1 1 50 50\n"),
+        ("killer", "Из угла в угол, n = 250", "250\n1 250 250 1\n"),
+    ]
+
+
 PRACTICES["kr1"] = [
     {
         "title": "Двудольный граф",
@@ -1166,6 +1195,174 @@ int main() {
     for (int i = 0; i < n; ++i) {
         std::cout << order[i] << (i + 1 < n ? " " : "\\n");
     }
+    return 0;
+}
+""",
+    },
+    {
+        "title": "Самый большой остров",
+        "statement": """\
+Карта моря — таблица из $n$ строк и $m$ столбцов. `#` — суша, `.` — вода. Две клетки
+суши принадлежат одному острову, если у них есть общая сторона. Касание углами не
+считается.
+Найдите площадь самого большого острова — число его клеток.
+
+### Формат ввода
+
+В первой строке — числа $n$ и $m$ ($1 \\le n, m \\le 300$). В следующих $n$ строках —
+по $m$ символов `#` и `.` без пробелов.
+
+### Формат вывода
+
+Одно число — площадь самого большого острова или $0$, если суши нет.
+""",
+        "examples": [
+            ("3 4\n##..\n.#.#\n...#\n", "3\n"),
+            ("1 5\n#.###\n", "3\n"),
+        ],
+        "tests": _tests_island,
+        "python": """\
+import sys
+
+
+def main():
+    data = sys.stdin.read().split()
+    n, m = int(data[0]), int(data[1])
+    land = [[c == "#" for c in row] for row in data[2:]]
+    best = 0
+    for i in range(n):
+        for j in range(m):
+            if not land[i][j]:
+                continue
+            land[i][j] = False
+            stack = [(i, j)]
+            area = 0
+            while stack:
+                x, y = stack.pop()
+                area += 1
+                for a, b in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if 0 <= a < n and 0 <= b < m and land[a][b]:
+                        land[a][b] = False
+                        stack.append((a, b))
+            best = max(best, area)
+    print(best)
+
+
+main()
+""",
+        "cpp": """\
+#include <algorithm>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+int main() {
+    int n, m;
+    std::cin >> n >> m;
+    std::vector<std::string> land(n);
+    for (auto& row : land) {
+        std::cin >> row;
+    }
+    const int dx[] = {1, -1, 0, 0};
+    const int dy[] = {0, 0, 1, -1};
+    int best = 0;
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < m; ++j) {
+            if (land[i][j] != '#') {
+                continue;
+            }
+            land[i][j] = '.';
+            std::vector<std::pair<int, int>> stack{{i, j}};
+            int area = 0;
+            while (!stack.empty()) {
+                auto [x, y] = stack.back();
+                stack.pop_back();
+                ++area;
+                for (int k = 0; k < 4; ++k) {
+                    int a = x + dx[k], b = y + dy[k];
+                    if (a >= 0 && a < n && b >= 0 && b < m && land[a][b] == '#') {
+                        land[a][b] = '.';
+                        stack.push_back({a, b});
+                    }
+                }
+            }
+            best = std::max(best, area);
+        }
+    }
+    std::cout << best << "\\n";
+    return 0;
+}
+""",
+    },
+    {
+        "title": "Ход конём",
+        "statement": """\
+Шахматный конь стоит на клетке $(x_1, y_1)$ доски $n \\times n$. За какое наименьшее
+число ходов он попадёт на клетку $(x_2, y_2)$? Выходить за край доски нельзя.
+
+### Формат ввода
+
+В первой строке — число $n$ ($1 \\le n \\le 250$). Во второй — числа
+$x_1$, $y_1$, $x_2$, $y_2$ ($1 \\le x_i, y_i \\le n$).
+
+### Формат вывода
+
+Одно число — наименьшее число ходов или $-1$, если попасть на клетку нельзя.
+""",
+        "examples": [("8\n1 1 8 8\n", "6\n"), ("5\n1 1 2 3\n", "1\n")],
+        "tests": _tests_knight,
+        "python": """\
+from collections import deque
+
+MOVES = ((1, 2), (2, 1), (-1, 2), (-2, 1), (1, -2), (2, -1), (-1, -2), (-2, -1))
+
+
+def main():
+    n = int(input())
+    x1, y1, x2, y2 = (int(x) - 1 for x in input().split())
+    dist = [[-1] * n for _ in range(n)]
+    dist[x1][y1] = 0
+    queue = deque([(x1, y1)])
+    while queue:
+        x, y = queue.popleft()
+        for dx, dy in MOVES:
+            a, b = x + dx, y + dy
+            if 0 <= a < n and 0 <= b < n and dist[a][b] == -1:
+                dist[a][b] = dist[x][y] + 1
+                queue.append((a, b))
+    print(dist[x2][y2])
+
+
+main()
+""",
+        "cpp": """\
+#include <iostream>
+#include <queue>
+#include <utility>
+#include <vector>
+
+int main() {
+    int n, x1, y1, x2, y2;
+    std::cin >> n >> x1 >> y1 >> x2 >> y2;
+    const int dx[] = {1, 2, -1, -2, 1, 2, -1, -2};
+    const int dy[] = {2, 1, 2, 1, -2, -1, -2, -1};
+    std::vector<std::vector<int>> dist(n + 1, std::vector<int>(n + 1, -1));
+    dist[x1][y1] = 0;
+    std::queue<std::pair<int, int>> q;
+    q.push({x1, y1});
+    while (!q.empty()) {
+        auto [x, y] = q.front();
+        q.pop();
+        for (int k = 0; k < 8; ++k) {
+            int a = x + dx[k], b = y + dy[k];
+            if (a >= 1 && a <= n && b >= 1 && b <= n && dist[a][b] == -1) {
+                dist[a][b] = dist[x][y] + 1;
+                q.push({a, b});
+            }
+        }
+    }
+    std::cout << dist[x2][y2] << "\\n";
     return 0;
 }
 """,
