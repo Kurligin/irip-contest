@@ -208,6 +208,7 @@ describe("задание", () => {
       screen.getByPlaceholderText("+ функция, модуль или конструкция"),
       "рекурсия{Enter}",
     );
+    await userEvent.click(screen.getByLabelText("встроенная сортировка"));
     await userEvent.click(screen.getByText("Сохранить задание"));
     await waitFor(() =>
       expect(sent("PUT", "/api/teacher/tasks/7")).toHaveLength(1),
@@ -220,6 +221,7 @@ describe("задание", () => {
     expect(body.memory_mb).toBe(256);
     expect(body.rules.forbidden).toEqual(["call:sorted", "recursion"]);
     expect(body.rules.forbidden_libs).toEqual(["heapq"]);
+    expect(body.rules.passed_topics).toEqual(["builtin_sort"]);
     // эталон не менялся — песочницу не гоняем
     expect(sent("PUT", "/api/teacher/tasks/7/reference")).toHaveLength(0);
     expect(await screen.findByText("Сохранено")).toBeTruthy();
@@ -243,6 +245,11 @@ describe("задание", () => {
     await waitFor(() =>
       expect(sent("PUT", "/api/teacher/tasks/7")).toHaveLength(1),
     );
+    // темы не отмечены — пройденное не проверяется
+    expect(
+      (sent("PUT", "/api/teacher/tasks/7")[0].body as ApiTask).rules
+        .passed_topics,
+    ).toBeNull();
     const body = sent("PUT", "/api/teacher/tasks/7")[0].body as ApiTask;
     expect(body.languages).toEqual(["cpp17", "cpp20", "go"]);
   });

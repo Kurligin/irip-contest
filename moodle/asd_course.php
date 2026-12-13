@@ -2,7 +2,8 @@
 // Demo stand only: course «Алгоритмы и структуры данных (часть 3/3)» (ASD-3) laid out like the
 // university LMS course: rating rules, materials, control works, three graph topics with
 // practices of our LTI tool, grade categories, groups УИБО-01..03-25, students asd01..asd12
-// and teacher1. Password of every demo account = login. Idempotent: objects are found by
+// and teacher1. New accounts get a random password, existing ones keep theirs (public_passwords.php
+// sets and prints them). Idempotent: objects are found by
 // shortname / username / name and reused; section names and texts are rewritten each run.
 // Run inside the Moodle container (moodle/asd_seed.sh does it):
 //   docker compose exec -T moodle php < moodle/asd_course.php
@@ -149,7 +150,8 @@ function ensure_user(string $username, string $first, string $last): int {
     }
     return (int) user_create_user((object) [
         'username' => $username,
-        'password' => $username, // demo stand: login == password, needs passwordpolicy=0
+        // unknown to anyone until public_passwords.php sets the final one; the tail is for the policy
+        'password' => bin2hex(random_bytes(8)) . 'Kx-7',
         'firstname' => $first,
         'lastname' => $last,
         'email' => "$username@example.com",

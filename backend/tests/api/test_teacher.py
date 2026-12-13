@@ -499,7 +499,7 @@ def test_group_settings_save_plans_nightly(
             "name": "БСБО-01-24",
             "deadline": None,
             "strictness": "normal",
-            "run_hour": None,
+            "run_hour": 3,
             "students": 3,
             "submitted": 2,
         }

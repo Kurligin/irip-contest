@@ -851,7 +851,12 @@ def _groups_out(session: Session, practice: Practice) -> list[GroupSettingsOut]:
                 name=g.name,
                 deadline=gs.deadline if gs else None,
                 strictness=gs.strictness if gs else "normal",
-                run_hour=gs.run_hour if gs else None,
+                # the hour the night run really takes (queue.plan_nightly)
+                run_hour=(
+                    get_settings().run_hour
+                    if gs is None or gs.run_hour is None
+                    else gs.run_hour
+                ),
                 students=students.get(g.id, 0),
                 submitted=submitted.get(g.id, 0),
             )

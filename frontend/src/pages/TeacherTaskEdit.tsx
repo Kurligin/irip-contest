@@ -110,7 +110,8 @@ function taskBody(form: HTMLFormElement, task: ApiTask): TaskBody {
       ...task.rules,
       forbidden: forbidden.filter((r) => !lib(r)),
       forbidden_libs: forbidden.filter(lib).map((r) => r.slice(7)),
-      required_method: text("method").trim() || null,
+      // ничего не отмечено — пройденное не проверяется
+      passed_topics: f.has("passed") ? all("passed") : null,
     },
   };
 }
@@ -366,28 +367,18 @@ export function TaskForm({
               ]}
               catalog={catalog}
             />
-            <div className="field-head">Требуемый метод</div>
-            <input
-              type="text"
-              name="method"
-              defaultValue={task.rules.required_method ?? ""}
-            />
-            <div className="field-head">
-              Уже пройдено
-              <span className="spacer"></span>
-              <a href="#">Изменить список</a>
-            </div>
-            <div className="row" style={{ gap: 6 }}>
-              {(task.rules.passed_topics ?? []).map((t) => (
-                <span className="tag" key={t}>
-                  {catalog[t] ?? t}
-                </span>
-              ))}
-            </div>
-            <label className="check" style={{ marginTop: 12 }}>
-              <input type="checkbox" />
-              Своё для этой задачи
-            </label>
+            <div className="field-head">Уже пройдено</div>
+            {Object.entries(catalog).map(([topic, label]) => (
+              <label className="check" key={topic}>
+                <input
+                  type="checkbox"
+                  name="passed"
+                  value={topic}
+                  defaultChecked={task.rules.passed_topics?.includes(topic)}
+                />
+                {label}
+              </label>
+            ))}
           </div>
         </section>
         <div className="row">

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -172,7 +173,8 @@ def ensure_users(m: Moodle, wanted: dict[str, tuple[str, str]]) -> dict[str, int
     missing = [
         {
             "username": name,
-            "password": name,  # demo stand: login == password, needs passwordpolicy=0
+            # unknown until public_passwords.php; the tail is for the password policy
+            "password": f"{secrets.token_hex(8)}Kx-7",
             "firstname": first,
             "lastname": last,
             "email": f"{name}@example.com",

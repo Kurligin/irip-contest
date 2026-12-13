@@ -56,7 +56,9 @@ ARG APT_SNAPSHOT
 ENV LANG=C.UTF-8
 COPY deadsnakes.asc /etc/apt/keyrings/deadsnakes.asc
 # Python 3.13 from the deadsnakes PPA, checked by the key above. Its snapshot server is
-# https only, so ca-certificates go first, from the Ubuntu snapshot over plain http.
+# https only, so ca-certificates go first, from the live archive over plain http. install
+# takes --snapshot too: without it apt also sees the live archive, and a newer gcc-14 there
+# breaks the pinned one.
 RUN apt-get update --snapshot "$APT_SNAPSHOT" \
     && apt-get install -y --no-install-recommends ca-certificates \
     && printf '%s\n' 'Types: deb' \
@@ -64,7 +66,8 @@ RUN apt-get update --snapshot "$APT_SNAPSHOT" \
         'Suites: noble' 'Components: main' \
         'Signed-By: /etc/apt/keyrings/deadsnakes.asc' \
         > /etc/apt/sources.list.d/deadsnakes.sources \
-    && apt-get update --snapshot "$APT_SNAPSHOT" && apt-get install -y --no-install-recommends \
+    && apt-get update --snapshot "$APT_SNAPSHOT" \
+    && apt-get install --snapshot "$APT_SNAPSHOT" -y --no-install-recommends \
         acl apache2 libapache2-mod-php php-cli php-mbstring php-intl procps sudo iptables \
         gcc-14=14.2.0-4ubuntu2~24.04.1 g++-14=14.2.0-4ubuntu2~24.04.1 libc6-dev \
         python3=3.12.3-0ubuntu2.1 python3.13=3.13.18-1+noble1 \

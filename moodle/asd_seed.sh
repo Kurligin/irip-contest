@@ -1,6 +1,6 @@
 #!/bin/sh
 # Demo course «Алгоритмы и структуры данных (часть 3/3)»: Moodle side, then the app side.
-# Run on the stand from /opt/irip after register_lti.php; safe to run again.
+# Run from the root of the repository after register_lti.sh; safe to run again.
 #   sh moodle/asd_seed.sh
 set -eu
 json=$(docker compose exec -T moodle php < moodle/asd_course.php | sed -n 's/^ASD_JSON=//p')

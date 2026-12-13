@@ -1,4 +1,4 @@
-# Allow-list: the build context on the stand (/opt/irip) also holds .env and backups.
+# Allow-list: the build context on the stand also holds .env and backups.
 *
 !backend/pyproject.toml
 !backend/uv.lock

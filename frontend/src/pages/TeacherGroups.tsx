@@ -188,13 +188,10 @@ export function TeacherGroups() {
                   <td data-label="Проверка после дедлайна">
                     <select
                       aria-label={`Проверка после дедлайна ${g.name}`}
-                      value={g.run_hour ?? ""}
+                      value={g.run_hour}
                       onChange={(e) =>
                         edit(g.group_id, {
-                          run_hour:
-                            e.target.value === ""
-                              ? null
-                              : Number(e.target.value),
+                          run_hour: Number(e.target.value),
                         })
                       }
                     >
@@ -203,7 +200,6 @@ export function TeacherGroups() {
                           в {pad(h)}:00
                         </option>
                       ))}
-                      <option value="">вручную</option>
                     </select>
                   </td>
                   <td className="nowrap">

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Enables Moodle web services and writes both tokens into ./.env (run from the stand dir, /opt/irip).
+# Enables Moodle web services and writes both tokens into ./.env (run from the root of the repository).
 # Idempotent: existing services and tokens are reused. Tokens are not printed.
 set -eu
 umask 077

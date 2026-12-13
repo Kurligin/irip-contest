@@ -23,7 +23,7 @@ const group = (
   name,
   deadline: null,
   strictness: "normal",
-  run_hour: null,
+  run_hour: 3,
   students,
   submitted,
 });
@@ -88,7 +88,7 @@ describe("группы и прогон", () => {
     expect(calls.filter((c) => c.endsWith("/report"))).toEqual([]);
   });
 
-  it("«Когда проверять» — коротко: «в 03:00», «вручную»", async () => {
+  it("«Когда проверять» — коротко: «в 03:00»", async () => {
     renderAt("/teacher/practice/1/groups");
     const rows = await screen.findAllByTestId("group-row");
     const select = within(rows[0]).getByLabelText(/Проверка после дедлайна/);
@@ -96,7 +96,7 @@ describe("группы и прогон", () => {
       .getAllByRole("option")
       .map((o) => o.textContent);
     expect(options[3]).toBe("в 03:00");
-    expect(options.at(-1)).toBe("вручную");
+    expect(options).toHaveLength(24);
     expect(
       screen.getByRole("columnheader", { name: "Проверка после дедлайна" }),
     ).toBeTruthy();

@@ -84,7 +84,7 @@ export type GroupSettings = {
   name: string;
   deadline: string | null;
   strictness: Strictness;
-  run_hour: number | null;
+  run_hour: number;
   /** студентов в группе и сколько из них сдали хоть одну задачу */
   students: number;
   submitted: number;

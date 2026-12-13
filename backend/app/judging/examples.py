@@ -1,7 +1,5 @@
 """The statement examples right after a submission.
 
-As agreed in docs/tasks/2026-12-03-georgiy.md, part 2.
-
 One sandbox call per submission, only the example tests, the task's limits: the
 student learns at once that the work compiles and passes them. The full run stays
 nightly; nothing here touches grades, the journal or TestRun. The worker runs the

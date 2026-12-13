@@ -2,6 +2,7 @@
 // Demo stand only: make our Moodle copy look like the university LMS (Russian UI, Moscow time,
 // site name, blue navbar, Inter font). Idempotent. Run:
 //   docker compose cp moodle/mirea-gerb.png moodle:/tmp/mirea-gerb.png
+//   docker compose cp moodle/lang-ru-5.3.zip moodle:/tmp/lang-ru.zip
 //   docker compose exec -T moodle php < moodle/sdo_look.php
 define('CLI_SCRIPT', true);
 require '/var/www/html/config.php';
@@ -9,10 +10,16 @@ require_once($CFG->libdir . '/clilib.php');
 
 $installed = get_string_manager()->get_list_of_translations(true);
 if (!isset($installed['ru'])) {
-    // Falls back to a zip placed at $CFG->dataroot/lang/ru by hand when download.moodle.org is unreachable.
+    // From the repository when it is there: download.moodle.org stalls after 16 KB in some networks.
+    $zip = new ZipArchive();
     try {
-        $c = new tool_langimport\controller();
-        $c->install_languagepacks('ru');
+        if (is_readable('/tmp/lang-ru.zip') && $zip->open('/tmp/lang-ru.zip') === true) {
+            $zip->extractTo(make_upload_directory('lang'));
+            $zip->close();
+        } else {
+            $c = new tool_langimport\controller();
+            $c->install_languagepacks('ru');
+        }
     } catch (Throwable $e) {
         cli_writeln('langpack download failed: ' . $e->getMessage());
     }
@@ -31,7 +38,7 @@ set_config('fullnamedisplay', 'lastname firstname');
 set_config('timezone', 'Europe/Moscow');
 set_config('forcetimezone', 'Europe/Moscow');
 
-// SITE_NAME on a public server: the university's name and crest stay on the home stand only
+// SITE_NAME on a public server: without the university's name; leave the crest out too
 $name = getenv('SITE_NAME') ?: 'Дистанционное обучение РТУ МИРЭА';
 $site = get_site();
 $site->fullname = $name;
