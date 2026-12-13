@@ -54,6 +54,8 @@ export type HistoryItem = {
   lang_name: string;
   filename: string;
   late: boolean;
+  /** та, по которой ставится балл: выбирает сервер */
+  counted?: boolean;
   status_text: string;
   /** только из опубликованного снимка */
   verdicts: string[] | null;
@@ -80,6 +82,8 @@ type Created = {
   lang: string;
   lang_name: string;
   examples?: Examples | null;
+  /** то же решение, что и последнее: новой отправки нет, это — прежняя */
+  already_sent?: boolean;
 };
 
 export const WAITING = "Ожидает проверки";
@@ -124,7 +128,7 @@ export async function submitSolution(
   taskId: number,
   lang: string,
   source: string | File,
-): Promise<HistoryItem> {
+): Promise<HistoryItem & Pick<Created, "already_sent">> {
   let body: FormData | { lang: string; source: string };
   if (typeof source === "string") body = { lang, source };
   else {
@@ -155,6 +159,12 @@ export const shortWhen = (at: string) =>
 /** «26 ноября в 21:40» */
 export const sentWhen = (at: string) =>
   `${ru({ day: "numeric", month: "long" }, at)} в ${time(at)}`;
+
+/** сегодняшнее — «в 14:20», раньше — «26 ноября в 14:20» */
+export const sentAt = (at: string) =>
+  new Date(at).toDateString() === new Date().toDateString()
+    ? `в ${time(at)}`
+    : sentWhen(at);
 
 /** «3 декабря, 23:59»; с годом — «3 декабря 2026, 23:59» */
 export const deadlineText = (at: string, withYear = false) =>

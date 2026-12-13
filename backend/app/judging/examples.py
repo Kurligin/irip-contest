@@ -72,6 +72,15 @@ def enqueue(session: Session, sub: Submission) -> ExampleCheck | None:
     return check
 
 
+def retry_unavailable(session: Session, sub: Submission) -> ExampleCheck | None:
+    """The same solution sent again: its check, back in the queue when the sandbox
+    was down the first time. Not committed."""
+    check = session.get(ExampleCheck, sub.id)
+    if check is not None and check.outcome == "unavailable":
+        check.status, check.outcome, check.finished_at = "queued", None, None
+    return check
+
+
 def claim_checks(session: Session, limit: int) -> list[ExampleCheck]:
     """Take the oldest waiting checks, so that at most `limit` run at once."""
     running = session.scalar(

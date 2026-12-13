@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,7 +12,7 @@ from starlette.datastructures import UploadFile
 from app.api.deps import current_user
 from app.api.languages import sandbox_dep
 from app.db import get_session
-from app.judging.examples import enqueue
+from app.judging.examples import enqueue, retry_unavailable
 from app.judging.grade import pick_counted, primary_group_id
 from app.judging.source import decode_source, lang_from_filename, notebook_to_script
 from app.models import (
@@ -138,6 +138,8 @@ class Created(BaseModel):
     lang: str  # the variant it is run with
     lang_name: str  # "C++20, GCC 14.2"
     examples: Examples | None = None
+    # the same solution as the last one: this is that submission, nothing was added
+    already_sent: bool = False
 
 
 class HistoryItem(BaseModel):
@@ -147,6 +149,7 @@ class HistoryItem(BaseModel):
     lang_name: str  # "C++20, GCC 14.2"
     filename: str
     late: bool
+    counted: bool  # the one that is graded
     status_text: str
     verdicts: list[str] | None
     examples: Examples | None = None
@@ -250,6 +253,26 @@ def _published_grade(user: User, practice_id: int, session: Session) -> Grade | 
     return grade if grade is not None and grade.published_at is not None else None
 
 
+def _submissions(user: User, task: Task, session: Session) -> list[Submission]:
+    """The user's submissions of the task, the newest first."""
+    return list(
+        session.scalars(
+            select(Submission)
+            .where(Submission.user_id == user.id, Submission.task_id == task.id)
+            .order_by(Submission.created_at.desc(), Submission.id.desc())
+        )
+    )
+
+
+def _status(sub: Submission, counted: Submission | None) -> str:
+    """Without published verdicts: `counted` is pick_counted's choice."""
+    if counted is None or sub is counted:
+        return WAITING
+    newer = (counted.created_at, counted.id) > (sub.created_at, sub.id)
+    # only a late one can be newer than the counted one
+    return NOT_COUNTED if newer else NOT_COUNTED_LATE
+
+
 @router.get("/practices/{practice_id}")
 def get_practice(practice_id: int, user: UserDep, session: SessionDep) -> PracticeOut:
     practice, group = _open_practice(user, practice_id, session)
@@ -328,7 +351,9 @@ def submit(
     upload: Annotated[Upload, Depends(read_upload)],
     session: SessionDep,
     sandbox: Annotated[Sandbox, Depends(sandbox_dep)],
+    response: Response,
 ) -> Created:
+    """A new submission, or 200 and the last one when it is the same solution."""
     task, group = _open_task(user, task_id, session)
     allowed = ", ".join(VARIANTS[key].name for key in canonical(task.languages))
     if upload.lang is None:
@@ -352,8 +377,31 @@ def submit(
     settings = (
         session.get(GroupSettings, (task.practice_id, group.id)) if group else None
     )
-    now = datetime.now(UTC)
     deadline = settings.deadline if settings else None
+    # two clicks at once: the second waits here and then sees the first's submission.
+    # NO KEY UPDATE: a running batch holds a key share on the row till its end
+    session.execute(
+        select(User.id).where(User.id == user.id).with_for_update(key_share=True)
+    )
+    earlier = _submissions(user, task, session)
+    last = earlier[0] if earlier else None
+    if last and (ALIASES.get(last.lang, last.lang), last.source) == (
+        lang,
+        upload.source,
+    ):
+        check = retry_unavailable(session, last)
+        session.commit()
+        response.status_code = 200
+        return Created(
+            id=last.id,
+            created_at=last.created_at,
+            status_text=_status(last, pick_counted(earlier, deadline)[0]),
+            lang=lang,
+            lang_name=display_name(lang),
+            examples=_examples(check),
+            already_sent=True,
+        )
+    now = datetime.now(UTC)
     sub = Submission(
         user_id=user.id,
         task_id=task.id,
@@ -371,7 +419,7 @@ def submit(
     return Created(
         id=sub.id,
         created_at=sub.created_at,
-        status_text=WAITING,
+        status_text=_status(sub, pick_counted([sub, *earlier], deadline)[0]),
         lang=lang,
         lang_name=display_name(lang),
         examples=_examples(check),
@@ -382,17 +430,13 @@ def submit(
 def history(task_id: int, user: UserDep, session: SessionDep) -> History:
     task, group = _open_task(user, task_id, session)
     grade = _published_grade(user, task.practice_id, session)
-    subs = session.scalars(
-        select(Submission)
-        .where(Submission.user_id == user.id, Submission.task_id == task.id)
-        .order_by(Submission.created_at.desc(), Submission.id.desc())
-    ).all()
+    subs = _submissions(user, task, session)
     # verdicts come from the publication snapshot only, never from later reruns
     snap = grade.published_details.get(str(task.id), {}) if grade else {}
     settings = (
         session.get(GroupSettings, (task.practice_id, group.id)) if group else None
     )
-    counted, _ = pick_counted(list(subs), settings.deadline if settings else None)
+    counted, _ = pick_counted(subs, settings.deadline if settings else None)
     checks = {
         c.submission_id: c
         for c in session.scalars(
@@ -404,14 +448,6 @@ def history(task_id: int, user: UserDep, session: SessionDep) -> History:
     items = []
     for s in subs:
         verdicts = snap["verdicts"] if s.id == snap.get("submission_id") else None
-        if verdicts:
-            status = JUDGED
-        elif grade and counted and counted.created_at > s.created_at:
-            status = NOT_COUNTED
-        elif grade and counted and s.late and not counted.late:
-            status = NOT_COUNTED_LATE
-        else:
-            status = WAITING
         items.append(
             HistoryItem(
                 id=s.id,
@@ -420,7 +456,8 @@ def history(task_id: int, user: UserDep, session: SessionDep) -> History:
                 lang_name=display_name(s.lang),
                 filename=s.filename,
                 late=s.late,
-                status_text=status,
+                counted=s is counted,
+                status_text=JUDGED if verdicts else _status(s, counted),
                 verdicts=verdicts,
                 examples=_examples(checks.get(s.id)),
             )
