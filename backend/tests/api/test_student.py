@@ -17,6 +17,7 @@ from app.db import get_session
 from app.judging.grade import snapshot_for_publish
 from app.main import app
 from app.models import (
+    Analysis,
     Course,
     CourseStudent,
     CourseTeacher,
@@ -372,6 +373,31 @@ def test_student_sees_only_the_published_snapshot(
         "score": 5.0,
         "comment": "Хорошо",
     }
+
+
+def test_student_never_sees_the_style_note(
+    client: TestClient, session: Session, world: World
+) -> None:
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    work = {"lang": "python", "source": "x"}
+    sub_id = client.post(url, json=work).json()["id"]
+    reason = {"title": "Почерк", "usual": "короткие", "now": "длинные"}
+    style = {"state": "changed", "works": 4, "reasons": [reason]}
+    session.add(
+        Analysis(submission_id=sub_id, style=style, style_features={"names": ["abc"]})
+    )
+    publish(session, world, 5.0, "Хорошо")  # commits; the most a student is ever shown
+    # every reading route of the student, one added later included
+    paths = [r.path for r in student.router.routes if "GET" in r.methods]
+    assert len(paths) >= 3
+    ids = {"practice_id": world.practice.id, "task_id": world.task.id}
+    answers = [client.get(path.format(**ids)) for path in paths]
+    answers.append(client.post(url, json=work))  # the same work again
+    for r in answers:
+        assert r.status_code in (200, 201), r.url
+        for word in ("style", "Почерк", "changed", "abc"):
+            assert word not in r.text
 
 
 def test_snapshot_takes_final_over_prelim(session: Session, world: World) -> None:

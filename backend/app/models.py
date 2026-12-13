@@ -218,6 +218,7 @@ _NEW_COLUMNS = {
         "ref_checked": "BOOLEAN NOT NULL DEFAULT TRUE",
     },
     "test_runs": {"output": "TEXT"},
+    "analyses": {"style": "JSON", "style_features": "JSON"},
 }
 
 
@@ -352,6 +353,13 @@ class Analysis(Base):
     reasons: Mapped[list[Any]] = mapped_column(JSONList, default=list)
     similar_to: Mapped[list[Any]] = mapped_column(JSONList, default=list)
     supported: Mapped[bool] = mapped_column(default=True)
+    # the work against the student's own past ones, for the teacher only; None: no
+    # conclusion (another language, too short a work, not computed)
+    style: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    # the numbers it is made of, so that past works are not parsed again
+    style_features: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON(none_as_null=True), deferred=True
+    )
 
 
 class Grade(Base):

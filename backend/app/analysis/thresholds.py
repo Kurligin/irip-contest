@@ -25,3 +25,12 @@ STATEMENT_WINDOW = 8
 # least this long: on simple tasks every solution looks alike. By demo/works: simple
 # tasks (sum, maximum) have a median of 19-25 fingerprints, sorting and search 41-55
 AI_MIN_FINGERPRINTS = 40
+# the student's hand: fewer past works than this show no habits
+STYLE_MIN_PAST = 3
+# a work shorter than this many code tokens (comments not counted) shows no habits: the
+# sum of two numbers takes 18-30 of them, the shortest real solution of the bench 39
+STYLE_MIN_TOKENS = 35
+# the distance this share of the course's past works keep to their author's others
+STYLE_QUANTILE = 0.95
+# distances the percentile is taken over: with fewer it is an accidental work or two
+STYLE_MIN_SAMPLE = 40
