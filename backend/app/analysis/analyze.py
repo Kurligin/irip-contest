@@ -107,11 +107,12 @@ def _first_like(
     any solution and proves nothing."""
 
     def same(s: Submission) -> bool:
-        a, b = prints.of(s), prints.of(paired)
-        return (
-            base_lang(s.lang) == base_lang(paired.lang)
-            and len(a & b) >= PEER_SIMILAR * max(len(a), len(b))
-            and similarity(a, prints.of(target)) >= PEER_SIMILAR
+        if base_lang(s.lang) != base_lang(paired.lang):
+            return False
+        a, ours, theirs = prints.of(s), prints.of(paired), prints.of(target)
+        # the whole of either side: the author may have added to his work since
+        return similarity(a, theirs) >= PEER_SIMILAR and any(
+            len(a & b) >= PEER_SIMILAR * max(len(a), len(b)) for b in (ours, theirs)
         )
 
     return min([paired, *filter(same, history)], key=_sent)

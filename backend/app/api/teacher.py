@@ -954,7 +954,8 @@ class StyleReason(BaseModel):
 
 
 class Style(BaseModel):
-    """The work against the student's own past ones: a note, not counted as a flag."""
+    """The work against the student's own past ones: a note, never an
+    accusation; `changed` is counted as a flag."""
 
     state: Literal["few", "usual", "changed"]  # few: too few past works to tell
     works: int  # past works it was compared with
@@ -992,7 +993,7 @@ class ReportRow(BaseModel):
 
 class Summary(BaseModel):
     works: int  # counted submissions
-    flagged: int  # of them with a finding, AI suspicion or similarity
+    flagged: int  # of them with any mark but being late
 
 
 class Report(BaseModel):
@@ -1005,6 +1006,7 @@ def _flagged(r: TaskResult) -> bool:
         (r.ai_level or "none") != "none"
         or bool(r.findings or r.similar_to)
         or r.only_examples
+        or (r.style is not None and r.style.state == "changed")
     )
 
 

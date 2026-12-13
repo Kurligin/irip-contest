@@ -658,7 +658,7 @@ def test_report_gives_reasons_as_a_list_and_support(
     assert detail["supported"] is False
 
 
-def test_style_is_given_but_is_not_a_flag(
+def test_change_of_style_is_given_and_is_a_flag(
     client: TestClient, world: World, session: Session
 ) -> None:
     style = {
@@ -674,7 +674,7 @@ def test_style_is_given_but_is_not_a_flag(
     tasks = {r["user"]["name"]: r["tasks"][0] for r in report["rows"]}
     assert tasks["Орлова"]["style"] == style
     assert tasks["Петров"]["style"] is None
-    assert report["summary"] == {"works": 2, "flagged": 0}
+    assert report["summary"] == {"works": 2, "flagged": 1}
     detail = client.get(f"/api/teacher/submissions/{world.sub.id}").json()
     assert detail["style"] == style
 

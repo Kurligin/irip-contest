@@ -294,6 +294,21 @@ def test_the_first_to_send_is_told_from_the_rest(
     assert (mine["user_id"], mine["earlier"]) == (world.s2.id, False)
 
 
+def test_the_author_who_added_to_the_work_is_still_the_first(
+    session: Session, world: World
+) -> None:
+    first = submit(session, world.s1, world.task, MERGE, minutes=-60)
+    copy = submit(session, world.s2, world.task, COPY, minutes=-30)
+    more = submit(session, world.s1, world.task, MERGE + BINSEARCH)
+    analyze_submission(session, copy)
+    analyze_submission(session, more)
+    [theirs] = session.get(Analysis, copy.id).similar_to
+    assert theirs["earlier"] is True
+    assert theirs["sent_at"] == first.created_at.isoformat()
+    [mine] = session.get(Analysis, more.id).similar_to
+    assert mine["earlier"] is False
+
+
 def test_an_unlike_early_work_does_not_make_one_first(
     session: Session, world: World
 ) -> None:

@@ -167,7 +167,10 @@ async def process_batch(
             batch.status = "failed"
 
     if analyze is not None:
-        for sub in to_judge:
+        # task by task: a work is compared with the others of its task, and their
+        # fingerprints stay in the cache
+        for sub in sorted(to_judge, key=lambda s: s.task_id):
+            await asyncio.sleep(0)  # the examples of new works are checked meanwhile
             sub_id = sub.id  # read before: a failed flush would make this raise
             try:
                 # a database error in one analysis rolls back only its savepoint
