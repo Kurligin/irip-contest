@@ -89,7 +89,7 @@ def features(lang: str, source: str) -> Features:
         "comma_space": _share(source.count(", "), source.count(",")),
         "comment_ratio": len(comments) / max(len(filled), 1),
         "comment_words": fmean(words) if words else None,
-        "comment_cyr": _share_of(letters, lambda c: "а" <= c <= "я"),
+        "comment_cyr": _share_of(letters, lambda c: "а" <= c <= "ё"),
         "quote_double": _share(source.count('"'), quotes),
     }
     if lang == "python":
