@@ -34,7 +34,7 @@ from app.models import GroupSettings, Practice, Submission, Task
 BESIDE = "--beside"  # add the exam's missing tasks next to the ones of the teacher
 
 
-def exam_tasks(stand: Stand, practice: Practice, beside: bool) -> list[Task]:
+async def exam_tasks(stand: Stand, practice: Practice, beside: bool) -> list[Task]:
     """The four tasks the works are for; the ones a stand seeded earlier lacks are
     added after all others. A task found by its title is left as it is."""
     session = stand.session
@@ -49,7 +49,7 @@ def exam_tasks(stand: Stand, practice: Practice, beside: bool) -> list[Task]:
     for spec in missing:
         position = max((t.position for t in practice.tasks), default=0) + 1
         task = ensure_task(session, practice, position, spec)
-        asyncio.run(ensure_tests(session, task, spec))
+        await ensure_tests(session, task, spec)
         session.expire(practice, ["tasks", "live_tasks"])
         have[task.title] = task
     return [have[title] for title in EXAM_TITLES]
@@ -131,7 +131,8 @@ def main(path: str, beside: bool) -> None:
         practice = session.scalars(
             select(Practice).where(Practice.lti_resource_link_id == link)
         ).one()
-        exam = exam_tasks(stand, practice, beside)
+        # one loop for all the tasks: the sandbox client is bound to it
+        exam = asyncio.run(exam_tasks(stand, practice, beside))
         add_traversals(stand)
         add_exam(stand, exam)
         session.commit()
