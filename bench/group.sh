@@ -3,7 +3,7 @@
 # bench_group.py in a worker container while docker stats samples the Jobe container.
 set -u
 out=/tmp/jt/stats-group.txt
-cd /opt/irip
+cd "${STAND_DIR:-/opt/irip}"
 docker stats --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' irip-jobe-1 > "$out" 2>/dev/null &
 sampler=$!
 sleep 2
