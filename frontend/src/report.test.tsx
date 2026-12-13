@@ -29,6 +29,14 @@ const task = (id: number, position: number, title: string) => ({
   reference_source: null,
   rules: {},
 });
+const published = {
+  sent: 0,
+  unchanged: 0,
+  skipped_locked: 0,
+  skipped_overridden: 0,
+  failed: 0,
+  unchecked: 0,
+};
 const practice = {
   id: 1,
   title: "Практика. Массивы",
@@ -422,22 +430,35 @@ describe("отчёт на живом API", () => {
     expect(within(edited).getByTitle("Изменено вручную")).toBeTruthy();
   });
 
-  it("публикация → «Отправлено: N, пропущено очных: K»", async () => {
+  it.each([
+    [
+      { sent: 8, skipped_overridden: 1, skipped_locked: 1 },
+      "Отправлено: 8 · поставлены вручную в СДО: 1 · очно: 1",
+    ],
+    [{ sent: 1, failed: 2 }, "Отправлено: 1 · не отправлено: 2"],
+    [
+      { unchanged: 8, skipped_overridden: 1 },
+      "Без изменений: 8 · поставлены вручную в СДО: 1",
+    ],
+    [
+      { sent: 2, unchecked: 2 },
+      "Отправлено: 2 · ручные оценки в СДО проверить не удалось",
+    ],
+    [{}, "Нет оценок для отправки"],
+  ])("итог публикации %o → «%s»", async (counts, text) => {
     routes["POST /api/teacher/practices/1/groups/5/publish"] = {
-      body: { sent: 1, skipped_locked: 1, skipped_overridden: 0, failed: 0 },
+      body: { ...published, ...counts },
     };
     renderAt("/teacher/practice/1/report");
     await userEvent.click(
       await screen.findByRole("button", { name: "Выставить в журнал" }),
     );
-    expect(
-      await screen.findByText("Отправлено: 1, пропущено очных: 1"),
-    ).toBeTruthy();
+    expect(await screen.findByText(text)).toBeTruthy();
   });
 
   it("после публикации отчёт перечитывается: статусы по свежим данным", async () => {
     routes["POST /api/teacher/practices/1/groups/5/publish"] = {
-      body: { sent: 1, skipped_locked: 0, skipped_overridden: 0, failed: 0 },
+      body: { ...published, sent: 1 },
     };
     renderAt("/teacher/practice/1/report");
     const before = await screen.findAllByTestId("student-row");
@@ -813,12 +834,10 @@ describe("ревью R14", () => {
     expect((button as HTMLButtonElement).disabled).toBe(true);
     answer(
       json({
-        body: { sent: 1, skipped_locked: 0, skipped_overridden: 0, failed: 0 },
+        body: { ...published, sent: 1 },
       }),
     );
-    expect(
-      await screen.findByText("Отправлено: 1, пропущено очных: 0"),
-    ).toBeTruthy();
+    expect(await screen.findByText("Отправлено: 1")).toBeTruthy();
     expect((button as HTMLButtonElement).disabled).toBe(false);
   });
 

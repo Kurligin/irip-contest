@@ -14,6 +14,7 @@ import {
   lastRun,
   parseScore,
   publish,
+  publishSummary,
   saveGrade,
   type GradeStatus,
   type PublishApi,
@@ -258,17 +259,13 @@ export function TeacherReport() {
           <span className={RUN[run.status][0]}>{RUN[run.status][1]}</span>
         )}
         {error && <span className="bad-text">{error}</span>}
-        {sent && (
-          <span className="chip ok">
-            Отправлено: {sent.sent}, пропущено очных: {sent.skipped_locked}
-            {sent.failed > 0 && `, не отправлено: ${sent.failed}`}
-          </span>
-        )}
+        {sent && <span className="chip ok">{publishSummary(sent)}</span>}
         <button
           className="btn"
           disabled={!gid || publishing || busy}
           onClick={() => {
             setPublishing(true);
+            setSent(null);
             act(
               publish(id, gid!)
                 .then((r) => {

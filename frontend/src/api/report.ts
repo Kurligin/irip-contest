@@ -68,9 +68,13 @@ export type RunApi = {
 };
 export type PublishApi = {
   sent: number;
+  /** в журнале уже стоят этот балл и комментарий */
+  unchanged: number;
   skipped_locked: number;
   skipped_overridden: number;
   failed: number;
+  /** отправлены, но СДО не ответило, какие оценки поставлены вручную */
+  unchecked: number;
 };
 type SubmissionApi = {
   id: number;
@@ -310,6 +314,21 @@ export function gradeStatus(s: ReportStudent): GradeStatus {
 export async function lastRun(id: string, groupId: number) {
   const runs = await api.get<RunApi[]>(`${BASE}/practices/${id}/runs`);
   return runs.find((r) => r.group_id === groupId) ?? null;
+}
+
+/** «Отправлено: 8 · поставлены вручную в СДО: 1 · очно: 1», без нулевых частей */
+export function publishSummary(r: PublishApi): string {
+  const counts: [string, number][] = [
+    ["отправлено", r.sent],
+    ["без изменений", r.unchanged],
+    ["поставлены вручную в СДО", r.skipped_overridden],
+    ["очно", r.skipped_locked],
+    ["не отправлено", r.failed],
+  ];
+  const parts = counts.filter(([, n]) => n > 0).map(([s, n]) => `${s}: ${n}`);
+  if (r.unchecked > 0) parts.push("ручные оценки в СДО проверить не удалось");
+  const text = parts.join(" · ") || "нет оценок для отправки";
+  return text[0].toUpperCase() + text.slice(1);
 }
 
 export const publish = (id: string, groupId: number) =>
