@@ -363,3 +363,129 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
 .mt-upload { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .mt-actions { margin-top: 12px; }
 @media (max-width: 720px) { .mt-body { grid-template-columns: 1fr; grid-template-rows: auto; overflow: auto; } }
+
+/* Телефон: фрейм Moodle 330–390 px. Одна колонка, крупные кнопки, широкие таблицы листаются внутри себя */
+@media (max-width: 720px) {
+  :root { --input-h: 40px; --fs-h1: 23px; --fs-h2: 19px; }
+  .content { padding: 12px 12px 32px; }
+  /* мельче 16px iOS при вводе увеличивает всю страницу */
+  input, select, textarea { font-size: 16px !important; max-width: 100%; }
+  .btn { max-width: 100%; overflow-wrap: anywhere; }
+  .btn.lg { padding: 8px 16px; }
+  .check, button.link { min-height: 40px; }
+  .chip { white-space: normal; }
+  .tag button { min-width: 32px; min-height: 40px; }
+  .tags input { min-height: 40px; }
+  .back { padding: 8px 0; margin-bottom: 4px; }
+  .spacer { min-width: 0; }
+
+  .cols, .cols-side { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .cols > .card, .cols-side > section { margin-bottom: 20px; }
+  .io > * { min-width: 0; }
+  .io pre, .md table { overflow-x: auto; }
+  .md table { display: block; }
+  .status-table th { width: 60%; }
+  .status-table th, .status-table td { padding: 8px 10px; }
+  .table th, .table td { padding: 8px 6px; }
+  .table .nowrap { white-space: normal; }
+  .table.small td { vertical-align: middle; }
+  .activity-nav a { padding: 8px 0; }
+  .activity-nav * + a { text-align: right; }
+
+  /* Вкладки: три названия входят в строку */
+  .tabs { gap: 0; margin-bottom: 14px; }
+  .tabs a { padding: 10px 7px; font-size: 14px; }
+  .tabs.sub a { padding: 9px 12px; font-size: 15px; }
+
+  /* Список задач, задача студента */
+  .task-row { gap: 10px; padding: 12px; font-size: 16px; }
+  .task-row .n { flex: none; width: 18px; }
+  .task-row .chip { flex: none; }
+  form.card > .row > .spacer { display: none; }
+  form.card > .row > label.btn { flex: 1; justify-content: center; }
+
+  /* Отчёт: фамилия — треть ширины, правка балла стоит на месте при прокрутке таблицы вбок */
+  .filters > .spacer { display: none; }
+  .filters > input[type=search] { width: 100%; }
+  .filters > select { flex: 1 1 150px; min-width: 0; }
+  .filters > select + select { flex-basis: 160px; }
+  .filters > .btn { flex: 1 1 auto; justify-content: center; }
+  .grid th, .grid td { padding: 8px; }
+  .grid-wrap { container-type: inline-size; }
+  #report thead th { white-space: normal; min-width: 84px; font-size: 13px; line-height: 1.3; }
+  #report .pin { width: max(36vw, 128px); min-width: max(36vw, 128px); max-width: max(36vw, 128px); white-space: normal; overflow-wrap: anywhere; font-size: 14px; line-height: 1.3; }
+  #report .avatar { display: none; }
+  .grid .chip { white-space: nowrap; }
+  #report tbody td { height: 48px; }
+  #report .who { min-height: 40px; hyphens: auto; hyphenate-limit-chars: 15; }
+  .grid tr.edit-row td { padding: 12px 8px; }
+  .edit-box { position: sticky; left: 8px; width: calc(100cqw - 16px); gap: 10px; }
+  .edit-box > label:first-child { flex-direction: row; align-items: center; gap: 8px; }
+  .edit-box > label > input { width: 110px; }
+  .edit-box label.grow { flex: 1 1 100%; min-width: 0; }
+  .edit-actions { flex: 1 1 100%; flex-flow: row wrap; }
+  .edit-actions .check { flex: 1 1 100%; }
+  .edit-actions .btn { flex: 1; justify-content: center; }
+  .flag-text { display: block; max-width: calc(64cqw - 24px); }
+
+  /* Группы: строка таблицы — карточка, чтобы кнопка и итог прогона были видны вместе */
+  .grid.groups, .grid.groups tbody { display: block; }
+  .grid.groups thead { display: none; }
+  .grid.groups tr { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; align-items: end; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .grid.groups td { position: static; padding: 0; border: 0; text-align: left; }
+  .grid.groups tbody tr:hover > td { background: none; }
+  .grid.groups td[data-label]::before { content: attr(data-label) " "; color: var(--fg-muted); font-size: 13px; }
+  .grid.groups .pin { order: -2; align-self: center; font-size: 17px; }
+  .grid.groups td:first-child { order: -1; }
+  .grid.groups td:first-child .btn { width: 100%; justify-content: center; }
+  .grid.groups td:last-child { order: -1; grid-column: 1 / -1; white-space: normal; }
+  .grid.groups td:last-child a { display: inline-block; padding: 9px 0; }
+  .grid.groups td:nth-child(5) { grid-column: 1 / -1; }
+  .grid.groups td select, .grid.groups td input[type=datetime-local] { width: 100%; min-width: 0; margin-top: 4px; }
+
+  /* Работа */
+  .work-nav { gap: 0 12px; }
+  .work-nav > .spacer { display: none; }
+  .work-nav .tabs { width: 100%; overflow: auto hidden; }
+  /* узкие, чтобы была видна и соседняя задача */
+  .work-nav .tabs > * { flex: none; max-width: 42vw; margin-bottom: 0; padding: 8px 7px; font-size: 13px; line-height: 1.35; }
+  .work-nav .tabs .active { scroll-initial-target: nearest; }
+  .work-nav > a { padding: 9px 0; font-size: 14px; }
+  .work-nav > a:last-child { margin-left: auto; }
+  .editor .code-view { height: auto; max-height: 380px; }
+  .code-view .ln::before { width: 36px; padding-right: 8px; }
+  details > summary.small { padding: 10px 0; }
+
+  /* Задачи: полоса номеров, условие, тесты */
+  .task-strip { position: relative; flex-wrap: wrap; margin: 0 0 12px; }
+  .task-strip a { min-width: 40px; height: 40px; }
+  .task-strip .name { flex: 1 1 100%; margin-left: 0; }
+  .add-menu { position: static; }
+  .add-menu-list { right: 0; }
+  .add-menu-list button { min-height: 44px; }
+  .statement .field-head { flex-wrap: wrap; gap: 6px; }
+  .statement .field-head > span:first-child { flex: 1 1 calc(100% - 190px); }
+  .statement .field-head > .spacer { display: none; }
+  .statement .seg { margin-left: 0; }
+  .statement .seg button { min-height: 40px; }
+  .statement .tool { order: 1; flex: 1 0 34px; height: 40px; }
+  .toolbar > .spacer { display: none; }
+  .toolbar > .btn { flex: 1 1 auto; justify-content: center; }
+  .test-head { display: none; }
+  details.test > summary { grid-template-columns: 30px 1fr auto; gap: 2px 8px; }
+  details.test > summary > :nth-child(3), details.test > summary > :nth-child(4) { grid-column: 2 / -1; overflow-wrap: anywhere; }
+  details.test > summary > a { grid-area: 1 / 3; padding: 9px 0; }
+  details.test .io, details.test .choice { margin: 0 0 12px; }
+  details.test .io.three { grid-template-columns: 1fr; }
+
+  /* Окно материалов */
+  .modal-back { padding: 0; }
+  .modal { padding: 12px; }
+  /* иначе в низком окне колонка сжимается и поля наезжают на дерево */
+  .mt-col { min-height: auto; }
+  .mt-tree { flex: none; max-height: 260px; }
+  .mt-row { padding: 0 4px; }
+  .mt-row label, .mt-fold, .mt-del { min-height: 40px; }
+  .mt-fold { width: 32px; }
+  .mt-del { min-width: 40px; }
+}
