@@ -1,13 +1,8 @@
 import { Link, useParams } from "react-router-dom";
-import {
-  deadlineText,
-  getLesson,
-  num,
-  type Failed,
-  type TaskItem,
-} from "../api/student";
+import { deadlineText, getLesson, num, type TaskItem } from "../api/student";
 import { Layout } from "../Layout";
-import { useLoad } from "../useLoad";
+import { LoadFailed } from "../LoadFailed";
+import { LoadFailure, useLoad } from "../useLoad";
 
 /** балл задачи — только опубликованный (score из API), до публикации его нет */
 function StatusChip({ task }: { task: TaskItem }) {
@@ -19,15 +14,6 @@ function StatusChip({ task }: { task: TaskItem }) {
   if (task.submitted)
     return <span className="chip info">Ожидает проверки</span>;
   return <span className="chip">Не начато</span>;
-}
-
-/** 401/403 — «Откройте практику из курса в СДО», остальное — текст ошибки */
-export function LoadFailed({ error }: Failed & { home: string }) {
-  return (
-    <Layout title="Практика">
-      <p className="muted">{error}</p>
-    </Layout>
-  );
 }
 
 /** «на 1 дек., 14:20»: сданное позже в комментарии не учтено */
@@ -45,7 +31,7 @@ export function StudentLesson() {
   const data = useLoad(() => getLesson(id), [id]);
   const home = `/practice/${id}`;
   if (!data) return null;
-  if ("error" in data) return <LoadFailed error={data.error} home={home} />;
+  if (data instanceof LoadFailure) return <LoadFailed failure={data} />;
   const { tasks, progress, published, deadline } = data;
   const maxPoints = tasks.reduce((sum, t) => sum + t.max_score, 0);
   const percent = progress.total

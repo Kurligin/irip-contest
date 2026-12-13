@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { errorText } from "../api/http";
 import { getJob, getLastJob, publishTask, type Job } from "../api/materials";
-import { errorText, type ApiTask } from "../api/tasks";
+import type { ApiTask } from "../api/tasks";
 
 const POLL_MS = 3000;
 

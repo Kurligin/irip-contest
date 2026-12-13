@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
+import { errorText } from "../api/http";
 import {
-  errorText,
   getRunFull,
   getWork,
   locateSubmission,
@@ -10,7 +10,8 @@ import {
   type ReportStudent,
 } from "../api/report";
 import type { Ref, Work } from "../demo/types";
-import { useLoad } from "../useLoad";
+import { LoadFailed } from "../LoadFailed";
+import { LoadFailure, useLoad } from "../useLoad";
 import { TeacherLayout } from "./TeacherLayout";
 
 const LineRef = ({ to }: { to: Ref }) => (
@@ -35,12 +36,9 @@ export function workPath(
 /** адрес work/:sid — по id отправки */
 export function WorkRedirect() {
   const { id = "", sid = "" } = useParams();
-  const at = useLoad(
-    () => locateSubmission(id, sid).catch(errorText),
-    [id, sid],
-  );
+  const at = useLoad(() => locateSubmission(id, sid), [id, sid]);
   if (at === null) return null;
-  if (typeof at === "string") return <p className="muted">{at}</p>;
+  if (at instanceof LoadFailure) return <LoadFailed failure={at} />;
   return <Navigate to={workPath(id, at.uid, at.n, false)} replace />;
 }
 
@@ -205,14 +203,11 @@ export function TeacherWork() {
   const groupId = Number(query.get("group")) || undefined;
   const only = Number(query.get("sid")) || undefined;
   const data = useLoad(
-    () =>
-      getWork(id, Number(uid), Number(n), flagged, groupId, only).catch(
-        errorText,
-      ),
+    () => getWork(id, Number(uid), Number(n), flagged, groupId, only),
     [id, uid, n, flagged, groupId, only],
   );
   if (data === null) return null;
-  if (typeof data === "string") return <p className="muted">{data}</p>;
+  if (data instanceof LoadFailure) return <LoadFailed failure={data} />;
   if (data === undefined) return <p className="muted">Работа не найдена</p>;
   const { practice, tasks, work, student, task, prev, next, nextFlagged } =
     data;

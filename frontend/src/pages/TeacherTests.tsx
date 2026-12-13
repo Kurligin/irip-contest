@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { errorText } from "../api/http";
 import {
-  errorText,
   generateReference,
   generateTests,
   getTest,

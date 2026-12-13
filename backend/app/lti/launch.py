@@ -1,3 +1,4 @@
+import re
 import secrets
 import time
 from typing import Annotated, Any
@@ -6,7 +7,7 @@ from urllib.parse import parse_qsl, urlencode
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -210,6 +211,38 @@ def launch(
     response = RedirectResponse(f"{target}/{practice.id}", 302)
     response.delete_cookie(STATE_COOKIE + state, path="/lti")
     return response
+
+
+def message_page(text: str, status_code: int) -> HTMLResponse:
+    """A page with one line for a person: there is no frontend to show the error."""
+    return HTMLResponse(
+        '<!doctype html><html lang="ru"><meta charset="utf-8"><title>Практика</title>'
+        f'<p style="font:16px sans-serif;margin:24px">{text}</p></html>',
+        status_code,
+    )
+
+
+@router.get("/open/{practice_id}")
+def open_in_moodle(
+    practice_id: str,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+) -> Response:
+    """A page of the tool opened outside Moodle: forget who was logged in here and
+    let Moodle launch the practice again for whoever is logged in there. The address
+    comes from the settings and the database only."""
+    request.session.clear()
+    moodle = get_settings().moodle_url.rstrip("/")
+    if not moodle:
+        return message_page("Откройте практику из курса в СДО", 503)
+    # an id Postgres cannot hold is an unknown practice, not an error
+    known = re.fullmatch(r"[0-9]{1,9}", practice_id)
+    practice = session.get(Practice, int(practice_id)) if known else None
+    if practice is None:
+        return RedirectResponse(f"{moodle}/my/", 302)
+    # resource_link.id of a Moodle launch is the activity's instance, `l` of view.php
+    query = urlencode({"l": practice.lti_resource_link_id})
+    return RedirectResponse(f"{moodle}/mod/lti/view.php?{query}", 302)
 
 
 @router.get("/jwks")

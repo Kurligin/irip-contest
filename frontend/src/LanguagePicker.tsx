@@ -1,7 +1,7 @@
 // Выбор варианта языка с точной версией: «C++ 20 (GCC 9.2.0)».
 // Студент выбирает один из вариантов задачи, преподаватель отмечает варианты задачи.
 import { api } from "./api/http";
-import { useLoad } from "./useLoad";
+import { LoadFailure, useLoad } from "./useLoad";
 
 /** вариант языка (backend/app/sandbox/langs.py); base — язык расширения файла */
 export type LangOption = { key: string; name: string; base?: string };
@@ -40,11 +40,8 @@ function Select({ options, value, onChange }: One) {
 }
 
 function Checks({ name, defaultValue }: Many) {
-  const all = useLoad(
-    () => getLanguages().catch((): Record<string, string> => ({})),
-    [],
-  );
-  const options = Object.entries(all ?? {});
+  const all = useLoad(getLanguages, []);
+  const options = Object.entries(all instanceof LoadFailure ? {} : (all ?? {}));
   // выбранные, которых нет в списке (ещё грузится, нет в песочнице), не теряются
   const kept = defaultValue.filter((k) => !options.some(([key]) => key === k));
   return (

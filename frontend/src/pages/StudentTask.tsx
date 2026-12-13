@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
+import { errorText } from "../api/http";
 import {
   ACCEPT,
   deadlineText,
-  errorText,
   examplesPending,
   getHistory,
   getStudentTask,
@@ -17,9 +17,9 @@ import {
 } from "../api/student";
 import { LanguagePicker } from "../LanguagePicker";
 import { Layout } from "../Layout";
+import { LoadFailed } from "../LoadFailed";
 import { Markdown } from "../Markdown";
-import { useLoad } from "../useLoad";
-import { LoadFailed } from "./StudentLesson";
+import { LoadFailure, useLoad } from "../useLoad";
 
 /** 1000 → «1 секунда», 2000 → «2 секунды», 500 → «0,5 секунды» */
 function seconds(ms: number) {
@@ -55,7 +55,8 @@ export function StudentTask() {
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
-    if (!data || "error" in data || !data.task || !data.history) return;
+    if (!data || data instanceof LoadFailure || !data.task || !data.history)
+      return;
     setHistory(data.history.submissions);
     setLanguage(data.task.languages[0] ?? "");
     setCode("");
@@ -68,7 +69,8 @@ export function StudentTask() {
   const pendingId = examplesPending(history[0]?.examples)
     ? history[0].id
     : null;
-  const taskId = data && !("error" in data) ? data.task?.id : undefined;
+  const taskId =
+    data && !(data instanceof LoadFailure) ? data.task?.id : undefined;
   const polls = useRef(0);
   useEffect(() => {
     if (pendingId === null || taskId === undefined) return;
@@ -85,7 +87,7 @@ export function StudentTask() {
 
   const home = `/practice/${id}`;
   if (!data) return null;
-  if ("error" in data) return <LoadFailed error={data.error} home={home} />;
+  if (data instanceof LoadFailure) return <LoadFailed failure={data} />;
   const { practice, task } = data;
   if (!task) return <p>Задача не найдена</p>;
 

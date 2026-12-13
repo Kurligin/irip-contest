@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { errorText } from "../api/http";
 import {
-  errorText,
   getGroups,
   getRuns,
   getTeacherPractice,
   layoutPractice,
-  orError,
   runNow,
   saveGroups,
   syncGroups,
@@ -14,8 +13,9 @@ import {
   type Run,
   type Strictness,
 } from "../api/tasks";
-import { useLoad } from "../useLoad";
-import { LoadError, TeacherLayout } from "./TeacherLayout";
+import { LoadFailed } from "../LoadFailed";
+import { LoadFailure, useLoad } from "../useLoad";
+import { TeacherLayout } from "./TeacherLayout";
 
 const STRICTNESS: [Strictness, string][] = [
   ["soft", "мягкая"],
@@ -57,19 +57,18 @@ export function TeacherGroups() {
   const [version, setVersion] = useState(0);
   const data = useLoad(
     () =>
-      orError(
-        Promise.all([getTeacherPractice(id), getGroups(id), getRuns(id)]).then(
-          ([practice, groups, runs]) => ({ practice, groups, runs }),
-        ),
+      Promise.all([getTeacherPractice(id), getGroups(id), getRuns(id)]).then(
+        ([practice, groups, runs]) => ({ practice, groups, runs }),
       ),
-    [id, version],
+    [id],
+    version,
   );
   const [edits, setEdits] = useState<Record<number, Partial<GroupSettings>>>(
     {},
   );
   const [note, setNote] = useState<{ busy?: boolean; error?: string }>({});
   if (!data) return null;
-  if ("error" in data) return <LoadError text={data.error} />;
+  if (data instanceof LoadFailure) return <LoadFailed failure={data} />;
   const rows = data.groups.map((g) => ({ ...g, ...edits[g.group_id] }));
   const edit = (gid: number, change: Partial<GroupSettings>) =>
     setEdits({ ...edits, [gid]: { ...edits[gid], ...change } });

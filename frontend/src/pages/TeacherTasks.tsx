@@ -1,17 +1,13 @@
 import { useState } from "react";
 import { NavLink, useParams } from "react-router-dom";
-import {
-  addTask,
-  errorText,
-  getTeacherPractice,
-  layoutPractice,
-  orError,
-} from "../api/tasks";
+import { errorText } from "../api/http";
+import { addTask, getTeacherPractice, layoutPractice } from "../api/tasks";
 import type { Job } from "../api/materials";
-import { useLoad } from "../useLoad";
+import { LoadFailed } from "../LoadFailed";
+import { LoadFailure, useLoad } from "../useLoad";
 import { DraftBar, GenerationStatus } from "./Drafts";
 import { MaterialsDialog } from "./MaterialsDialog";
-import { LoadError, TaskStrip, TeacherLayout } from "./TeacherLayout";
+import { TaskStrip, TeacherLayout } from "./TeacherLayout";
 import { TaskForm } from "./TeacherTaskEdit";
 import { TaskTests } from "./TeacherTests";
 
@@ -25,13 +21,13 @@ const SUBTABS = [
 export function TeacherTasks() {
   const { id = "", sub } = useParams();
   const [version, setVersion] = useState(0);
-  const data = useLoad(() => orError(getTeacherPractice(id)), [id, version]);
+  const data = useLoad(() => getTeacherPractice(id), [id], version);
   const [n, setN] = useState(1);
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
   if (!data) return null;
-  if ("error" in data) return <LoadError text={data.error} />;
+  if (data instanceof LoadFailure) return <LoadFailed failure={data} />;
   const count = data.tasks.length;
   const task = data.tasks[Math.min(n, count) - 1];
   const part = sub === "tests" || sub === "settings" ? sub : "statement";
