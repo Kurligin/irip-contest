@@ -8,6 +8,7 @@ and C++ are analysed; other languages get `supported = False` and nothing else.
 
 from collections import OrderedDict
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, func, select
@@ -83,9 +84,34 @@ def _group_names(session: Session, course_id: int) -> dict[int, tuple[int, str]]
     return {user_id: (group_id, name) for user_id, group_id, name in rows}
 
 
+def _first_like(
+    history: list[Submission], target: Submission, prints: Prints
+) -> Submission:
+    """The student's earliest work already similar to `target`: sending the same
+    solution again later does not make its author the second."""
+    return min(
+        (
+            s
+            for s in history
+            if base_lang(s.lang) == base_lang(target.lang)
+            and similarity(prints.of(s), prints.of(target)) >= PEER_SIMILAR
+        ),
+        key=_sent,
+    )
+
+
+def _sent(sub: Submission) -> tuple[datetime, int]:
+    return sub.created_at, sub.id
+
+
 def _entry(
-    peer: Submission, score: float, groups: dict[int, tuple[int, str]]
+    peer: Submission,
+    score: float,
+    groups: dict[int, tuple[int, str]],
+    first: Submission,
+    other: Submission,
 ) -> dict[str, Any]:
+    """`first` is the peer's earliest work of the pair, `other` is the other side's."""
     group_id, group = groups.get(peer.user_id, (None, ""))
     return {
         "submission_id": peer.id,
@@ -94,6 +120,8 @@ def _entry(
         "group": group,
         "group_id": group_id,
         "percent": round(100 * score),
+        "sent_at": first.created_at.isoformat(),
+        "earlier": _sent(first) < _sent(other),
     }
 
 
@@ -120,22 +148,36 @@ def _similar(
     if not scores and not is_latest:
         return []
     groups = _group_names(session, sub.task.practice.course_id)
+    by_id = {peer.id: peer for peer in others}
+    alike = {by_id[i]: score for i, score in scores.items() if score >= PEER_SIMILAR}
+    history: dict[int, list[Submission]] = {}
+    for s in session.scalars(
+        select(Submission).where(
+            Submission.task_id == sub.task_id,
+            Submission.user_id.in_([sub.user_id, *(p.user_id for p in alike)]),
+        )
+    ):
+        history.setdefault(s.user_id, []).append(s)
+    # (the peer's earliest work like this one, this student's earliest like the peer's)
+    firsts = {
+        peer.id: (
+            _first_like(history[peer.user_id], sub, prints),
+            _first_like(history[sub.user_id], peer, prints),
+        )
+        for peer in alike
+    }
     if is_latest:
         for peer in others:
             row = session.get(Analysis, peer.id)
             if row is None or not row.supported:
                 continue
             kept = [e for e in row.similar_to or [] if e["user_id"] != sub.user_id]
-            if scores.get(peer.id, 0.0) >= PEER_SIMILAR:
-                kept.append(_entry(sub, scores[peer.id], groups))
+            if peer in alike:
+                theirs, ours = firsts[peer.id]
+                kept.append(_entry(sub, alike[peer], groups, ours, theirs))
             row.similar_to = _ordered(kept)
-    by_id = {peer.id: peer for peer in others}
     return _ordered(
-        [
-            _entry(by_id[peer_id], score, groups)
-            for peer_id, score in scores.items()
-            if score >= PEER_SIMILAR
-        ]
+        [_entry(peer, score, groups, *firsts[peer.id]) for peer, score in alike.items()]
     )
 
 

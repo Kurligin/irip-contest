@@ -628,6 +628,34 @@ describe("работа студента на живом API", () => {
     expect(screen.queryByText("Нет совпадений")).toBeNull();
   });
 
+  it("похожие работы: видно, кто сдал первым", async () => {
+    const peer = (
+      id: number,
+      name: string,
+      sent_at: string,
+      earlier: boolean,
+    ) => ({
+      submission_id: id,
+      user_id: id,
+      name,
+      group: "",
+      percent: 90,
+      sent_at,
+      earlier,
+    });
+    const similar_to = [
+      peer(102, "Петров Иван", "2026-12-12T10:00:00Z", true),
+      peer(103, "Ершов Максим", "2026-12-11T10:00:00Z", true),
+      peer(104, "Гришин Артём", "2026-12-13T10:00:00Z", false),
+    ];
+    routes["GET /api/teacher/submissions/101"] = {
+      body: { ...submission, similar_to },
+    };
+    renderAt("/teacher/practice/1/student/1/task/2?group=5");
+    const chip = await screen.findByText("сдал первым");
+    expect(chip.parentElement!.textContent).toContain("Ершов Максим");
+  });
+
   it("похожая работа без группы (старый анализ) — по id отправки", async () => {
     routes["GET /api/teacher/submissions/101"] = {
       body: {
@@ -978,6 +1006,29 @@ describe("flagsOf", () => {
       { kind: "bad", title: "рекурсия" },
       { kind: "warn", title: "Замечания к оформлению: 3" },
     ]);
+  });
+
+  it("первого из похожих отмечает отдельно, остальным называет его", () => {
+    const peer = (name: string, sent_at: string, earlier: boolean) => ({
+      name,
+      sent_at,
+      earlier,
+    });
+    const late = peer("Петров Иван", "2026-12-12T10:00:00Z", false);
+    const early = peer("Ершов Максим", "2026-12-11T10:00:00Z", true);
+    expect(flagsOf({ ...base, similar_to: [late] })).toEqual([
+      { kind: "first", title: "Есть похожие работы, эта сдана первой" },
+    ]);
+    expect(flagsOf({ ...base, similar_to: [late, early] })).toEqual([
+      {
+        kind: "warn",
+        title: "Похожа на другие работы, первым сдал Ершов М.",
+      },
+    ]);
+    // анализ старше 13.12: кто первый, неизвестно
+    expect(flagsOf({ ...base, similar_to: [{ name: "Петров Иван" }] })).toEqual(
+      [{ kind: "warn", title: "Похожа на другие работы" }],
+    );
   });
 
   it("одно замечание показывает как есть", () => {

@@ -447,6 +447,7 @@ export function TeacherReport() {
         <span className="dot bad"></span> нарушение правил, сильное подозрение
         на ИИ, проходит только примеры · <span className="dot warn"></span>{" "}
         оформление, похожесть, слабое подозрение ·{" "}
+        <span className="dot first"></span> есть похожие, сдал первым ·{" "}
         <span className="dot late"></span> после дедлайна · ✎ изменено вручную ·
         🔒 выставлено очно
       </p>

@@ -1,4 +1,4 @@
-export type FlagKind = "bad" | "warn" | "late";
+export type FlagKind = "bad" | "warn" | "late" | "first";
 export type Flag = { kind: FlagKind; title: string };
 
 export type Student = {
@@ -116,7 +116,13 @@ export type Work = {
     sid?: number;
     uid?: number;
     groupId?: number;
+    /** когда впервые отправил похожее решение: «13 дек., 14:20» */
+    sent?: string;
+    /** раньше всех из похожих */
+    first?: boolean;
   }[];
+  /** похожие есть, но эта работа отправлена раньше их всех */
+  sentFirst?: boolean;
   /** null — подозрения нет */
   ai: { level: string | null; reasons: { text: string; ref?: Ref }[] };
 };

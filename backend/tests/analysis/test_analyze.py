@@ -278,6 +278,32 @@ def test_earlier_work_learns_about_a_later_copy(session: Session, world: World) 
     assert peer["group"] == "ИКБО-01-26"
 
 
+def test_the_first_to_send_is_told_from_the_rest(
+    session: Session, world: World
+) -> None:
+    first = submit(session, world.s1, world.task, MERGE, minutes=-60)
+    copy = submit(session, world.s2, world.task, COPY, minutes=-30)
+    # the author sends it again after the copy, and is still the first
+    again = submit(session, world.s1, world.task, MERGE + "# v2\n")
+    analyze_submission(session, copy)
+    analyze_submission(session, again)
+    [theirs] = session.get(Analysis, copy.id).similar_to
+    assert (theirs["user_id"], theirs["earlier"]) == (world.s1.id, True)
+    assert theirs["sent_at"] == first.created_at.isoformat()
+    [mine] = session.get(Analysis, again.id).similar_to
+    assert (mine["user_id"], mine["earlier"]) == (world.s2.id, False)
+
+
+def test_an_unlike_early_work_does_not_make_one_first(
+    session: Session, world: World
+) -> None:
+    submit(session, world.s1, world.task, BINSEARCH, minutes=-60)
+    submit(session, world.s2, world.task, MERGE, minutes=-30)
+    copy = submit(session, world.s1, world.task, COPY)
+    [peer] = analyze_submission(session, copy).similar_to
+    assert peer["earlier"] is True
+
+
 def test_resubmission_drops_the_old_pair(session: Session, world: World) -> None:
     theirs = submit(session, world.s3, world.task, COPY, minutes=-30)
     analyze_submission(session, submit(session, world.s1, world.task, MERGE))

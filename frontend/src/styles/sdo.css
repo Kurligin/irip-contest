@@ -218,6 +218,7 @@ details.test pre { max-height: 140px; overflow: auto; }
 .dot.bad { background: var(--danger); }
 .dot.warn { background: var(--warning); }
 .dot.late { background: var(--fg-muted); }
+.dot.first { background: var(--primary); }
 /* report, «только с флагами»: flag reasons as text under the student's row */
 .flags-row td { padding-top: 0; color: var(--fg-muted); }
 .flag-text { display: inline-block; margin-right: 18px; }

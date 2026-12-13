@@ -115,6 +115,10 @@ type SimilarApi = {
   /** нет у анализа старше 03.12: тогда работу ищем по id отправки */
   group_id?: number | null;
   percent: number;
+  /** когда студент впервые отправил похожее решение и раньше ли этой работы;
+   * нет у анализа старше 13.12 */
+  sent_at?: string;
+  earlier?: boolean;
 };
 export type GradeBody = {
   /** null — итог снова считается по задачам */
@@ -152,6 +156,21 @@ const AI_LEVEL: Record<string, string> = { strong: "сильное", weak: "сл
 const findings = (list: unknown[]) =>
   list.filter((f): f is Finding => typeof (f as Finding)?.text === "string");
 
+const sentFirst = (similar: SimilarApi[]) =>
+  similar.length > 0 && similar.every((s) => s.earlier === false);
+
+/** кто из похожих отправил решение раньше всех; undefined — эта работа первая */
+const firstOf = (similar: SimilarApi[]) =>
+  similar
+    .filter((s) => s.earlier && s.sent_at)
+    .sort((a, b) => Date.parse(a.sent_at!) - Date.parse(b.sent_at!))
+    .at(0);
+
+const initials = (name: string) => {
+  const [last, first] = name.split(" ");
+  return first ? `${last} ${first[0]}.` : last;
+};
+
 export function flagsOf(r: TaskResult): Flag[] {
   const all = findings(r.findings);
   const style = all.filter((f) => f.kind === "formatting");
@@ -171,9 +190,20 @@ export function flagsOf(r: TaskResult): Flag[] {
       kind: r.ai_level === "strong" ? "bad" : "warn",
       title: `Подозрение на использование ИИ: ${level}`,
     });
-  // shortcut: форма similar_to не определена (анализ в PR соавтора) — пока без имён и процентов
-  if (r.similar_to.length)
-    flags.push({ kind: "warn", title: "Похожа на другие работы группы" });
+  const similar = r.similar_to as SimilarApi[];
+  const origin = firstOf(similar);
+  if (sentFirst(similar))
+    flags.push({
+      kind: "first",
+      title: "Есть похожие работы, эта сдана первой",
+    });
+  else if (origin)
+    flags.push({
+      kind: "warn",
+      title: `Похожа на другие работы, первым сдал ${initials(origin.name)}`,
+    });
+  else if (similar.length)
+    flags.push({ kind: "warn", title: "Похожа на другие работы" });
   if (r.only_examples)
     flags.push({ kind: "bad", title: "Проходит только примеры" });
   if (r.late) flags.push({ kind: "late", title: "После дедлайна" });
@@ -341,6 +371,8 @@ const ru = (options: Intl.DateTimeFormatOptions, at: Date) =>
   new Intl.DateTimeFormat("ru-RU", options).format(at);
 const seconds = (ms: number) => `${(ms / 1000).toLocaleString("ru-RU")} с`;
 const megabytes = (kb: number) => `${Math.round(kb / 1024)} МБ`;
+const moment = (at: Date) =>
+  `${ru({ day: "numeric", month: "short" }, at)}, ${ru({ hour: "2-digit", minute: "2-digit" }, at)}`;
 const capitalized = (text: string) => text[0].toUpperCase() + text.slice(1);
 const lineRef = (line: unknown): Ref | undefined =>
   typeof line === "number" ? { line, label: `строка ${line}` } : undefined;
@@ -352,6 +384,7 @@ function toWork(
   testScore: number,
 ): Work {
   const at = new Date(sub.created_at);
+  const origin = firstOf(sub.similar_to);
   const found = findings(sub.findings);
   const runs = sub.tests.filter((t) => t.verdict !== null);
   // null — песочница не сообщила (Jobe не меряет время и память)
@@ -373,7 +406,7 @@ function toWork(
   return {
     studentId: sub.user.id,
     task: task.n,
-    header: `Отправка · ${ru({ day: "numeric", month: "short" }, at)}, ${ru({ hour: "2-digit", minute: "2-digit" }, at)}${sub.late ? " · после дедлайна" : ""}`,
+    header: `Отправка · ${moment(at)}${sub.late ? " · после дедлайна" : ""}`,
     language: sub.lang_name,
     code,
     score,
@@ -408,7 +441,10 @@ function toWork(
       sid: s.submission_id,
       uid: s.user_id,
       groupId: s.group_id ?? undefined,
+      sent: s.sent_at && moment(new Date(s.sent_at)),
+      first: s === origin,
     })),
+    sentFirst: sentFirst(sub.similar_to),
     ai: {
       level: AI_LEVEL[sub.ai_level ?? ""] ?? null,
       reasons: reasons.map((r) => ({
@@ -418,11 +454,6 @@ function toWork(
     },
   };
 }
-
-const initials = (name: string) => {
-  const [last, first] = name.split(" ");
-  return first ? `${last} ${first[0]}.` : last;
-};
 
 /** работа студента по задаче и соседи по порядку отчёта (с фильтром флагов — только среди них) */
 export async function getWork(

@@ -381,7 +381,12 @@ export function TeacherWork() {
               </ul>
             </div>
             <div className="card">
-              <h3>Похожесть</h3>
+              <h3>
+                Похожесть
+                {work.sentFirst && (
+                  <span className="chip info">сдал первым</span>
+                )}
+              </h3>
               {!work.similar.length && (
                 <span className="muted">Нет совпадений</span>
               )}
@@ -403,6 +408,8 @@ export function TeacherWork() {
                       <a href="#">{s.name}</a>
                     )}
                     {s.group && <span className="muted"> · {s.group}</span>}
+                    {s.sent && <span className="muted"> · {s.sent}</span>}
+                    {s.first && <span className="chip info">сдал первым</span>}
                   </span>
                   <span className="num">{s.percent}%</span>
                 </div>
