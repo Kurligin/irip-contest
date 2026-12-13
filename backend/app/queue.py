@@ -266,13 +266,13 @@ async def run_once(
         await process_batch(session, sandbox, batch, analyze)
         if batch.status != "failed":
             batch.status = "done"
-    except Exception as exc:
+    except Exception:
         # roll back first: reading batch.id in a session that needs a rollback
         # raises again and would leave the run "running" for good
         session.rollback()
         log.exception("batch %s failed", batch_id)
         batch.status = "failed"
-        batch.error = f"{type(exc).__name__}: {exc}"
+        batch.error = "прогон прервался, запустите ещё раз"
     batch.finished_at = datetime.now(UTC)
     session.commit()
     return True

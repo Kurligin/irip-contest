@@ -184,7 +184,7 @@ export function TeacherReport() {
             setRun(r);
             if (r?.status === "done") setReload((n) => n + 1);
           },
-          () => undefined,
+          () => setRun({ ...run }), // сбой — спросить снова
         ),
       5000,
     );

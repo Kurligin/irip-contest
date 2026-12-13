@@ -156,7 +156,9 @@ async def test_reference_gives_up() -> None:
         }
     )
 
-    with pytest.raises(ReferenceGenerationError, match="12"):
+    with pytest.raises(
+        ReferenceGenerationError, match="не проходит примеры: 1\\. Попробуйте"
+    ):
         await generate_reference(llm, sandbox, make_task(), attempts=3)
     assert len(sandbox.calls) == 3
 

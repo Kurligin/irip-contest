@@ -209,7 +209,8 @@ export function TaskTests({
         </button>
         <button
           className="btn secondary"
-          disabled={note.busy !== undefined}
+          // список не загрузился: «Сохранить» заменило бы все тесты одним новым
+          disabled={note.busy !== undefined || !tests}
           onClick={addCustom}
         >
           + Свой тест

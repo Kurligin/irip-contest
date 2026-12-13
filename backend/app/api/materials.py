@@ -28,7 +28,7 @@ from app.api.teacher import (
 )
 from app.config import get_settings
 from app.db import SessionLocal
-from app.judging.taskgen import Difficulty, write_draft
+from app.judging.taskgen import Difficulty, DraftError, write_draft
 from app.llm import LLMClient, LLMUnavailable
 from app.materials import (
     MAX_FILE_BYTES,
@@ -354,8 +354,12 @@ async def _run(job_id: int, body: GenerateIn, llm: LLMClient, sandbox: Sandbox) 
                             done,
                             lambda s, of=of: stage(f"{s} {of}…"),
                         )
-                    except ValueError as e:  # a DraftError or not JSON twice
+                    except DraftError as e:
                         skipped.append(f"задача {i}: {e}")
+                        continue
+                    except ValueError as e:  # not JSON twice
+                        log.warning("generation %s: %s", job_id, e)
+                        skipped.append(f"задача {i}: нейросеть ответила не по форме")
                         continue
                     session.expire(practice, ["tasks"])
                     task = draft.task

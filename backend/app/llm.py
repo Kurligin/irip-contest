@@ -70,6 +70,8 @@ class OpenAIClient:
             )
         except openai.APIError as e:
             raise LLMUnavailable(str(e)) from e
+        if not resp.choices:  # OpenRouter answers so when its provider failed
+            raise LLMUnavailable("an answer without choices")
         return resp.choices[0].message.content or ""
 
     async def complete_json(
@@ -185,7 +187,7 @@ class GigaChatClient:
                     resp = await self._chat(http, body)
                 resp.raise_for_status()
                 return resp.json()["choices"][0]["message"]["content"] or ""
-            except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+            except (httpx.HTTPError, LookupError, TypeError, ValueError) as e:
                 raise LLMUnavailable(f"GigaChat: {e}") from e
 
     async def complete_json(

@@ -587,7 +587,7 @@ def test_failed_batch_is_marked_failed_not_left_running(
     session.commit()
     assert asyncio.run(run_once(session, FakeSandbox()))
     assert batch.status == "failed"
-    assert "IntegrityError" in batch.error
+    assert batch.error == "прогон прервался, запустите ещё раз"
 
 
 def test_draft_comment_names_tasks_not_counted(session: Session) -> None:

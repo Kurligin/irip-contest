@@ -415,7 +415,7 @@ def test_read_moodle_names_what_failed(session: Session, moodle: None) -> None:
     texts, skipped = asyncio.run(read_moodle(session, course, leaves))
 
     assert texts == [("Лекция-урок", "Шаг 1\n\nРелаксация ребра\n\nШаг 2\n\nКуча")]
-    assert skipped == ["Лекция 1: СДО не отдало файл: HTTP 404"]
+    assert skipped == ["Лекция 1: СДО не отдало файл"]
 
 
 def test_download_without_token_is_a_moodle_error(
@@ -426,3 +426,25 @@ def test_download_without_token_is_a_moodle_error(
     leaves = text_leaves(build_tree(SECTIONS, "77"), {"10:/l1.pdf"})
     _, skipped = asyncio.run(read_moodle(session, course, leaves))
     assert skipped == ["Лекция 1: файл недоступен: нет адреса или токена СДО"]
+
+
+@respx.mock
+def test_moodle_down_while_reading_is_told_in_words(
+    session: Session, moodle: None
+) -> None:
+    respx.get(url__regex=r".*/l1\.pdf").mock(side_effect=httpx.ReadTimeout("slow"))
+    respx.post(f"{MOODLE}/webservice/rest/server.php").mock(
+        side_effect=httpx.ConnectError("refused")
+    )
+    leaves = text_leaves(build_tree(SECTIONS, "77"), {"10:/l1.pdf", "22"})
+    texts, skipped = asyncio.run(read_moodle(session, _course(session), leaves))
+    assert texts == []
+    assert sorted(skipped) == [
+        "Лекция 1: СДО не отдало файл",
+        "Лекция-урок: СДО не отдало страницы лекции",
+    ]
+
+
+def test_broken_file_is_told_in_words() -> None:
+    with pytest.raises(ExtractError, match="^файл повреждён или не того формата$"):
+        extract_text("a.docx", b"not a zip")

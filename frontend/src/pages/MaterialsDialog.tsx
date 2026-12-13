@@ -128,7 +128,9 @@ export function MaterialsDialog({
           ),
         );
       })
-      .catch(() => {});
+      .catch((e: unknown) => {
+        if (alive) setFileNote({ error: errorText(e) });
+      });
     return () => {
       alive = false;
     };

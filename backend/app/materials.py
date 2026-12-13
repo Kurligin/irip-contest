@@ -7,6 +7,7 @@ over crude stems, which is enough to find the lecture a teacher's hint is about.
 
 import asyncio
 import io
+import logging
 import math
 import re
 import zipfile
@@ -26,6 +27,8 @@ from sqlalchemy.orm import Session
 from app.judging.source import decode_source
 from app.models import Course, Material
 from app.moodle_ws import MoodleError, call, download
+
+log = logging.getLogger("app.materials")
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_TEXT = 300_000  # characters kept per material, about 150 pages
@@ -199,7 +202,8 @@ def extract_text(filename: str, data: bytes) -> str:
     except ExtractError:
         raise
     except Exception as e:  # pypdf, zipfile and expat raise many kinds on a bad file
-        raise ExtractError(f"файл не читается: {type(e).__name__}") from e
+        log.warning("%s: %r", filename, e)
+        raise ExtractError("файл повреждён или не того формата") from e
     text = _limit(text)
     if not text:
         raise ExtractError("в файле нет текста (скан без распознавания?)")
@@ -428,7 +432,13 @@ async def course_tree(client: httpx.AsyncClient, course: Course) -> list[dict]:
 
 async def _read_leaf(client: httpx.AsyncClient, leaf: Node) -> str:
     if "lesson" in leaf.src:
-        pages = await call(client, "mod_lesson_get_pages", lessonid=leaf.src["lesson"])
+        try:
+            pages = await call(
+                client, "mod_lesson_get_pages", lessonid=leaf.src["lesson"]
+            )
+        except MoodleError as e:
+            log.warning("lesson %s: %s", leaf.src["lesson"], e)
+            raise MoodleError("СДО не отдало страницы лекции") from e
         html = "\n".join(
             f"<h3>{page.get('title', '')}</h3>{page.get('contents', '')}"
             for page in (p.get("page") or {} for p in pages.get("pages") or [])

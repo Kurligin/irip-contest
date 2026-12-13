@@ -1,5 +1,6 @@
 """Moodle web services: course groups (`core_group_*`), course contents and files."""
 
+import logging
 from typing import Any
 
 import httpx
@@ -9,6 +10,8 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import Course, Group, Membership, User
+
+log = logging.getLogger("app.moodle_ws")
 
 
 class MoodleError(RuntimeError):
@@ -69,14 +72,16 @@ async def download(client: httpx.AsyncClient, fileurl: str, max_bytes: int) -> b
     try:
         async with client.stream("GET", url.split("?")[0], params=params) as resp:
             if resp.status_code != 200:
-                raise MoodleError(f"СДО не отдало файл: HTTP {resp.status_code}")
+                log.warning("moodle file: HTTP %s", resp.status_code)
+                raise MoodleError("СДО не отдало файл")
             data = bytearray()
             async for chunk in resp.aiter_bytes():
                 data += chunk
                 if len(data) > max_bytes:
                     raise MoodleError(f"файл больше {max_bytes // 2**20} МБ")
     except httpx.HTTPError as exc:
-        raise MoodleError(f"СДО не отдало файл: {type(exc).__name__}") from exc
+        log.warning("moodle file: %s", type(exc).__name__)
+        raise MoodleError("СДО не отдало файл") from exc
     if resp.headers.get("content-type", "").startswith("application/json"):
         # a token without downloadfiles or the right to the file: {"error": ...}
         raise MoodleError("СДО не отдало файл: нет прав на скачивание")
