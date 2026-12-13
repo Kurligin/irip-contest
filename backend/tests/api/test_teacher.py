@@ -35,6 +35,7 @@ from app.models import (
     TestRun,
     User,
 )
+from app.moodle_ws import MoodleError
 from app.sandbox.base import RunResult
 from app.sandbox.langs import VARIANTS
 from tests.test_testgen import FULL, FakeLLM, FakeSandbox, items, ok, tle
@@ -704,9 +705,11 @@ def test_publish_skips_locked(
     assert r.status_code == 200
     assert r.json() == {
         "sent": 1,
+        "unchanged": 0,
         "skipped_locked": 1,
         "skipped_overridden": 0,
         "failed": 0,
+        "unchecked": 1,  # no web service here: sent, but overrides are unknown
     }
     assert [c.args[1].id for c in sent.call_args_list] == [world.student.id]
     session.refresh(locked)
@@ -755,6 +758,95 @@ def test_publish_failure_keeps_snapshot_unchanged(
     assert r.json()["failed"] == 1 and r.json()["sent"] == 0
     session.refresh(grade)
     assert grade.published_at is None
+
+
+def journal(session: Session, *entries: tuple[User, dict[str, Any]]) -> Any:
+    """What Moodle's gradebook holds for these students."""
+    for n, (user, _) in enumerate(entries, start=70):
+        user.moodle_user_id = n
+    session.commit()
+    items = {
+        u.moodle_user_id: {"gradeisoverridden": False, "grademax": 10.0, **entry}
+        for u, entry in entries
+    }
+    return mock.patch.object(teacher, "journal_grades", return_value=items)
+
+
+def test_publish_skips_grades_overridden_in_moodle(
+    client: TestClient, world: World, session: Session
+) -> None:
+    add_grade(session, world.student, world.practice, prelim_score=3.0)
+    manual = add_grade(session, world.other, world.practice, prelim_score=4.0)
+    add_grade(session, world.absent, world.practice)  # no score: nothing to skip
+    login(client, world.teacher)
+    with (
+        journal(
+            session,
+            (world.student, {"graderaw": None, "feedback": ""}),
+            (world.other, {"graderaw": 9.0, "gradeisoverridden": True}),
+            (world.absent, {"graderaw": 9.0, "gradeisoverridden": True}),
+        ),
+        mock.patch.object(teacher, "publish_score") as sent,
+    ):
+        body = publish(client, world).json()
+    assert body == {
+        "sent": 1,
+        "unchanged": 0,
+        "skipped_locked": 0,
+        "skipped_overridden": 1,
+        "failed": 0,
+        "unchecked": 0,
+    }
+    assert [c.args[1].id for c in sent.call_args_list] == [world.student.id]
+    session.refresh(manual)
+    assert manual.published_at is None
+
+
+def test_second_publish_does_not_resend_what_the_journal_has(
+    client: TestClient, world: World, session: Session
+) -> None:
+    # 3.5 of 5 is 7 of 10 in the journal
+    same = add_grade(
+        session, world.student, world.practice, prelim_score=3.5, prelim_comment="ок"
+    )
+    add_grade(
+        session, world.other, world.practice, prelim_score=3.5, prelim_comment="ок"
+    )
+    add_grade(session, world.absent, world.practice, prelim_score=3.49)
+    login(client, world.teacher)
+    with (
+        journal(
+            session,
+            (world.student, {"graderaw": 7.0, "feedback": "ок"}),
+            (world.other, {"graderaw": 7.0, "feedback": "старый отзыв"}),
+            (world.absent, {"graderaw": 7.0, "feedback": ""}),
+        ),
+        mock.patch.object(teacher, "publish_score") as sent,
+    ):
+        body = publish(client, world).json()
+    assert (body["sent"], body["unchanged"]) == (2, 1)
+    assert [c.args[1].id for c in sent.call_args_list] == [
+        world.other.id,
+        world.absent.id,
+    ]
+    session.refresh(same)
+    assert same.published_score == 3.5  # the student still gets the fresh snapshot
+
+
+def test_publish_without_an_answer_about_overrides_still_sends(
+    client: TestClient, world: World, session: Session
+) -> None:
+    # Moodle itself keeps an overridden grade, only the count is lost
+    grade = add_grade(session, world.student, world.practice, prelim_score=3.0)
+    login(client, world.teacher)
+    with (
+        mock.patch.object(teacher, "journal_grades", side_effect=MoodleError("no")),
+        mock.patch.object(teacher, "publish_score"),
+    ):
+        body = publish(client, world).json()
+    assert (body["sent"], body["unchecked"]) == (1, 1)
+    session.refresh(grade)
+    assert grade.published_score == 3.0
 
 
 # --- regressions of the review ----------------------------------------------

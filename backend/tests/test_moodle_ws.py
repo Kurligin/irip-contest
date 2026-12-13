@@ -11,7 +11,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from app.config import get_settings
 from app.db import Base, _make_engine
 from app.models import Course, Group, Membership, User
-from app.moodle_ws import MoodleError, sync_groups
+from app.moodle_ws import MoodleError, journal_grades, sync_groups
 
 MOODLE = "http://moodle.test"
 ENDPOINT = f"{MOODLE}/webservice/rest/server.php"
@@ -195,3 +195,32 @@ def test_sync_names_surname_first(session: Session, course: Course) -> None:
     asyncio.run(sync_groups(session, course))
 
     assert session.scalar(select(User.name)) == "Новикова Мария"
+
+
+LINEITEM = f"{MOODLE}/mod/lti/services.php/7/lineitems/9/lineitem?type_id=1"
+
+
+@respx.mock
+def test_journal_grades_of_one_item(session: Session, course: Course) -> None:
+    def person(uid: int, overridden: bool | None) -> dict[str, Any]:
+        other = {"id": 3, "graderaw": 1.0, "gradeisoverridden": True}
+        ours = {"id": 9, "graderaw": 7.0, "gradeisoverridden": overridden}
+        return {"userid": uid, "gradeitems": [other, ours]}
+
+    reply = {"usergrades": [person(70, True), person(71, False), person(72, None)]}
+    route = respx.post(ENDPOINT).respond(json=reply)
+    group = Group(course=course, moodle_group_id=4, name="G")
+    session.add(group)
+    session.commit()
+    got = asyncio.run(journal_grades(course, group, LINEITEM))
+    # 72: Moodle did not say whether it is overridden, so it is not an answer
+    assert {u: i["gradeisoverridden"] for u, i in got.items()} == {70: True, 71: False}
+    form = dict(httpx.QueryParams(route.calls.last.request.content.decode()))
+    assert form["wsfunction"] == "gradereport_user_get_grade_items"
+    assert (form["courseid"], form["groupid"]) == ("7", "4")
+
+
+def test_journal_grades_needs_a_moodle_lineitem(course: Course) -> None:
+    group = Group(course=course, moodle_group_id=4, name="G")
+    with pytest.raises(MoodleError):
+        asyncio.run(journal_grades(course, group, "https://lms.test/item"))

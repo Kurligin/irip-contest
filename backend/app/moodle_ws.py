@@ -1,5 +1,7 @@
-"""Moodle web services: course groups (`core_group_*`), course contents and files."""
+"""Moodle web services: course groups (`core_group_*`), course contents and files,
+the gradebook as it is now."""
 
+import re
 from typing import Any
 
 import httpx
@@ -81,6 +83,32 @@ async def download(client: httpx.AsyncClient, fileurl: str, max_bytes: int) -> b
         # a token without downloadfiles or the right to the file: {"error": ...}
         raise MoodleError("СДО не отдало файл: нет прав на скачивание")
     return bytes(data)
+
+
+async def journal_grades(
+    course: Course, group: Group, lineitem_url: str
+) -> dict[int, dict[str, Any]]:
+    """The group's entries of one gradebook item, by Moodle user id.
+
+    Only this service tells a grade typed by hand in Moodle (`gradeisoverridden`):
+    AGS results hold just the number. A user without an answer is left out.
+    """
+    item = re.search(r"/lineitems/(\d+)/lineitem", lineitem_url)
+    if item is None:
+        raise MoodleError("the line item is not a Moodle gradebook item")
+    async with httpx.AsyncClient(timeout=30) as client:
+        report = await call(
+            client,
+            "gradereport_user_get_grade_items",
+            courseid=course.lti_context_id,
+            groupid=group.moodle_group_id,
+        )
+    return {
+        int(person["userid"]): entry
+        for person in report["usergrades"]
+        for entry in person["gradeitems"]
+        if entry["id"] == int(item[1]) and entry.get("gradeisoverridden") is not None
+    }
 
 
 async def sync_groups(session: Session, course: Course) -> int:

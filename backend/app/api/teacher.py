@@ -2,7 +2,9 @@
 grades and publication to the Moodle gradebook. Teachers of the practice's
 course only, everyone else gets 403."""
 
+import asyncio
 import logging
+import math
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -67,7 +69,7 @@ from app.models import (
     TestRun,
     User,
 )
-from app.moodle_ws import MoodleError, sync_groups
+from app.moodle_ws import MoodleError, journal_grades, sync_groups
 from app.queue import plan_nightly, schedule_batch
 from app.sandbox import get_sandbox
 from app.sandbox.base import Limits, Sandbox, SandboxUnavailable
@@ -1289,15 +1291,32 @@ def put_grade(
 
 class PublishOut(BaseModel):
     sent: int = 0
+    unchanged: int = 0  # the journal already holds this score and comment
     skipped_locked: int = 0
-    skipped_overridden: int = 0
+    skipped_overridden: int = 0  # typed by hand in the Moodle gradebook
     failed: int = 0  # Moodle refused or the student never launched via LTI
+    unchecked: int = 0  # of the sent: Moodle did not say if typed by hand
+
+
+def _in_journal(
+    entry: dict[str, Any], score: float, max_score: float, comment: str
+) -> bool:
+    """Sending the same again would add a row to the Moodle grade history."""
+    raw, top = entry.get("graderaw"), entry.get("grademax")
+    return (
+        raw is not None
+        and top is not None
+        and max_score > 0
+        # Moodle rescales to the item's maximum and keeps 5 decimals
+        and math.isclose(raw, score * top / max_score, rel_tol=0, abs_tol=1e-5)
+        and entry.get("feedback") == comment
+    )
 
 
 @router.post("/practices/{practice_id}/groups/{group_id}/publish")
 def publish(practice: PracticeDep, group: GroupDep, session: SessionDep) -> PublishOut:
     """Send final ?? prelim of every graded student whose primary group this
-    is; "in person" is never sent."""
+    is; "in person" and typed by hand in the Moodle gradebook are never sent."""
     if not practice.lineitem_url:
         raise HTTPException(
             409, "Практика не связана с журналом: откройте её из Moodle заново"
@@ -1317,6 +1336,15 @@ def publish(practice: PracticeDep, group: GroupDep, session: SessionDep) -> Publ
         raise HTTPException(
             503, "СДО не выдало доступ к журналу оценок, сообщите администратору"
         ) from e
+    try:
+        journal = asyncio.run(
+            journal_grades(practice.course, group, practice.lineitem_url)
+        )
+    except MoodleError as e:
+        # still safe to send: Moodle keeps the grade and comment typed by hand
+        # (moodle/README.md), only their count is lost
+        log.warning("gradebook overrides: %s", e)
+        journal = {}
     out = PublishOut()
     for grade in grades:
         if grade.locked_in_person:
@@ -1330,17 +1358,24 @@ def publish(practice: PracticeDep, group: GroupDep, session: SessionDep) -> Publ
         comment = grade.final_comment
         if comment is None:
             comment = grade.prelim_comment
-        # skipped_overridden: a manual override check (GET {lineitem}/results)
-        # goes here once docs/lti-findings.md answers whether Moodle overwrites it
-        try:
-            publish_score(
-                practice, grade.user, score, max_score, comment or "", token=token
-            )
-        except (ValueError, httpx.HTTPError) as e:
-            log.warning("publish grade %s: %s", grade.id, e)
-            out.failed += 1
+        comment = comment or ""
+        entry = journal.get(grade.user.moodle_user_id or 0)
+        if entry and entry["gradeisoverridden"]:
+            out.skipped_overridden += 1
             continue
+        if entry and _in_journal(entry, score, max_score, comment):
+            out.unchanged += 1
+        else:
+            try:
+                publish_score(
+                    practice, grade.user, score, max_score, comment, token=token
+                )
+            except (ValueError, httpx.HTTPError) as e:
+                log.warning("publish grade %s: %s", grade.id, e)
+                out.failed += 1
+                continue
+            out.sent += 1
+            out.unchecked += entry is None
         snapshot_for_publish(session, grade)
         session.commit()  # one by one: a later failure keeps what was sent
-        out.sent += 1
     return out

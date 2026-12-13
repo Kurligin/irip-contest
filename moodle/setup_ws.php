@@ -16,6 +16,8 @@ $services = [
             // course materials for task generation: the tree, files, lessons
             'core_course_get_contents',
             'mod_lesson_get_pages',
+            // the gradebook before publishing: which grades were typed by hand
+            'gradereport_user_get_grade_items',
         ],
         'downloadfiles' => 1,
     ],
