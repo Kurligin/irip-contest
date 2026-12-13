@@ -31,7 +31,7 @@ set_config('fullnamedisplay', 'lastname firstname');
 set_config('timezone', 'Europe/Moscow');
 set_config('forcetimezone', 'Europe/Moscow');
 
-// SITE_NAME on a public server: the university's name and crest stay on the home stand only
+// SITE_NAME on a public server: without the university's name; leave the crest out too
 $name = getenv('SITE_NAME') ?: 'Дистанционное обучение РТУ МИРЭА';
 $site = get_site();
 $site->fullname = $name;

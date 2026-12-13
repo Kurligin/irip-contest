@@ -1,6 +1,6 @@
 #!/bin/sh
 # Every result of the service on the ASD-3 demo course: practice «Обходы графа (BFS/DFS)».
-# After moodle/asd_seed.sh, from the stand's root (/opt/irip on the VM); safe to run again.
+# After moodle/asd_seed.sh, from the root of the repository; safe to run again.
 #   sh moodle/asd_full.sh
 # Stops the sandbox for a few seconds: one work shows «примеры не удалось проверить».
 set -eu

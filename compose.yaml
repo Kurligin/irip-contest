@@ -73,8 +73,7 @@ services:
     restart: unless-stopped
 
   # Moodle 5.3 needs PostgreSQL 17 or later. A major version does not read the data files of
-  # another, so 17 has a volume of its own, filled from a pg_dump of the 16 one (moodle/README.md,
-  # «Обновление Moodle»); the old volume moodle-db stays as it was, for a rollback.
+  # another, hence the version in the name of the volume.
   moodle-db:
     image: postgres:17-alpine
     environment:
@@ -104,9 +103,12 @@ services:
       MOODLE_LANGUAGE: en
       # true behind a proxy that terminates TLS (Caddy on the public server)
       SSLPROXY: ${MOODLE_SSLPROXY:-false}
+      # true when MOODLE_PORT is not 8080: Moodle sees the container's port and, without it,
+      # redirects to its own address forever
+      REVERSEPROXY: ${MOODLE_REVERSEPROXY:-false}
     # PUBLISH_ADDR=127.0.0.1 on a public server: only the proxy on the host reaches the ports
     ports:
-      - "${PUBLISH_ADDR:-0.0.0.0}:8080:8080"
+      - "${PUBLISH_ADDR:-0.0.0.0}:${MOODLE_PORT:-8080}:8080"
     volumes:
       - moodledata:/var/www/moodledata
     depends_on: [moodle-db]
@@ -158,7 +160,7 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     ports:
-      - "${PUBLISH_ADDR:-0.0.0.0}:8000:8000"
+      - "${PUBLISH_ADDR:-0.0.0.0}:${APP_PORT:-8000}:8000"
     volumes:
       - app-keys:/data
       - jobe-key:/run/jobe-key:ro

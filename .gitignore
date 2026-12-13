@@ -10,6 +10,9 @@ dist/
 .pytest_cache/
 .ruff_cache/
 ws.out
+# logins and passwords of the demo accounts (start.sh)
+demo-accounts.txt
+.DS_Store
 moodle/asd_moodle.json
 # Jobe API key of a local bench container (bench/README.md)
 .jobe-key/
