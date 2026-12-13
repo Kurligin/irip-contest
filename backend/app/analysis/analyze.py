@@ -1,12 +1,15 @@
 """Analysis of one checked work for the teacher's report: broken rules, similar works of
-other students of the practice and the suspicion of a neural network.
+other students of the practice, the suspicion of a neural network and whether the work
+is written in the student's usual hand.
 
 The worker calls it after judging (`analyze` of `process_batch`); the result is advisory
 and goes to the `analyses` row of the submission, overwritten on every run. Only Python
 and C++ are analysed; other languages get `supported = False` and nothing else.
 """
 
+import logging
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import asdict
 from datetime import datetime
 from typing import Any
@@ -14,13 +17,24 @@ from typing import Any
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
+from app.analysis import style
 from app.analysis.ai import detect_ai
 from app.analysis.rules import check_rules
 from app.analysis.similarity import common_prints, fingerprint, similarity
 from app.analysis.thresholds import PEER_SIMILAR
 from app.judging.grade import primary_group_id, primary_groups
-from app.models import AiSolution, Analysis, Group, GroupSettings, Submission
+from app.models import (
+    AiSolution,
+    Analysis,
+    Group,
+    GroupSettings,
+    Practice,
+    Submission,
+    Task,
+)
 from app.sandbox.langs import base_lang
+
+log = logging.getLogger(__name__)
 
 # the languages the analysis is made for; a work goes by its base language, C++ 17
 # and C++ 20 alike
@@ -209,8 +223,102 @@ def _base(sub: Submission, works: list[Submission], prints: Prints) -> frozenset
     return base
 
 
+# (practice, language) -> (what the norm was counted from, the norm)
+Norms = dict[tuple[int, str], tuple[tuple[int, int | None], style.Norm | None]]
+
+
+def _histories(
+    session: Session, lang: str, works: Iterable[Any]
+) -> dict[int, list[style.Features]]:
+    """user id -> habits of his works, the latest of every task. `works` are rows
+    (submission, user, task, language, features), the latest first. A work too short to
+    show a hand is passed over for an earlier one: stubs sent in advance neither enter
+    the profile nor push the real works out of it."""
+    found: dict[tuple[int, int], style.Features] = {}
+    for sub_id, user_id, task_id, sub_lang, work in works:
+        if base_lang(sub_lang) != lang or (user_id, task_id) in found:
+            continue
+        if work is None:  # analysed before the features were kept, or never analysed
+            work = style.features(lang, session.get_one(Submission, sub_id).source)
+            row = session.get(Analysis, sub_id)
+            if row is not None:
+                row.style_features = work
+        if style.long_enough(work):
+            found[user_id, task_id] = work
+    histories: dict[int, list[style.Features]] = {}
+    for (user_id, _), work in found.items():
+        histories.setdefault(user_id, []).append(work)
+    return histories
+
+
+_WORK = (
+    Submission.id,
+    Submission.user_id,
+    Submission.task_id,
+    Submission.lang,
+    Analysis.style_features,
+)
+_LATEST_FIRST = (Submission.created_at.desc(), Submission.id.desc())
+
+
+def _norm(
+    session: Session, practice: Practice, lang: str, norms: Norms
+) -> style.Norm | None:
+    """Over the analysed works of everyone on the course in its other practices: the
+    answers handed in to this one must not set the threshold they are measured by.
+    Counted again only when another practice gets new analyses."""
+    others = (
+        Practice.course_id == practice.course_id,
+        Practice.id != practice.id,
+    )
+    stamp = session.execute(
+        select(func.count(), func.max(Submission.id))
+        .select_from(Analysis)
+        .join(Submission)
+        .join(Task)
+        .join(Practice)
+        .where(*others)
+    ).one()
+    seen = norms.get((practice.id, lang))
+    if seen is None or seen[0] != tuple(stamp):
+        rows = session.execute(
+            select(*_WORK)
+            .join(Analysis)
+            .join(Task, Task.id == Submission.task_id)
+            .join(Practice)
+            .where(*others)
+            .order_by(*_LATEST_FIRST)
+        )
+        histories = _histories(session, lang, rows)
+        seen = tuple(stamp), style.norm(histories.values())
+        norms[practice.id, lang] = seen
+    return seen[1]
+
+
+def _style(
+    session: Session, sub: Submission, work: style.Features, norms: Norms
+) -> dict[str, Any] | None:
+    """This work against the student's earlier ones on other tasks, of any course."""
+    lang = base_lang(sub.lang)
+    rows = session.execute(
+        select(*_WORK)
+        .outerjoin(Analysis)
+        .where(
+            Submission.user_id == sub.user_id,
+            Submission.task_id != sub.task_id,
+            Submission.created_at < sub.created_at,
+        )
+        .order_by(*_LATEST_FIRST)
+    )
+    past = _histories(session, lang, rows).get(sub.user_id, [])
+    return style.compare(work, past, _norm(session, sub.task.practice, lang, norms))
+
+
 def analyze_submission(
-    session: Session, sub: Submission, prints: Prints | None = None
+    session: Session,
+    sub: Submission,
+    prints: Prints | None = None,
+    norms: Norms | None = None,
 ) -> Analysis:
     prints = Prints() if prints is None else prints
     analysis = session.get(Analysis, sub.id) or Analysis(submission_id=sub.id)
@@ -222,6 +330,7 @@ def analyze_submission(
         analysis.similar_to = []
         analysis.ai_level = "none"
         analysis.reasons = []
+        analysis.style = None
         session.flush()
         return analysis
     task = sub.task
@@ -247,15 +356,26 @@ def analyze_submission(
     analysis.similar_to = _similar(session, sub, others, prints, is_latest)
     analysis.ai_level = ai.level
     analysis.reasons = [reason.as_json() for reason in ai.reasons]
+    analysis.style = None
     session.flush()
+    try:
+        # its own savepoint: a failure here costs only the note on style
+        with session.begin_nested():
+            work = style.features(lang, sub.source)
+            analysis.style_features = work
+            analysis.style = _style(session, sub, work, {} if norms is None else norms)
+    except Exception:
+        log.exception("style of submission %s failed", sub.id)
     return analysis
 
 
 class Analyzer:
-    """The worker's `analyze` hook; keeps fingerprints between the works it sees."""
+    """The worker's `analyze` hook; keeps fingerprints and the norms of style between
+    the works it sees."""
 
     def __init__(self, max_prints: int = MAX_PRINTS) -> None:
         self.prints = Prints(max_prints)
+        self.norms: Norms = {}
 
     async def __call__(self, session: Session, sub: Submission) -> None:
-        analyze_submission(session, sub, self.prints)
+        analyze_submission(session, sub, self.prints, self.norms)

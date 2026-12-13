@@ -212,7 +212,8 @@ def test_lang_check_rewritten_on_postgres() -> None:
 
 def test_test_case_columns_added_to_an_old_table() -> None:
     """A stand made before reference_output/ref_checked gets them on start,
-    old rows count as checked; a second start changes nothing."""
+    old rows count as checked; a second start changes nothing. The same for the
+    student's style in analyses: an old row has none."""
     from sqlalchemy import create_engine, inspect, text
 
     from app.models import sync_new_columns
@@ -235,6 +236,8 @@ def test_test_case_columns_added_to_an_old_table() -> None:
                 " verdict VARCHAR, time_ms INTEGER, memory_kb INTEGER)"
             )
         )
+        conn.execute(text("CREATE TABLE analyses (submission_id INTEGER)"))
+        conn.execute(text("INSERT INTO analyses VALUES (1)"))
         sync_new_columns(conn)
         sync_new_columns(conn)
         columns = {c["name"] for c in inspect(conn).get_columns("test_cases")}
@@ -242,8 +245,10 @@ def test_test_case_columns_added_to_an_old_table() -> None:
         row = conn.execute(
             text("SELECT reference_output, ref_checked FROM test_cases")
         ).one()
+        old = conn.execute(select(Analysis.style, Analysis.style_features)).one()
     assert {"reference_output", "ref_checked"} <= columns
     assert row.reference_output is None and row.ref_checked == 1
+    assert tuple(old) == (None, None)
     # the student's output on a failed test, for the teacher's work page
     assert "output" in run_columns
 
@@ -372,11 +377,13 @@ def test_schema_sync_brings_an_old_database_up() -> None:
         conn.execute(text("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT)"))
         conn.execute(text("CREATE TABLE test_cases (id INTEGER PRIMARY KEY)"))
         conn.execute(text("CREATE TABLE test_runs (submission_id INTEGER)"))
+        conn.execute(text("CREATE TABLE analyses (submission_id INTEGER)"))
         with mock.patch.object(
             models, "lock_timeout", wraps=models.lock_timeout
         ) as timeout:
             models.sync_schema(conn)
             models.sync_schema(conn)  # idempotent
+            conn.execute(text("SELECT style, style_features FROM analyses"))
         db = inspect(conn)
         assert "example_checks" in db.get_table_names()
         assert {"draft", "draft_note"} <= {c["name"] for c in db.get_columns("tasks")}

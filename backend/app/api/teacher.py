@@ -947,6 +947,20 @@ class UserRef(BaseModel):
     name: str
 
 
+class StyleReason(BaseModel):
+    title: str  # «Имена»
+    usual: str  # «короткие (i, n)»
+    now: str  # «длинные (result, total)»
+
+
+class Style(BaseModel):
+    """The work against the student's own past ones: a note, not counted as a flag."""
+
+    state: Literal["few", "usual", "changed"]  # few: too few past works to tell
+    works: int  # past works it was compared with
+    reasons: list[StyleReason]  # only for `changed`, the most noticeable first
+
+
 class TaskResult(BaseModel):
     task_id: int
     submission_id: int | None
@@ -963,6 +977,7 @@ class TaskResult(BaseModel):
     reasons: list[Any]  # AI signs, each {text, ref?}: a list, not a joined string
     supported: bool | None  # False: the language is not analysed; None: no analysis
     submitted_at: datetime | None  # the counted submission
+    style: Style | None  # None: nothing to compare (language, length, no analysis)
 
 
 class ReportRow(BaseModel):
@@ -1023,6 +1038,7 @@ def _task_result(
         reasons=list(analysis.reasons) if analysis else [],
         supported=analysis.supported if analysis else None,
         submitted_at=sub.created_at if sub else None,
+        style=analysis.style if analysis else None,
     )
 
 
@@ -1161,6 +1177,7 @@ class SubmissionOut(BaseModel):
     reasons: list[Any]
     similar_to: list[Any]
     supported: bool | None  # False: the language is not analysed; None: no analysis
+    style: Style | None
 
 
 @router.get("/submissions/{submission_id}/runs/{test_id}")
@@ -1216,6 +1233,7 @@ def get_submission(
         reasons=list(analysis.reasons) if analysis else [],
         similar_to=list(analysis.similar_to) if analysis else [],
         supported=analysis.supported if analysis else None,
+        style=analysis.style if analysis else None,
     )
 
 

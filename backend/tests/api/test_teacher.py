@@ -605,6 +605,7 @@ def test_report_filter_flagged(
         "reasons": [],
         "supported": True,
         "submitted_at": None,
+        "style": None,
     }
     absent = full["rows"][2]["tasks"][0]
     assert absent["submission_id"] is None and absent["total"] == 0
@@ -655,6 +656,27 @@ def test_report_gives_reasons_as_a_list_and_support(
     assert tasks["Яковлев"]["supported"] is None  # nothing sent, nothing analysed
     detail = client.get(f"/api/teacher/submissions/{world.other_sub.id}").json()
     assert detail["supported"] is False
+
+
+def test_style_is_given_but_is_not_a_flag(
+    client: TestClient, world: World, session: Session
+) -> None:
+    style = {
+        "state": "changed",
+        "works": 4,
+        "reasons": [{"title": "Имена", "usual": "короткие", "now": "длинные"}],
+    }
+    session.add(Analysis(submission_id=world.sub.id, style=style))
+    session.commit()
+    login(client, world.teacher)
+    url = f"/api/teacher/practices/{world.practice.id}/groups/{world.group.id}/report"
+    report = client.get(url).json()
+    tasks = {r["user"]["name"]: r["tasks"][0] for r in report["rows"]}
+    assert tasks["Орлова"]["style"] == style
+    assert tasks["Петров"]["style"] is None
+    assert report["summary"] == {"works": 2, "flagged": 0}
+    detail = client.get(f"/api/teacher/submissions/{world.sub.id}").json()
+    assert detail["style"] == style
 
 
 def test_submission_detail(client: TestClient, world: World) -> None:
