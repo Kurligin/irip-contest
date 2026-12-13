@@ -533,7 +533,7 @@ def test_open_forgets_the_session_and_goes_to_the_activity(
 
     assert response.status_code == 302
     # 11 is resource_link.id of the launch
-    assert response.headers["location"] == f"{MOODLE}/mod/lti/view.php?l=11"
+    assert response.headers["location"] == f"{MOODLE}/mod/lti/view.php?l=11&forceview=1"
     assert client.get("/api/me").status_code == 401
 
 

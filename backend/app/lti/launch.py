@@ -241,7 +241,9 @@ def open_in_moodle(
     if practice is None:
         return RedirectResponse(f"{moodle}/my/", 302)
     # resource_link.id of a Moodle launch is the activity's instance, `l` of view.php
-    query = urlencode({"l": practice.lti_resource_link_id})
+    # forceview: on a phone Moodle would launch outside the frame, and the page would be
+    # sent here again and again (lti_get_launch_container in mod/lti/locallib.php)
+    query = urlencode({"l": practice.lti_resource_link_id, "forceview": 1})
     return RedirectResponse(f"{moodle}/mod/lti/view.php?{query}", 302)
 
 

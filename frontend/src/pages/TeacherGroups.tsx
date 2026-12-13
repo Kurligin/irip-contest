@@ -92,7 +92,7 @@ export function TeacherGroups() {
         id,
         rows.map(({ name: _, students: _s, submitted: _x, ...g }) => g),
       );
-      setEdits({});
+      // the edits stay: if the reload fails, the old rows would be saved next time
     });
 
   return (
