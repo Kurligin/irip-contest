@@ -192,6 +192,21 @@ def _failure(result: RunResult, expected: str) -> str | None:
     return None
 
 
+def _failures(task: Task, results: list[RunResult]) -> dict[int, str]:
+    """Number of each statement example the program fails -> what went wrong."""
+    return {
+        i: f
+        for i, (ex, r) in enumerate(zip(task.examples, results, strict=True), 1)
+        if (f := _failure(r, ex["output"]))
+    }
+
+
+def _for_model(failures: dict[int, str]) -> str:
+    """With the output and the traceback: the model fixes its code by them; a
+    person is told only the numbers."""
+    return "; ".join(f"пример {i}: {f}" for i, f in failures.items())
+
+
 async def generate_reference(
     llm: LLMClient,
     sandbox: Sandbox,
@@ -203,26 +218,26 @@ async def generate_reference(
     prompt = _task_prompt(task, lang)
     stdins = [ex["input"] for ex in task.examples]
     run_as = pick(lang, task.languages) or lang  # as fill_expected will run it
-    error = ""
+    error, failures = "", {}
     for _ in range(attempts):
         source = await llm.complete_code(CODE_SYSTEM, prompt, lang)
         results = await sandbox.run_many(run_as, source, stdins, _limits(task))
         if any(r.status == "internal" for r in results):
             # not the model's fault: asking it again only costs tokens
             raise SandboxUnavailable("песочница недоступна, повторите позже")
-        failures = [
-            f"пример {i}: {f}"
-            for i, (ex, r) in enumerate(zip(task.examples, results, strict=True), 1)
-            if (f := _failure(r, ex["output"]))
-        ]
+        failures = _failures(task, results)
         if not failures:
             return source
-        error = "; ".join(failures)
+        error = _for_model(failures)
         prompt = (
             f"{_task_prompt(task, lang)}\n\nПрошлое решение:\n{source}\n"
             f"Оно не прошло примеры: {error}"
         )
-    raise ReferenceGenerationError(f"эталон не прошёл примеры: {error}")
+    log.info("reference given up: %s", error)
+    raise ReferenceGenerationError(
+        f"Решение нейросети не проходит примеры: {', '.join(map(str, failures))}."
+        " Попробуйте ещё раз"
+    )
 
 
 async def _run_reference(
@@ -231,7 +246,7 @@ async def _run_reference(
     """The saved reference on these inputs, one batch; SandboxUnavailable when the
     sandbox fails on any of them."""
     if not task.reference_source or not task.reference_lang:
-        raise ReferenceGenerationError("у задачи нет эталона")
+        raise ReferenceGenerationError("У задачи нет эталона")
     # the reference may be slower than the solutions the limit is set for
     # (Python against a C++ limit): give it 3x, within the sandbox maximum
     limits = Limits(min(task.time_limit_ms * 3, sandbox.max_time_ms), task.memory_mb)

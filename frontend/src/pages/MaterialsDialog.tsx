@@ -17,7 +17,7 @@ import {
   type MaterialNode,
   type OwnMaterial,
 } from "../api/materials";
-import { errorText } from "../api/tasks";
+import { errorText } from "../api/http";
 import { useShownInParent } from "../Layout";
 
 // свои файлы — ветка того же дерева; id с префиксом, чтобы не спутать с узлами Moodle
@@ -128,7 +128,9 @@ export function MaterialsDialog({
           ),
         );
       })
-      .catch(() => {});
+      .catch((e: unknown) => {
+        if (alive) setFileNote({ error: errorText(e) });
+      });
     return () => {
       alive = false;
     };

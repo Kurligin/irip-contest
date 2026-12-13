@@ -507,3 +507,77 @@ def test_session_cookie_secure_follows_settings(
     assert Settings().cookie_secure is True
     (middleware,) = [m for m in app.user_middleware if m.cls is SessionMiddleware]
     assert middleware.kwargs["https_only"] is get_settings().cookie_secure
+
+
+# 7. a page opened outside Moodle goes back to Moodle
+
+MOODLE = "https://sdo.test"
+
+
+def _open(client: TestClient, practice: object, query: str = "") -> httpx.Response:
+    return client.get(f"/lti/open/{practice}{query}", follow_redirects=False)
+
+
+def test_open_forgets_the_session_and_goes_to_the_activity(
+    client: TestClient,
+    session: Session,
+    platform_key: rsa.RSAPrivateKey,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(get_settings(), "moodle_url", MOODLE + "/")
+    launch_with(client, platform_key, **{CLAIM + "roles": [INSTRUCTOR]})
+    practice = session.scalars(select(Practice)).one()
+    assert client.get("/api/me").json()["role"] == "teacher"
+
+    response = _open(client, practice.id, "?l=99&next=https://evil.test")
+
+    assert response.status_code == 302
+    # 11 is resource_link.id of the launch
+    assert response.headers["location"] == f"{MOODLE}/mod/lti/view.php?l=11"
+    assert client.get("/api/me").status_code == 401
+
+
+@pytest.mark.parametrize("practice", ["999", "abc", "9" * 30, "-1"])
+def test_open_unknown_practice_goes_to_my_courses(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, practice: str
+) -> None:
+    monkeypatch.setattr(get_settings(), "moodle_url", MOODLE)
+    response = _open(client, practice)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{MOODLE}/my/"
+
+
+def test_open_without_moodle_url_is_a_text_not_a_loop(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "moodle_url", "")
+    response = _open(client, 1)
+    assert response.status_code == 503 and "location" not in response.headers
+    assert "Откройте практику из курса в СДО" in response.text
+
+
+def test_session_lives_12_hours(
+    client: TestClient, platform_key: rsa.RSAPrivateKey
+) -> None:
+    response, _, _ = launch_with(client, platform_key)
+    cookies = response.headers.get_list("set-cookie")
+    assert any(c.startswith("session=") and "Max-Age=43200" in c for c in cookies)
+
+
+def test_failed_launch_is_a_text_for_a_person(
+    client: TestClient, platform: respx.MockRouter, platform_key: rsa.RSAPrivateKey
+) -> None:
+    html = {"Accept": "text/html"}
+    stale = client.post("/lti/launch", data={"state": "x"}, headers=html)
+    assert stale.status_code == 401
+    assert "Практика не открылась, обновите страницу" in stale.text
+    state, nonce = start_login(client)
+    platform.routes[0].side_effect = httpx.ConnectError("down")
+    down = client.post(
+        "/lti/launch",
+        data={"id_token": _token(platform_key, nonce), "state": state},
+        headers=html,
+    )
+    assert down.status_code == 502
+    assert "СДО не отвечает, обновите страницу" in down.text
+    assert "JWKS" not in down.text

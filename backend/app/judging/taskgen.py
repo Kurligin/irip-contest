@@ -13,7 +13,8 @@ from app.judging.compare import outputs_match
 from app.judging.testgen import (
     CODE_SYSTEM,
     LANG_NAMES,
-    _failure,
+    _failures,
+    _for_model,
     _limits,
     _task_prompt,
     fill_expected,
@@ -118,22 +119,17 @@ def reference_lang(languages: list[str]) -> str:
     return "python"
 
 
-async def _passes_examples(
+async def _failed_examples(
     sandbox: Sandbox, task: Task, lang: str, source: str
-) -> str | None:
-    """None when the source passes every example, else what went wrong."""
+) -> dict[int, str]:
+    """Empty when the source passes every example, else what went wrong in which."""
     run_as = pick(lang, task.languages) or lang
     results = await sandbox.run_many(
         run_as, source, [ex["input"] for ex in task.examples], _limits(task)
     )
     if any(r.status == "internal" for r in results):
         raise SandboxUnavailable("песочница недоступна, повторите позже")
-    failures = [
-        f"пример {i}: {f}"
-        for i, (ex, r) in enumerate(zip(task.examples, results, strict=True), 1)
-        if (f := _failure(r, ex["output"]))
-    ]
-    return "; ".join(failures) or None
+    return _failures(task, results)
 
 
 async def write_draft(
@@ -169,21 +165,22 @@ async def write_draft(
     draft = Draft(task)
 
     say("Проверяю эталон")
-    error = (
-        await _passes_examples(sandbox, task, lang, source)
+    failed = (
+        await _failed_examples(sandbox, task, lang, source)
         if isinstance(source, str) and source.strip()
-        else "эталона нет"
+        else {1: "эталона нет"}
     )
-    if error:  # one fix with the error text
+    if failed:  # one fix with the error text
         source = await llm.complete_code(
             CODE_SYSTEM,
             f"{_task_prompt(task, lang)}\n\nПрошлое решение:\n{source}\n"
-            f"Оно не прошло примеры: {error}",
+            f"Оно не прошло примеры: {_for_model(failed)}",
             lang,
         )
-        error = await _passes_examples(sandbox, task, lang, source)
-    if error:
-        draft.notes.append(f"эталон не прошёл примеры: {error[:300]}")
+        failed = await _failed_examples(sandbox, task, lang, source)
+    if failed:
+        numbers = ", ".join(map(str, failed))
+        draft.notes.append(f"эталон не прошёл примеры: {numbers}")
         return draft
     task.reference_lang, task.reference_source = lang, source
 

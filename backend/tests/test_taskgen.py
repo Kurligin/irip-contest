@@ -109,7 +109,7 @@ def test_reference_failing_twice_leaves_a_note_and_no_tests() -> None:
 
     assert result.task.draft and result.task.reference_source is None
     assert result.tests == [] and result.second is None
-    assert result.notes[0].startswith("эталон не прошёл примеры: пример 1")
+    assert result.notes == ["эталон не прошёл примеры: 1"]
     assert stages == ["Проверяю эталон"]
 
 

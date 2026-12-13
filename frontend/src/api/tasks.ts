@@ -1,5 +1,5 @@
 // Задача, тесты, эталон и группы преподавателя: формы — из backend/app/api/teacher.py.
-import { api, ApiError } from "./http";
+import { api } from "./http";
 
 export type Rules = {
   forbidden: string[];
@@ -150,14 +150,6 @@ export const getRuns = (id: string) =>
 export const runNow = (id: string, groupId: number) =>
   api.post<Run>(`${T}/practices/${id}/groups/${groupId}/run`);
 
-export const SDO = "Откройте практику из курса в СДО";
-
-/** текст ошибки рядом с действием */
-export function errorText(e: unknown): string {
-  if (!(e instanceof ApiError)) return "Сервер недоступен, повторите позже";
-  return e.status === 401 || e.status === 403 ? SDO : e.message;
-}
-
 /** заголовок для TeacherLayout; раздела курса API не отдаёт */
 export const layoutPractice = (p: ApiPractice) => ({
   title: p.title,
@@ -170,7 +162,3 @@ export const LANG_LABEL: Record<string, string> = {
   cpp: "C++ 17",
   go: "Go",
 };
-
-/** для useLoad: ошибка загрузки — текстом, а не необработанным отказом */
-export const orError = <T>(p: Promise<T>): Promise<T | { error: string }> =>
-  p.catch((e: unknown) => ({ error: errorText(e) }));

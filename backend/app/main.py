@@ -3,9 +3,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import models  # registers tables on Base.metadata
@@ -16,6 +18,9 @@ from app.lti import keys, launch
 
 # httpx logs every request URL at INFO, and a Moodle file URL carries the token
 logging.getLogger("httpx").setLevel(logging.WARNING)
+log = logging.getLogger("app.main")
+
+SESSION_SECONDS = 12 * 3600  # a study day; Moodle starts a new one on every launch
 
 
 @asynccontextmanager
@@ -34,6 +39,7 @@ app = FastAPI(title="irip-contest", lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware,
     secret_key=get_settings().secret_key,
+    max_age=SESSION_SECONDS,
     same_site="lax",
     https_only=get_settings().cookie_secure,
 )
@@ -43,6 +49,17 @@ app.include_router(languages.router)
 app.include_router(student.router)
 app.include_router(teacher.router)
 app.include_router(materials.router)
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request: Request, exc: HTTPException) -> Response:
+    """A failed launch is a page in the Moodle frame: a line of text, not JSON."""
+    html = "text/html" in request.headers.get("accept", "")
+    if not (html and request.url.path.startswith("/lti/")):
+        return await http_exception_handler(request, exc)
+    log.warning("launch failed: %s %s", exc.status_code, exc.detail)
+    text = "СДО не отвечает" if exc.status_code == 502 else "Практика не открылась"
+    return launch.message_page(f"{text}, обновите страницу", exc.status_code)
 
 
 @app.get("/api/health")

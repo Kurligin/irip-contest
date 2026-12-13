@@ -262,7 +262,7 @@ describe("задание", () => {
   });
 
   it("без сессии — «Откройте практику из курса в СДО»", async () => {
-    routes["GET /api/teacher/practices/1"] = () => json({ detail: "x" }, 403);
+    routes["GET /api/teacher/practices/1"] = () => json({ detail: "x" }, 401);
     renderAt("/teacher/practice/1/tasks");
     expect(
       await screen.findByText("Откройте практику из курса в СДО"),

@@ -112,9 +112,23 @@ function serve(extra: Record<string, () => Response> = {}) {
 const fetchMock = vi.fn(
   async (url: string | URL | Request, init?: RequestInit) => {
     const route = routes[`${init?.method ?? "GET"} ${url}`];
-    return route ? route() : new Response("{}", { status: 404 });
+    const response = route ? await route() : json({}, 404)();
+    if (init?.method === "POST" && response.status === 201) {
+      // принятая отправка появляется в истории, как на сервере
+      const sent = await response.clone().json();
+      const old = await routes[`GET ${url}`]().json();
+      const submissions = [{ ...waiting, ...sent }, ...old.submissions];
+      routes[`GET ${url}`] = json({ ...old, submissions });
+    }
+    return response;
   },
 );
+
+const historyCalls = () =>
+  fetchMock.mock.calls.filter(
+    ([url, i]) =>
+      url === "/api/tasks/42/submissions" && (i?.method ?? "GET") === "GET",
+  ).length;
 
 const historyRows = () =>
   within(screen.getByText("Когда").closest("table")!).getAllByRole("row");
@@ -487,6 +501,16 @@ describe("примеры сразу после сдачи", () => {
     });
     renderAt("/practice/7/task/2");
     await screen.findByText("Задача 2. Максимум");
+    await userEvent.type(screen.getByLabelText("Код решения"), "int main();");
+    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    expect(
+      (await screen.findAllByText("Проверяем примеры…")).length,
+    ).toBeGreaterThan(0);
+    // один опрос не прошёл — спрашиваем снова
+    routes["GET /api/tasks/42/submissions"] = json({}, 502);
+    await waitFor(() => expect(historyCalls()).toBeGreaterThan(2), {
+      timeout: 3000,
+    });
     // пока проверка идёт, история перечитывается; вот её итог
     routes["GET /api/tasks/42/submissions"] = json({
       score: null,
@@ -494,11 +518,6 @@ describe("примеры сразу после сдачи", () => {
         item(101, { state: "failed", text: "Не проходит пример 1" }),
       ],
     });
-    await userEvent.type(screen.getByLabelText("Код решения"), "int main();");
-    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
-    expect(
-      (await screen.findAllByText("Проверяем примеры…")).length,
-    ).toBeGreaterThan(0);
     expect(
       (
         await screen.findAllByText(
@@ -508,5 +527,158 @@ describe("примеры сразу после сдачи", () => {
         )
       ).length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe("повторная отправка", () => {
+  const POST = "POST /api/tasks/42/submissions";
+  const at = new Date();
+  at.setHours(14, 20);
+  const same = { ...waiting, created_at: at.toISOString() };
+  const send = async (text: string) => {
+    renderAt("/practice/7/task/2");
+    await screen.findByText("Задача 2. Максимум");
+    await userEvent.type(screen.getByLabelText("Код решения"), text);
+    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+  };
+  const code = () =>
+    screen.getByLabelText<HTMLTextAreaElement>("Код решения").value;
+
+  it("то же решение — «уже отправлено» и ни одной новой строки", async () => {
+    serve({
+      "GET /api/tasks/42/submissions": json({
+        score: null,
+        submissions: [same],
+      }),
+      [POST]: json({ ...same, already_sent: true }),
+    });
+    await send("same");
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Это решение уже отправлено в 14:20",
+    );
+    expect(historyRows()).toHaveLength(2);
+    expect(screen.queryByText("Загружено, будет проверено")).toBeNull();
+    expect(code()).toBe("same");
+  });
+
+  it("сдано не сегодня — с датой", async () => {
+    serve({ [POST]: json({ ...waiting, already_sent: true }) });
+    await send("same");
+    expect((await screen.findByRole("status")).textContent).toMatch(
+      /^Это решение уже отправлено 26 ноября в \d\d:40$/,
+    );
+  });
+
+  it("код после ошибки остаётся в поле и уходит повтором", async () => {
+    const answers: [() => Response, string][] = [
+      [json({ detail: "Решение пустое" }, 422), "Решение пустое"],
+      [
+        json({ detail: [{ msg: "field required" }] }, 422),
+        "Проверьте введённое",
+      ],
+      [json({ detail: "Файл больше 256 КБ" }, 413), "Файл больше 256 КБ"],
+      [
+        () => new Response("<html>503</html>", { status: 503 }),
+        "Сервер не отвечает, попробуйте ещё раз",
+      ],
+      [
+        () => {
+          throw new TypeError("Failed to fetch");
+        },
+        "Сервер не отвечает, попробуйте ещё раз",
+      ],
+    ];
+    serve({ [POST]: answers[0][0] });
+    await send("int main");
+    for (const [answer, text] of answers) {
+      routes[POST] = answer;
+      await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+      await waitFor(() =>
+        expect(screen.getByRole("alert").textContent).toBe(text),
+      );
+      expect(code()).toBe("int main");
+      expect(historyRows()).toHaveLength(2);
+    }
+    routes[POST] = json({ ...waiting, id: 101 }, 201);
+    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    expect(await screen.findByText("Загружено, будет проверено")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("код, введённый после выбора файла, уходит вместо файла", async () => {
+    serve({ [POST]: json({ ...waiting, id: 101 }, 201) });
+    renderAt("/practice/7/task/2");
+    await screen.findByText("Задача 2. Максимум");
+    fireEvent.change(screen.getByLabelText("Файл решения"), {
+      target: { files: [new File(["old"], "a.cpp")] },
+    });
+    await userEvent.type(screen.getByLabelText("Код решения"), "new");
+    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    await screen.findByText("Загружено, будет проверено");
+    const post = fetchMock.mock.calls.find(([, i]) => i?.method === "POST")!;
+    expect(JSON.parse(post[1]!.body as string).source).toBe("new");
+  });
+});
+
+describe("какая отправка засчитывается", () => {
+  const LATE = "Не засчитывается: сдано после дедлайна";
+  const onTime = { ...waiting, id: 1, counted: true };
+
+  it("отметка видна до публикации, одна на историю", async () => {
+    serve({
+      "GET /api/tasks/42/submissions": json({
+        score: null,
+        submissions: [
+          { ...waiting, id: 2, counted: true },
+          {
+            ...waiting,
+            id: 1,
+            counted: false,
+            status_text: "Не засчитывается: есть более поздняя отправка",
+          },
+        ],
+      }),
+    });
+    renderAt("/practice/7/task/2");
+    expect(await screen.findAllByText("Засчитывается")).toHaveLength(1);
+    expect(historyRows()[1].textContent).toContain("Засчитывается");
+    expect(historyRows()[2].textContent).toContain("есть более поздняя");
+  });
+
+  it("единственная отправка — без отметки", async () => {
+    serve({
+      "GET /api/tasks/42/submissions": json({
+        score: null,
+        submissions: [onTime],
+      }),
+    });
+    renderAt("/practice/7/task/2");
+    await screen.findByText("Задача 2. Максимум");
+    await waitFor(() => expect(historyRows()).toHaveLength(2));
+    expect(screen.queryByText("Засчитывается")).toBeNull();
+  });
+
+  it("поздняя сдача: баннер говорит то же, что строка истории", async () => {
+    serve({
+      "GET /api/tasks/42/submissions": json({
+        score: null,
+        submissions: [onTime],
+      }),
+      "POST /api/tasks/42/submissions": json(
+        { ...waiting, id: 2, counted: false, status_text: LATE },
+        201,
+      ),
+    });
+    renderAt("/practice/7/task/2");
+    await screen.findByText("Задача 2. Максимум");
+    await userEvent.type(screen.getByLabelText("Код решения"), "late");
+    await userEvent.click(screen.getByRole("button", { name: "Отправить" }));
+    const sent = await screen.findByText("Решение отправлено");
+    expect(sent.parentElement!.textContent).toBe(
+      "Решение отправлено · не засчитывается: сдано после дедлайна",
+    );
+    expect(screen.queryByText("Загружено, будет проверено")).toBeNull();
+    expect(historyRows()[1].textContent).toContain(LATE);
+    expect(historyRows()[2].textContent).toContain("Засчитывается");
   });
 });

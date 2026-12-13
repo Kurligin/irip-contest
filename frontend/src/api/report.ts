@@ -1,6 +1,6 @@
 // Отчёт преподавателя и работа студента: запросы к /api/teacher и перевод ответов в форму экранов.
 import type { CodeLine, Flag, Ref, Student, Task, Work } from "../demo/types";
-import { ApiError, api } from "./http";
+import { api } from "./http";
 
 const BASE = "/api/teacher";
 
@@ -146,14 +146,6 @@ export type ReportStudent = Student & {
   /** последняя засчитанная отправка, ISO; null — отправок нет */
   changed: string | null;
 };
-
-export const NO_ACCESS = "Откройте практику из курса в СДО";
-
-export function errorText(e: unknown): string {
-  if (e instanceof ApiError)
-    return e.status === 401 || e.status === 403 ? NO_ACCESS : e.message;
-  return "Нет связи с сервером";
-}
 
 const AI_LEVEL: Record<string, string> = { strong: "сильное", weak: "слабое" };
 

@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { errorText } from "../api/http";
 import {
   deleteTask,
-  errorText,
   generateReference,
   LANG_LABEL,
   saveReference,

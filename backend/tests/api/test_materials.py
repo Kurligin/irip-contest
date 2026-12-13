@@ -19,6 +19,7 @@ from app.api import materials, student, teacher
 from app.config import get_settings
 from app.db import get_session
 from app.judging.grade import snapshot_for_publish
+from app.main import app
 from app.models import (
     AiSolution,
     Course,
@@ -131,6 +132,58 @@ def test_student_and_other_teacher_get_403(
             r = client.request(method, url, data={"prompt": "x"})
             assert r.status_code == 403, (user.name, url)
     assert session.get(Material, own.id) is not None
+
+
+def test_every_teacher_route_is_closed_to_a_student(
+    client: TestClient, world: World, session: Session
+) -> None:
+    """Walks the routes themselves: a new one without the check fails here."""
+    own = Material(
+        course_id=world.practice.course_id,
+        practice_id=world.practice.id,
+        source="upload",
+        key="k",
+        name="a.txt",
+        text="текст",
+    )
+    job = GenerationJob(practice_id=world.practice.id)
+    session.add_all([own, job])
+    session.commit()
+    ids = {
+        "practice_id": world.practice.id,
+        "group_id": world.group.id,
+        "task_id": world.task.id,
+        "test_id": world.task.tests[0].id,
+        "submission_id": world.other_sub.id,
+        "user_id": world.other.id,
+        "material_id": own.id,
+        "job_id": job.id,
+    }
+    routes = [
+        (method.upper(), path)
+        for path, methods in app.openapi()["paths"].items()
+        if path.startswith("/api/teacher")
+        for method in methods
+    ]
+    assert len(routes) > 30
+    for user in (world.student, world.stranger):
+        login(client, user)
+        for method, path in routes:
+            r = client.request(method, path.format(**ids), json={})
+            assert r.status_code in (403, 404), (user.name, method, path)
+            assert "input" not in r.text and "source" not in r.text
+
+
+def test_student_gets_no_draft_by_id(
+    client: TestClient, world: World, session: Session
+) -> None:
+    task = make_draft(session, world)
+    login(client, world.student)
+    assert client.get(f"/api/tasks/{task.id}").status_code == 404
+    assert client.get(f"/api/tasks/{task.id}/submissions").status_code == 404
+    sent = {"lang": "python", "source": "print(1)"}
+    r = client.post(f"/api/tasks/{task.id}/submissions", json=sent)
+    assert r.status_code == 404
 
 
 def test_tree_without_moodle_token_is_empty_with_a_reason(

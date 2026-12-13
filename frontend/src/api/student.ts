@@ -1,6 +1,6 @@
 // API студента: практика, задача, отправки (backend/app/api/student.py).
 import type { LangOption } from "../LanguagePicker";
-import { api, ApiError } from "./http";
+import { api } from "./http";
 
 export type TaskItem = {
   id: number;
@@ -54,6 +54,8 @@ export type HistoryItem = {
   lang_name: string;
   filename: string;
   late: boolean;
+  /** та, по которой ставится балл: выбирает сервер */
+  counted?: boolean;
   status_text: string;
   /** только из опубликованного снимка */
   verdicts: string[] | null;
@@ -80,13 +82,11 @@ type Created = {
   lang: string;
   lang_name: string;
   examples?: Examples | null;
+  /** то же решение, что и последнее: новой отправки нет, это — прежняя */
+  already_sent?: boolean;
 };
 
-export type Failed = { error: string };
-
 export const WAITING = "Ожидает проверки";
-export const OPEN_FROM_SDO = "Откройте практику из курса в СДО";
-
 /** расширение → язык, как _LANG_BY_SUFFIX в backend/app/judging/source.py */
 const LANG_BY_EXT = new Map([
   [".cpp", "cpp"],
@@ -108,41 +108,27 @@ export function langOfFile(name: string): string | null {
   return LANG_BY_EXT.get(ext) ?? null;
 }
 
-export function errorText(e: unknown): string {
-  if (!(e instanceof ApiError)) return "Нет связи с сервером";
-  return e.status === 401 || e.status === 403 ? OPEN_FROM_SDO : e.message;
-}
-
-async function orFailed<T>(load: () => Promise<T>): Promise<T | Failed> {
-  try {
-    return await load();
-  } catch (e) {
-    return { error: errorText(e) };
-  }
-}
-
 export const getLesson = (id: string) =>
-  orFailed(() => api.get<PracticeOut>(`/api/practices/${id}`));
+  api.get<PracticeOut>(`/api/practices/${id}`);
 
 /** n — номер задачи в практике (как в URL), API — по id задачи */
-export const getStudentTask = (id: string, n: number) =>
-  orFailed(async () => {
-    const practice = await api.get<PracticeOut>(`/api/practices/${id}`);
-    const item = practice.tasks.find((t) => t.position === n);
-    if (!item) return { practice, task: null, history: null };
-    const [task, history] = await Promise.all([
-      api.get<TaskOut>(`/api/tasks/${item.id}`),
-      api.get<History>(`/api/tasks/${item.id}/submissions`),
-    ]);
-    return { practice, task, history };
-  });
+export async function getStudentTask(id: string, n: number) {
+  const practice = await getLesson(id);
+  const item = practice.tasks.find((t) => t.position === n);
+  if (!item) return { practice, task: null, history: null };
+  const [task, history] = await Promise.all([
+    api.get<TaskOut>(`/api/tasks/${item.id}`),
+    getHistory(item.id),
+  ]);
+  return { practice, task, history };
+}
 
 /** файл уходит multipart-ом, код — JSON; оба — с выбранным вариантом языка */
 export async function submitSolution(
   taskId: number,
   lang: string,
   source: string | File,
-): Promise<HistoryItem> {
+): Promise<HistoryItem & Pick<Created, "already_sent">> {
   let body: FormData | { lang: string; source: string };
   if (typeof source === "string") body = { lang, source };
   else {
@@ -173,6 +159,12 @@ export const shortWhen = (at: string) =>
 /** «26 ноября в 21:40» */
 export const sentWhen = (at: string) =>
   `${ru({ day: "numeric", month: "long" }, at)} в ${time(at)}`;
+
+/** сегодняшнее — «в 14:20», раньше — «26 ноября в 14:20» */
+export const sentAt = (at: string) =>
+  new Date(at).toDateString() === new Date().toDateString()
+    ? `в ${time(at)}`
+    : sentWhen(at);
 
 /** «3 декабря, 23:59»; с годом — «3 декабря 2026, 23:59» */
 export const deadlineText = (at: string, withYear = false) =>

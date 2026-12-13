@@ -9,6 +9,19 @@ export class ApiError extends Error {
   }
 }
 
+export const OPEN_FROM_SDO = "Откройте практику из курса в СДО";
+const UNAVAILABLE = "Сервер не отвечает, попробуйте ещё раз";
+
+/** Сбой, а не отказ: нет сети или сервер упал — тот же запрос можно повторить. */
+export const isOutage = (e: unknown) =>
+  !(e instanceof ApiError) || e.status >= 500;
+
+/** Текст ошибки для человека: рядом с действием и на странице, которая не загрузилась. */
+export function errorText(e: unknown): string {
+  if (!(e instanceof ApiError)) return UNAVAILABLE;
+  return e.status === 401 || e.status === 403 ? OPEN_FROM_SDO : e.message;
+}
+
 async function request<T>(
   method: string,
   url: string,
@@ -24,7 +37,9 @@ async function request<T>(
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     const detail = typeof data?.detail === "string" ? data.detail : null;
-    throw new ApiError(response.status, detail ?? `Ошибка ${response.status}`);
+    // без текста от сервера: 5xx — он не ответил, 422 от FastAPI — список ошибок полей
+    const text = response.status >= 500 ? UNAVAILABLE : "Проверьте введённое";
+    throw new ApiError(response.status, detail ?? text);
   }
   return (response.status === 204 ? undefined : await response.json()) as T;
 }

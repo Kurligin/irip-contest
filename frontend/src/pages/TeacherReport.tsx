@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { errorText } from "../api/http";
 import {
   Link,
   useNavigate,
@@ -7,7 +8,6 @@ import {
 } from "react-router-dom";
 import {
   currentTotal,
-  errorText,
   getReport,
   gradeStatus,
   hasFlags,
@@ -21,7 +21,8 @@ import {
   type ReportStudent,
   type RunApi,
 } from "../api/report";
-import { useLoad } from "../useLoad";
+import { LoadFailed } from "../LoadFailed";
+import { LoadFailure, useLoad } from "../useLoad";
 import { TeacherLayout } from "./TeacherLayout";
 import { workPath } from "./TeacherWork";
 
@@ -153,10 +154,7 @@ export function TeacherReport() {
   const [query, setQuery] = useSearchParams();
   const groupId = Number(query.get("group")) || undefined;
   const [reload, setReload] = useState(0);
-  const data = useLoad(
-    () => getReport(id, groupId).catch(errorText),
-    [id, groupId, reload],
-  );
+  const data = useLoad(() => getReport(id, groupId), [id, groupId], reload);
   const [edits, setEdits] = useState<Record<number, Partial<ReportStudent>>>(
     {},
   );
@@ -169,7 +167,7 @@ export function TeacherReport() {
   const [sent, setSent] = useState<PublishApi | null>(null);
   const [error, setError] = useState("");
   const [publishing, setPublishing] = useState(false);
-  const gid = typeof data === "object" ? data?.group?.group_id : undefined;
+  const gid = data instanceof LoadFailure ? undefined : data?.group?.group_id;
 
   useEffect(() => {
     setRun(null);
@@ -187,7 +185,7 @@ export function TeacherReport() {
             setRun(r);
             if (r?.status === "done") setReload((n) => n + 1);
           },
-          () => undefined,
+          () => setRun({ ...run }), // сбой — спросить снова
         ),
       5000,
     );
@@ -195,7 +193,7 @@ export function TeacherReport() {
   }, [id, gid, run, busy]);
 
   if (data === null) return null;
-  if (typeof data === "string") return <p className="muted">{data}</p>;
+  if (data instanceof LoadFailure) return <LoadFailed failure={data} />;
 
   const { practice, tasks } = data;
   const students = data.students.map((s) => ({ ...s, ...edits[s.id] }));

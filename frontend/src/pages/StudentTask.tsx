@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
+import { errorText } from "../api/http";
 import {
   ACCEPT,
   deadlineText,
-  errorText,
   examplesPending,
   getHistory,
   getStudentTask,
   langOfFile,
   num,
+  sentAt,
   sentWhen,
   shortWhen,
   submitSolution,
@@ -17,9 +18,9 @@ import {
 } from "../api/student";
 import { LanguagePicker } from "../LanguagePicker";
 import { Layout } from "../Layout";
+import { LoadFailed } from "../LoadFailed";
 import { Markdown } from "../Markdown";
-import { useLoad } from "../useLoad";
-import { LoadFailed } from "./StudentLesson";
+import { LoadFailure, useLoad } from "../useLoad";
 
 /** 1000 → «1 секунда», 2000 → «2 секунды», 500 → «0,5 секунды» */
 function seconds(ms: number) {
@@ -51,16 +52,20 @@ export function StudentTask() {
   const [code, setCode] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [justSent, setJustSent] = useState(false);
+  /** когда отправлено то же самое решение, если его шлют ещё раз */
+  const [sameAs, setSameAs] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
-    if (!data || "error" in data || !data.task || !data.history) return;
+    if (!data || data instanceof LoadFailure || !data.task || !data.history)
+      return;
     setHistory(data.history.submissions);
     setLanguage(data.task.languages[0] ?? "");
     setCode("");
     setFile(null);
     setJustSent(false);
+    setSameAs(null);
     setError(null);
   }, [data]);
 
@@ -68,7 +73,8 @@ export function StudentTask() {
   const pendingId = examplesPending(history[0]?.examples)
     ? history[0].id
     : null;
-  const taskId = data && !("error" in data) ? data.task?.id : undefined;
+  const taskId =
+    data && !(data instanceof LoadFailure) ? data.task?.id : undefined;
   const polls = useRef(0);
   useEffect(() => {
     if (pendingId === null || taskId === undefined) return;
@@ -77,7 +83,7 @@ export function StudentTask() {
       polls.current += 1;
       getHistory(taskId).then(
         (h) => setHistory(h.submissions),
-        () => undefined,
+        () => setHistory((h) => [...h]), // сбой — спросить снова
       );
     }, EXAMPLES_POLL_MS);
     return () => clearTimeout(timer);
@@ -85,7 +91,7 @@ export function StudentTask() {
 
   const home = `/practice/${id}`;
   if (!data) return null;
-  if ("error" in data) return <LoadFailed error={data.error} home={home} />;
+  if (data instanceof LoadFailure) return <LoadFailed failure={data} />;
   const { practice, task } = data;
   if (!task) return <p>Задача не найдена</p>;
 
@@ -111,10 +117,17 @@ export function StudentTask() {
     try {
       const sent = await submitSolution(task.id, language, file ?? code);
       polls.current = 0; // у новой сдачи свои 2 минуты ожидания примеров
-      setHistory((h) => [sent, ...h]);
-      setJustSent(true);
+      if (!sent.already_sent) setHistory((h) => [sent, ...h]);
+      setJustSent(!sent.already_sent);
+      setSameAs(sent.already_sent ? sent.created_at : null);
       setError(null);
+      // какая теперь засчитывается, решает сервер
+      getHistory(task.id).then(
+        (h) => setHistory(h.submissions),
+        () => undefined,
+      );
     } catch (err) {
+      setSameAs(null);
       setError(errorText(err));
     } finally {
       setSending(false);
@@ -138,11 +151,15 @@ export function StudentTask() {
           </span>
         )}
       </div>
-      {last && last.status_text === WAITING && (
+      {last && (last.status_text === WAITING || justSent) && (
         <div className="banner">
           <span className="i">i</span>
           <div>
-            {justSent ? (
+            {last.status_text !== WAITING ? (
+              <>
+                <b>Решение отправлено</b> · {last.status_text.toLowerCase()}
+              </>
+            ) : justSent ? (
               <b>Загружено, будет проверено</b>
             ) : (
               <>
@@ -201,7 +218,10 @@ export function StudentTask() {
                 type="file"
                 accept={ACCEPT}
                 hidden
-                onChange={(e) => pick(e.target.files?.[0] ?? null)}
+                onChange={(e) => {
+                  pick(e.target.files?.[0] ?? null);
+                  e.target.value = ""; // тот же файл после правки выбирается снова
+                }}
                 aria-label="Файл решения"
               />
             </label>
@@ -218,11 +238,19 @@ export function StudentTask() {
               {error}
             </p>
           )}
+          {sameAs && (
+            <p className="small" role="status">
+              Это решение уже отправлено {sentAt(sameAs)}
+            </p>
+          )}
           <textarea
             className="code"
             rows={9}
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            onChange={(e) => {
+              setCode(e.target.value);
+              setFile(null); // отправляется то, что выбрано последним
+            }}
             aria-label="Код решения"
           />
           <h3 style={{ marginTop: 16 }}>История отправок</h3>
@@ -269,6 +297,9 @@ export function StudentTask() {
                           </div>
                         )}
                       </>
+                    )}
+                    {s.counted && history.length > 1 && (
+                      <div className="small ok-text">Засчитывается</div>
                     )}
                   </td>
                 </tr>

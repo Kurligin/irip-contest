@@ -113,12 +113,3 @@ export function TaskStrip({
     </div>
   );
 }
-
-/** Страница, которую не удалось загрузить: текст ошибки в каркасе СДО. */
-export function LoadError({ text }: { text: string }) {
-  return (
-    <Layout title="Практика">
-      <p className="bad-text">{text}</p>
-    </Layout>
-  );
-}

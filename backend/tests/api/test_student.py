@@ -6,8 +6,9 @@ from unittest import mock
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, event, select
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import ORMExecuteState, Session
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api import student
@@ -152,6 +153,7 @@ def test_submit_code_returns_uploaded_text(
         "lang",
         "lang_name",
         "examples",
+        "already_sent",
     }
     assert (body["lang"], body["lang_name"]) == ("python312", "Python 3.12.3")
     sub = session.get(Submission, body["id"])
@@ -270,7 +272,8 @@ def test_late_flag_after_deadline(
     assert client.post(url, json=code).status_code == 201
     settings.deadline = datetime.now(UTC) - timedelta(minutes=1)
     session.commit()
-    assert client.post(url, json=code).status_code == 201
+    other = {"lang": "python", "source": "print(2)"}
+    assert client.post(url, json=other).status_code == 201
     history = client.get(url).json()["submissions"]
     assert [s["late"] for s in history] == [True, False]  # newest first
 
@@ -711,3 +714,117 @@ def test_replaced_submission_says_nothing_about_examples(
     client.post(url, json={"lang": "python", "source": "print(3)"})
     new, old = client.get(url).json()["submissions"]
     assert new["examples"]["state"] == "queued" and old["examples"] is None
+
+
+# --- the same solution again --------------------------------------------------
+
+
+def _ids(client: TestClient, url: str) -> list[int]:
+    return [i["id"] for i in client.get(url).json()["submissions"]]
+
+
+def test_same_solution_again_is_the_same_submission(
+    client: TestClient, world: World
+) -> None:
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    body = {"lang": "python", "source": "print(3)\n"}
+    first = client.post(url, json=body)
+    assert first.status_code == 201 and first.json()["already_sent"] is False
+
+    again = client.post(url, json=body)
+    assert again.status_code == 200
+    assert again.json() == {**first.json(), "already_sent": True}
+    code, by_file = submit_file(client, world.task, "a.py", b"print(3)\n")
+    assert code == 200 and by_file["id"] == first.json()["id"]
+    assert _ids(client, url) == [first.json()["id"]]
+
+
+def test_another_text_or_variant_is_a_new_submission(
+    client: TestClient, session: Session, world: World
+) -> None:
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    _only(session, world.task, "cpp17", "cpp20", "python")
+    bodies = [("cpp17", "a"), ("cpp20", "a"), ("cpp17", "a"), ("cpp17", "a ")]
+    for lang, source in bodies:
+        r = client.post(url, json={"lang": lang, "source": source})
+        assert r.status_code == 201, (lang, source)
+    assert len(_ids(client, url)) == 4
+
+
+def test_same_solution_of_another_student_is_theirs(
+    client: TestClient, world: World
+) -> None:
+    url = f"/api/tasks/{world.task.id}/submissions"
+    for user in (world.student, world.other):
+        login(client, user)
+        r = client.post(url, json={"lang": "python", "source": "print(3)"})
+        assert r.status_code == 201
+
+
+def test_same_solution_retries_examples_the_sandbox_missed(
+    client: TestClient, session: Session, world: World
+) -> None:
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    body = {"lang": "python", "source": "print(3)"}
+    check = session.get(ExampleCheck, client.post(url, json=body).json()["id"])
+    assert check is not None
+    check.status, check.outcome = "done", "unavailable"
+    session.commit()
+    assert client.post(url, json=body).json()["examples"]["state"] == "queued"
+    assert (check.status, check.outcome) == ("queued", None)
+    # a finished check is not run again
+    check.status, check.outcome = "done", "passed"
+    session.commit()
+    assert client.post(url, json=body).json()["examples"]["state"] == "passed"
+
+
+def test_history_names_the_counted_one_before_publish(
+    client: TestClient, session: Session, world: World
+) -> None:
+    settings = GroupSettings(
+        practice_id=world.practice.id,
+        group_id=world.group.id,
+        deadline=datetime.now(UTC) + timedelta(days=1),
+    )
+    session.add(settings)
+    session.commit()
+    login(client, world.student)
+    url = f"/api/tasks/{world.task.id}/submissions"
+    for source in "ab":
+        client.post(url, json={"lang": "python", "source": source})
+    settings.deadline = datetime.now(UTC)
+    session.commit()
+    late = client.post(url, json={"lang": "python", "source": "c"}).json()
+    assert late["status_text"] == "Не засчитывается: сдано после дедлайна"
+    items = client.get(url).json()["submissions"]
+    assert [(i["counted"], i["status_text"]) for i in items] == [
+        (False, "Не засчитывается: сдано после дедлайна"),
+        (True, WAITING),
+        (False, "Не засчитывается: есть более поздняя отправка"),
+    ]
+    # the deadline moved: the rule follows it at once, the stored flag does not matter
+    settings.deadline = datetime.now(UTC) + timedelta(days=1)
+    session.commit()
+    items = client.get(url).json()["submissions"]
+    assert [i["counted"] for i in items] == [True, False, False]
+
+
+def test_submit_locks_the_user_before_reading_the_last_one(
+    client: TestClient, session: Session, world: World
+) -> None:
+    """SQLite has no row locks: what Postgres is asked for, and in what order."""
+    login(client, world.student)
+    asked: list[str] = []
+
+    @event.listens_for(session, "do_orm_execute")
+    def record(state: ORMExecuteState) -> None:
+        asked.append(str(state.statement.compile(dialect=postgresql.dialect())))
+
+    body = {"lang": "python", "source": "print(3)"}
+    client.post(f"/api/tasks/{world.task.id}/submissions", json=body)
+    [lock] = [i for i, sql in enumerate(asked) if "FOR NO KEY UPDATE" in sql]
+    read = [i for i, sql in enumerate(asked) if "FROM submissions" in sql]
+    assert "FROM users" in asked[lock] and lock < min(read)
