@@ -85,19 +85,22 @@ def _group_names(session: Session, course_id: int) -> dict[int, tuple[int, str]]
 
 
 def _first_like(
-    history: list[Submission], target: Submission, prints: Prints
+    history: list[Submission], paired: Submission, target: Submission, prints: Prints
 ) -> Submission:
-    """The student's earliest work already similar to `target`: sending the same
-    solution again later does not make its author the second."""
-    return min(
-        (
-            s
-            for s in history
-            if base_lang(s.lang) == base_lang(target.lang)
-            and similarity(prints.of(s), prints.of(target)) >= PEER_SIMILAR
-        ),
-        key=_sent,
-    )
+    """The student's earliest work that already was `paired`, the one similar to
+    `target`: sending the solution again does not make its author the second. The
+    early work must be about the whole of it: a stub sent in advance is contained in
+    any solution and proves nothing."""
+
+    def same(s: Submission) -> bool:
+        a, b = prints.of(s), prints.of(paired)
+        return (
+            base_lang(s.lang) == base_lang(paired.lang)
+            and len(a & b) >= PEER_SIMILAR * max(len(a), len(b))
+            and similarity(a, prints.of(target)) >= PEER_SIMILAR
+        )
+
+    return min([paired, *filter(same, history)], key=_sent)
 
 
 def _sent(sub: Submission) -> tuple[datetime, int]:
@@ -161,8 +164,8 @@ def _similar(
     # (the peer's earliest work like this one, this student's earliest like the peer's)
     firsts = {
         peer.id: (
-            _first_like(history[peer.user_id], sub, prints),
-            _first_like(history[sub.user_id], peer, prints),
+            _first_like(history[peer.user_id], peer, sub, prints),
+            _first_like(history[sub.user_id], sub, peer, prints),
         )
         for peer in alike
     }

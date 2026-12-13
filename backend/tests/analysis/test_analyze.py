@@ -304,6 +304,17 @@ def test_an_unlike_early_work_does_not_make_one_first(
     assert peer["earlier"] is True
 
 
+def test_a_stub_sent_in_advance_does_not_make_one_first(
+    session: Session, world: World
+) -> None:
+    stub = MERGE[: len(MERGE) // 3]
+    submit(session, world.s1, world.task, stub, minutes=-60)
+    submit(session, world.s2, world.task, MERGE, minutes=-30)
+    copy = submit(session, world.s1, world.task, COPY)
+    [peer] = analyze_submission(session, copy).similar_to
+    assert peer["earlier"] is True
+
+
 def test_resubmission_drops_the_old_pair(session: Session, world: World) -> None:
     theirs = submit(session, world.s3, world.task, COPY, minutes=-30)
     analyze_submission(session, submit(session, world.s1, world.task, MERGE))
