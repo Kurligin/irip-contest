@@ -99,19 +99,16 @@ if [ "$seeded" != 1 ]; then
     docker compose cp moodle/mirea-gerb.png moodle:/tmp/mirea-gerb.png
     in_moodle < moodle/sdo_look.php
     step "Демо-курс: задачи, студенты и работы"
-    # the course makes its accounts with password = login; they are replaced right below
-    in_moodle admin/cli/cfg.php --name=passwordpolicy --set=0 < /dev/null
     sh moodle/asd_seed.sh
-fi
-if [ "$seeded" != 1 ] || [ ! -s demo-accounts.txt ]; then
-    step "Случайные пароли демо-аккаунтов"
-    rm -f demo-accounts.txt
-    (umask 077 && in_moodle < moodle/public_passwords.php > demo-accounts.txt)
-fi
-if [ "$seeded" != 1 ]; then
     step "Практика со всеми видами результатов"
     sh moodle/asd_full.sh
+    rm -f demo-accounts.txt # of a stand that was here before
     in_moodle admin/cli/cfg.php --name=irip_demo --set=1 < /dev/null
+fi
+if [ ! -s demo-accounts.txt ]; then
+    step "Случайные пароли демо-аккаунтов"
+    (umask 077 && in_moodle < moodle/public_passwords.php > demo-accounts.txt.new)
+    mv demo-accounts.txt.new demo-accounts.txt
 fi
 
 spent=$(($(date +%s) - started))

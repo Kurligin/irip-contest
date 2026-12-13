@@ -25,8 +25,9 @@ sh start.sh <адрес>
    в `.env` строки `LTI_*`, затем пересоздаёт `app` и `worker`.
 5. `moodle/sdo_look.php` — русский язык, название сайта и оформление как в СДО.
 6. `moodle/asd_seed.sh` — демо-курс: разделы, материалы, практики, студенты, задачи и работы.
-7. `moodle/public_passwords.php` — случайные пароли демо-аккаунтов в `demo-accounts.txt` (права 600).
-8. `moodle/asd_full.sh` — практика, где видны все результаты сервиса.
+7. `moodle/asd_full.sh` — практика, где видны все результаты сервиса.
+8. `moodle/public_passwords.php` — пароли демо-аккаунтов в `demo-accounts.txt` (права 600). До этого
+   шага у них случайные пароли, которые нигде не записаны.
 
 Шаги 5–8 выполняются один раз: отметка о них (`irip_demo`) хранится в базе Moodle. Если удалить
 `demo-accounts.txt`, следующий запуск выдаст новые пароли. Прервавшийся запуск можно повторить.
@@ -46,7 +47,7 @@ sh start.sh <адрес>
 - `MOODLE_ADMIN_WS_TOKEN` — сервис `irip-admin`, создание курса, пользователей, групп, зачислений;
   нужен только скрипту `seed.py`.
 
-`MOODLE_ADMIN_PASSWORD` — пароль `admin` при установке Moodle; после шага 7 действует пароль из
+`MOODLE_ADMIN_PASSWORD` — пароль `admin` при установке Moodle; после шага 8 действует пароль из
 `demo-accounts.txt`.
 
 ### Почему приложение ходит в Moodle по внешнему адресу
@@ -70,16 +71,14 @@ sh start.sh <адрес>
 ### Второй курс: три группы по 25 студентов
 
 Необязательный курс «Информатика (демо)» (`inf-demo`) с группами ИКБО-01-26…ИКБО-03-26
-(`student01`…`student75`) и `teacher1` создаёт `seed.py` (Python 3, без зависимостей). Пароли новых
-аккаунтов равны логинам, поэтому политика паролей на время создания выключается:
+(`student01`…`student75`) и `teacher1` создаёт `seed.py` (Python 3, без зависимостей):
 ```sh
-docker compose exec -T moodle php admin/cli/cfg.php --name=passwordpolicy --set=0
 python3 moodle/seed.py
 python3 moodle/check.py                 # три группы по 25, код выхода 0
 rm demo-accounts.txt && sh start.sh <адрес>   # новые случайные пароли всем демо-аккаунтам
 ```
-Только для закрытой сети: `docker compose exec -T moodle php < moodle/demo_passwords.php` делает
-пароли `admin`, `teacher1` и `student…` равными логинам.
+Только для стенда, недоступного посторонним: `docker compose exec -T moodle php < moodle/demo_passwords.php` делает
+пароли всех демо-аккаунтов, включая `admin`, равными логинам и выключает политику паролей.
 
 ## Обновление приложения
 
@@ -94,7 +93,7 @@ Moodle обновляет свою базу сам при старте ново�
 ## Публичный сервер (HTTPS)
 
 `start.sh` рассчитан на адрес в локальной сети по HTTP. На сервере с доменом `.env` заполняется вручную
-по образцу `moodle/.env.example`, дальше те же скрипты по одному. Отличия:
+по образцу `moodle/.env.example` (права 600), дальше те же скрипты по одному. Отличия:
 
 - Два поддомена одного домена, например `sdo.<домен>` (Moodle) и `app.<домен>` (приложение):
   сессионная кука приложения `SameSite=Lax` доходит до встроенного окна, только если сайты
@@ -111,17 +110,16 @@ Moodle обновляет свою базу сам при старте ново�
 - В `.env`: `MOODLE_URL=https://sdo.<домен>`, `PUBLISH_ADDR=127.0.0.1`, `MOODLE_SSLPROXY=true`,
   `COOKIE_SECURE=true`, `FORWARDED_ALLOW_IPS=*`.
 - `JOBE_USERS` — по числу ядер сервера.
-- Демо-аккаунтам — только случайные пароли: после `asd_seed.sh` сразу `public_passwords.php`.
+- `demo_passwords.php` не запускать.
 
 ```sh
 docker compose build && docker compose up -d      # дальше — когда Moodle ответит
 sh moodle/setup_ws.sh
 TOOL_URL=https://app.<домен> sh moodle/register_lti.sh
 docker compose exec -T -e SITE_NAME="<название сайта>" moodle php < moodle/sdo_look.php
-docker compose exec -T moodle php admin/cli/cfg.php --name=passwordpolicy --set=0   # для asd_seed.sh
 sh moodle/asd_seed.sh
-(umask 077; docker compose exec -T moodle php < moodle/public_passwords.php > demo-accounts.txt)
 sh moodle/asd_full.sh
+(umask 077; docker compose exec -T moodle php < moodle/public_passwords.php > demo-accounts.txt)
 ```
 
 ## Оценки, поставленные вручную
