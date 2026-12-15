@@ -2,7 +2,7 @@ import type { Practice, Submission, Task, TaskStatus } from "./types";
 
 export const practice: Practice = {
   id: 1,
-  title: "🧩 Практика. Массивы",
+  title: "Практика. Массивы",
   course: "Алгоритмы и структуры данных [I.26-27]",
   section: "Массивы и строки",
   deadline: "3 декабря 2026, 23:59",

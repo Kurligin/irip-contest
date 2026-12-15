@@ -333,7 +333,12 @@ export function TeacherReport() {
                           <span className="of"> / {max}</span>
                         </>
                       )}
-                      {s.locked && " 🔒"}
+                      {s.locked && (
+                        <>
+                          {" "}
+                          <Lock />
+                        </>
+                      )}
                       {s.total !== undefined && (
                         <>
                           {" "}
@@ -469,14 +474,51 @@ export function TeacherReport() {
           ))}
         </p>
       )}
-      <p className="small muted legend">
-        <span className="dot bad"></span> нарушение правил, сильное подозрение
-        на ИИ, проходит только примеры · <span className="dot warn"></span>{" "}
-        оформление, похожесть, почерк, слабое подозрение ·{" "}
-        <span className="dot first"></span> есть похожие, сдал первым ·{" "}
-        <span className="dot late"></span> после дедлайна · ✎ изменено вручную ·
-        🔒 выставлено очно
-      </p>
+      <ul className="legend small muted">
+        <li>
+          <span className="dot bad"></span>Нарушение правил, сильное подозрение
+          на ИИ, проходит только примеры
+        </li>
+        <li>
+          <span className="dot warn"></span>Оформление, похожесть, почерк,
+          слабое подозрение на ИИ
+        </li>
+        <li>
+          <span className="dot first"></span>Есть похожие, эта сдана первой
+        </li>
+        <li>
+          <span className="dot late"></span>Сдано после дедлайна
+        </li>
+        <li>
+          <span className="edited">✎</span>Изменено вручную
+        </li>
+        <li>
+          <Lock />
+          Выставлено очно
+        </li>
+      </ul>
     </TeacherLayout>
+  );
+}
+
+/** Замок «выставлено очно»: контурный, в цвет текста, а не эмодзи. */
+function Lock() {
+  return (
+    <svg
+      className="lock"
+      viewBox="0 0 12 14"
+      width="11"
+      height="13"
+      role="img"
+      aria-label="Выставлено очно"
+    >
+      <rect x="1" y="6" width="10" height="7" rx="1.5" fill="currentColor" />
+      <path
+        d="M3.5 6V4a2.5 2.5 0 0 1 5 0v2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+    </svg>
   );
 }

@@ -137,7 +137,7 @@ export function StudentTask() {
   return (
     <Layout title={task.title}>
       <Link className="back" to={home}>
-        ← К уроку «{practice.title.replace(/^🧩 /, "")}»
+        ← К уроку «{practice.title}»
       </Link>
       <div className="title-row">
         <h1>
@@ -213,7 +213,7 @@ export function StudentTask() {
             />
             <span className="spacer"></span>
             <label className="btn secondary">
-              📎 {file ? file.name : "Загрузить решение"}
+              {file ? file.name : "Загрузить решение"}
               <input
                 type="file"
                 accept={ACCEPT}

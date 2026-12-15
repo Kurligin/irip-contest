@@ -20,7 +20,7 @@ import {
 // ответы в форме backend/app/api/student.py
 const practice = (over: Partial<PracticeOut> = {}): PracticeOut => ({
   id: 7,
-  title: "🧩 Практика. Массивы",
+  title: "Практика. Массивы",
   course: "Алгоритмы и структуры данных",
   deadline: "2026-12-03T20:59:00Z",
   tasks: [

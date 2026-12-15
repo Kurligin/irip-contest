@@ -111,7 +111,7 @@ function GradeForm({
           checked={locked}
           onChange={(e) => setLocked(e.target.checked)}
         />
-        🔒 Выставлено очно
+        Выставлено очно
       </label>
       <div className="row" style={{ marginTop: 14 }}>
         <button className="btn lg" onClick={save}>

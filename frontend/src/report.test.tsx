@@ -383,14 +383,14 @@ describe("отчёт на живом API", () => {
     expect(row.textContent).toContain("—");
   });
 
-  it("выставлено очно: 🔒, балл не редактируется и не отправляется", async () => {
+  it("выставлено очно: замок, балл не редактируется и не отправляется", async () => {
     routes["PUT /api/teacher/grades/2/1"] = {
       body: { final_score: 9, final_comment: "очно", locked_in_person: true },
     };
     renderAt("/teacher/practice/1/report");
     const total = (await screen.findAllByTestId("total"))[1];
     expect(total.textContent).toContain("9");
-    expect(total.textContent).toContain("🔒");
+    expect(within(total).getByLabelText("Выставлено очно")).toBeTruthy();
     await userEvent.click(total);
     expect((screen.getByLabelText("Итог") as HTMLInputElement).disabled).toBe(
       true,

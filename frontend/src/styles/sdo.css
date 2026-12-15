@@ -90,7 +90,7 @@ input[type=checkbox], input[type=radio] { width: 17px; height: 17px; accent-colo
 /* в таблице длинная отметка («Не засчитывается: есть более поздняя отправка») переносится,
    иначе узкая колонка во фрейме Moodle расползается вбок */
 .table .chip { white-space: normal; }
-.chip.ok { background: color-mix(in srgb, var(--success) 14%, var(--bg)); color: var(--success); }
+.chip.ok { background: color-mix(in srgb, var(--success) 14%, var(--bg)); color: var(--success-fg); }
 .chip.warn { background: color-mix(in srgb, var(--warning) 22%, var(--bg)); color: var(--fg); }
 .chip.bad { background: color-mix(in srgb, var(--danger) 12%, var(--bg)); color: var(--danger); }
 .chip.info { background: var(--primary-soft); color: var(--primary); }
@@ -206,7 +206,7 @@ details.test .io.three { grid-template-columns: 1fr 1fr 1fr; }
 details.test .choice { margin: 0 4px 12px 44px; }
 details.test pre { max-height: 140px; overflow: auto; }
 .group-head { display: flex; gap: 10px; align-items: baseline; margin: 18px 0 4px; font-weight: 700; }
-.ok-text { color: var(--success); }
+.ok-text { color: var(--success-fg); }
 .bad-text { color: var(--danger); }
 
 /* Матрица отчёта */
@@ -312,7 +312,7 @@ ul.plain li:first-child { border-top: 0; }
 }
 .grid td.cell { text-align: center; white-space: nowrap; }
 .grid td.cell a { color: var(--fg); font-weight: 600; }
-.grid td.cell.ok a { color: var(--success); }
+.grid td.cell.ok a { color: var(--success-fg); }
 .grid td.cell.bad a { color: var(--danger); }
 .grid td.cell.none { color: var(--fg-muted); }
 .grid .of { color: var(--fg-muted); font-weight: 400; font-size: 13px; }
@@ -492,3 +492,10 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
   .mt-fold { width: 32px; }
   .mt-del { min-width: 40px; }
 }
+
+/* Легенда под журналом: пункт на строку, сеткой, маркер в своей колонке */
+.legend { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px 24px; }
+.legend li { display: grid; grid-template-columns: 18px 1fr; align-items: baseline; }
+.legend .dot { margin: 0; }
+.legend .edited { color: var(--primary); }
+.lock { vertical-align: -1px; color: var(--fg-muted); }

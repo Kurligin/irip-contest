@@ -4,6 +4,7 @@
   --primary-hover: #2b4c8c;
   --primary-soft: #e8effb;   /* фон баннера «Кубок ИРИП», подсветки */
   --success: #1ca374;
+  --success-fg: #137a56;     /* зелёный текст: #1ca374 на белом даёт только 3:1 */
   --warning: #f0ad4e;
   --danger: #ca3120;
   --info: #a1b2d1;
