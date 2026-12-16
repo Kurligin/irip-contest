@@ -550,7 +550,7 @@ describe("работа студента на живом API", () => {
     ]);
   });
 
-  it("«Все тесты»: вердикт вместо ✗, по клику — ввод, ответ и вывод", async () => {
+  it("«Все тесты»: вердикт вместо ✗, ввод и вывод не раскрываются", async () => {
     routes["GET /api/teacher/submissions/101"] = {
       body: {
         ...submission,
@@ -569,36 +569,8 @@ describe("работа студента на живом API", () => {
     renderAt("/teacher/practice/1/student/1/task/2?group=5");
     await heading();
     expect(screen.getByText("WA")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "свой" }));
-    expect(screen.getByText("Вывод")).toBeTruthy();
-    expect(screen.getByText("5", { selector: "pre" })).toBeTruthy();
-    expect(screen.getByText("4", { selector: "pre" })).toBeTruthy();
-  });
-
-  it("длинный тест — «Показать полностью» берёт полный текст", async () => {
-    const long = "1".repeat(3000);
-    routes["GET /api/teacher/submissions/101"] = {
-      body: {
-        ...submission,
-        tests: [
-          {
-            ...verdict(2, "большой", "TLE", 2000, 3000),
-            input: long.slice(0, 2000),
-            expected: "",
-            output: null,
-            truncated: true,
-          },
-        ],
-      },
-    };
-    routes["GET /api/teacher/submissions/101/runs/3"] = {
-      body: { input: long, expected: "", output: null },
-    };
-    renderAt("/teacher/practice/1/student/1/task/2?group=5");
-    await heading();
-    await userEvent.click(screen.getByRole("button", { name: "большой" }));
-    await userEvent.click(screen.getByText("Показать полностью"));
-    expect(await screen.findByText(long, { selector: "pre" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "свой" })).toBeNull();
+    expect(screen.queryByText("Вывод")).toBeNull();
   });
 
   it("похожие работы: имя, группа, процент и ссылка на ту работу", async () => {

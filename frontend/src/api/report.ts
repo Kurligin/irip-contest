@@ -405,12 +405,6 @@ export function publishSummary(r: PublishApi): string {
 export const publish = (id: string, groupId: number) =>
   api.post<PublishApi>(`${BASE}/practices/${id}/groups/${groupId}/publish`);
 
-/** «Показать полностью» на экране работы: ввод, ответ и вывод теста целиком */
-export const getRunFull = (sid: number, testId: number) =>
-  api.get<{ input: string; expected: string; output: string | null }>(
-    `${BASE}/submissions/${sid}/runs/${testId}`,
-  );
-
 export const saveGrade = (uid: number, practiceId: string, body: GradeBody) =>
   api.put<GradeApi>(`${BASE}/grades/${uid}/${practiceId}`, body);
 

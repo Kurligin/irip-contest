@@ -267,6 +267,15 @@ ul.plain li:first-child { border-top: 0; }
 .statement .tool { min-width: 28px; height: 26px; padding: 0 6px; border: 1px solid var(--line); border-radius: calc(var(--radius) / 2);
   background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
 .statement .tool:hover { background: var(--bg-soft); }
+.statement .formulas { position: relative; }
+.statement .formulas > summary { list-style: none; display: inline-flex; align-items: center; }
+.statement .formulas > summary::-webkit-details-marker { display: none; }
+.statement .formulas[open] > summary { background: var(--primary-soft); color: var(--primary); }
+.formula-grid { position: absolute; right: 0; top: 30px; z-index: 5; display: grid; grid-template-columns: repeat(4, 96px); gap: 4px;
+  padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 6px 20px rgb(0 0 0 / 0.12); }
+.formula-grid button { height: 48px; border: 1px solid var(--line); border-radius: calc(var(--radius) / 2); background: var(--bg);
+  color: var(--fg); font-size: 15px; cursor: pointer; overflow: hidden; }
+.formula-grid button:hover { background: var(--primary-soft); border-color: var(--primary); }
 .statement .seg { display: inline-flex; margin-left: 8px; border: 1px solid var(--line); border-radius: calc(var(--radius) / 2); overflow: hidden; }
 .statement .seg button { border: 0; background: var(--bg); color: var(--fg-muted); font: inherit; font-size: 13px; font-weight: 400; padding: 3px 10px; cursor: pointer; }
 .statement .seg button.on { background: var(--primary-soft); color: var(--primary); }
@@ -323,7 +332,6 @@ ul.plain li:first-child { border-top: 0; }
 
 /* Работа → «Все тесты»: имя теста раскрывает ввод, ответ и вывод */
 button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
-.test-detail pre { max-height: 140px; overflow: auto; margin: 2px 0 8px; padding: 6px 8px; background: var(--bg-soft); border: 1px solid var(--line); border-radius: var(--radius); font-family: var(--font-mono); font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
 
 /* Задачи по материалам курса: меню «+», черновики в полосе, окно с деревом, статус генерации */
 .add-menu { position: relative; display: inline-flex; }
@@ -467,6 +475,7 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
   .add-menu-list { right: 0; }
   .add-menu-list button { min-height: 44px; }
   .statement .field-head { flex-wrap: wrap; gap: 6px; }
+  .formula-grid { grid-template-columns: repeat(3, 88px); right: auto; left: 0; }
   .statement .field-head > span:first-child { flex: 1 1 calc(100% - 190px); }
   .statement .field-head > .spacer { display: none; }
   .statement .seg { margin-left: 0; }
