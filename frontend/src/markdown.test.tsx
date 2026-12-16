@@ -110,6 +110,21 @@ describe("StatementEditor", () => {
     fireEvent.click(screen.getByTitle("Корень"));
     expect(area.value).toBe("$\\sqrt{n}$ $\\sqrt{x}$");
   });
+
+  it("несохранённое условие — браузер переспросит при закрытии вкладки", () => {
+    const close = () => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const { rerender } = render(<StatementEditor name="s" initial="Дано n" />);
+    expect(close()).toBe(false);
+    const area = screen.getByLabelText("Условие");
+    fireEvent.change(area, { target: { value: "Дано m" } });
+    expect(close()).toBe(true);
+    rerender(<StatementEditor name="s" initial="Дано m" />); // сохранили
+    expect(close()).toBe(false);
+  });
 });
 
 describe("inMath", () => {

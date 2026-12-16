@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import katex from "katex";
 import { Markdown } from "./Markdown";
 
@@ -66,6 +66,15 @@ export function StatementEditor({
   const future = useRef<[string, number][]>([]);
   const typedAt = useRef(0);
   const stepAt = useRef(0);
+
+  // несохранённое условие: браузер переспросит при закрытии вкладки; после сохранения
+  // задача перечитывается, и `initial` становится равным тексту
+  useEffect(() => {
+    if (text === initial) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", ask);
+    return () => removeEventListener("beforeunload", ask);
+  }, [text, initial]);
 
   const caret = () => area.current?.selectionStart ?? text.length;
 
