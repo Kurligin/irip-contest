@@ -330,8 +330,6 @@ ul.plain li:first-child { border-top: 0; }
 .grid .chip { margin: 0; }
 .grid td select, .grid td input[type=datetime-local] { width: auto; min-width: 150px; }
 
-/* Работа → «Все тесты»: имя теста раскрывает ввод, ответ и вывод */
-button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--primary); cursor: pointer; text-align: left; }
 
 /* Задачи по материалам курса: меню «+», черновики в полосе, окно с деревом, статус генерации */
 .add-menu { position: relative; display: inline-flex; }
@@ -383,7 +381,7 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: var
   input, select, textarea { font-size: 16px !important; max-width: 100%; }
   .btn { max-width: 100%; overflow-wrap: anywhere; }
   .btn.lg { padding: 8px 16px; }
-  .check, button.link, .failures button { min-height: 40px; }
+  .check, .failures button { min-height: 40px; }
   .chip { white-space: normal; }
   .tag button { min-width: 32px; min-height: 40px; }
   .tags input { min-height: 40px; }

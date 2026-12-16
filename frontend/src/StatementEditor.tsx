@@ -28,7 +28,7 @@ const FORMULAS: [string, string, string, string, string][] = [
   ["\\log_2 n", "Логарифм", "\\log_2 ", "", "n"],
   ["O(n \\log n)", "Асимптотика", "O(", ")", "n \\log n"],
   ["\\lfloor x \\rfloor", "Целая часть", "\\lfloor ", " \\rfloor", "x"],
-  ["|x|", "Модуль", "|", "|", "x"],
+  ["\\lvert x \\rvert", "Модуль", "\\lvert ", " \\rvert", "x"], // не `|`: он режет ячейку таблицы
   ["10^{9}", "Предел значения", "10^{", "}", "9"],
   ["1 \\le n \\le 10^5", "Ограничение", "1 \\le ", " \\le 10^5", "n"],
 ];
@@ -61,35 +61,57 @@ export function StatementEditor({
   const [preview, setPreview] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
   const [palette, setPalette] = useState(false);
-  const past = useRef<string[]>([]);
-  const future = useRef<string[]>([]);
+  // шаг отмены — текст и курсор до правки
+  const past = useRef<[string, number][]>([]);
+  const future = useRef<[string, number][]>([]);
   const typedAt = useRef(0);
+  const stepAt = useRef(0);
 
-  // новое значение; набор подряд (пауза меньше секунды) — один шаг отмены
+  const caret = () => area.current?.selectionStart ?? text.length;
+
+  // набор подряд — один шаг отмены, пока пауза меньше секунды и шаг не длиннее трёх
   function change(next: string, typing = false) {
     const now = Date.now();
-    if (!typing || now - typedAt.current > 1000) past.current.push(text);
+    if (
+      !typing ||
+      now - typedAt.current > 1000 ||
+      now - stepAt.current > 3000
+    ) {
+      past.current.push([text, caret()]);
+      stepAt.current = now;
+    }
     typedAt.current = typing ? now : 0;
     future.current = [];
     setText(next);
   }
 
-  function travel(from: string[], to: string[]) {
-    const prev = from.pop();
-    if (prev === undefined) return;
-    to.push(text);
+  function travel(from: [string, number][], to: [string, number][]) {
+    const step = from.pop();
+    if (step === undefined) return;
+    to.push([text, caret()]);
     typedAt.current = 0;
-    setText(prev);
+    setText(step[0]);
+    requestAnimationFrame(() =>
+      area.current?.setSelectionRange(step[1], step[1]),
+    );
   }
 
   function wrap(before: string, after: string, sample: string, math = false) {
     const el = area.current;
     if (!el) return;
     const { selectionStart: s, selectionEnd: e } = el;
-    const picked = text.slice(s, e) || sample;
-    const dollar = math && !inMath(text.slice(0, s)) ? "$" : "";
-    const head = dollar + before;
-    change(text.slice(0, s) + head + picked + after + dollar + text.slice(e));
+    // `$` из выделения разрезал бы формулу пополам
+    const picked =
+      (math ? text.slice(s, e).replace(/\$/g, "") : text.slice(s, e)) || sample;
+    const head0 = text.slice(0, s);
+    const tail0 = text.slice(e);
+    const dollar = math && !inMath(head0) ? "$" : "";
+    // `$` вплотную к соседней формуле склеился бы с ней в `$$`
+    const pad = (near: string) => (dollar && near === "$" ? " " : "");
+    const head = pad(head0.slice(-1)) + dollar + before;
+    change(
+      head0 + head + picked + after + dollar + pad(tail0[0] ?? "") + tail0,
+    );
     const from = s + head.length;
     requestAnimationFrame(() => {
       el.focus();
@@ -170,7 +192,10 @@ export function StatementEditor({
           <button
             type="button"
             className={preview ? "on" : ""}
-            onClick={() => setPreview(true)}
+            onClick={() => {
+              setPreview(true);
+              setPalette(false);
+            }}
           >
             Предпросмотр
           </button>

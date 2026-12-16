@@ -97,6 +97,19 @@ describe("StatementEditor", () => {
     fireEvent.keyDown(area, { key: "z", ctrlKey: true });
     expect(area.value).toBe("Дано n");
   });
+
+  it("формула рядом с готовой не склеивается, `$` из выделения не режет её", () => {
+    render(<StatementEditor name="statement" initial="$n$" />);
+    const area = screen.getByLabelText("Условие") as HTMLTextAreaElement;
+    area.setSelectionRange(3, 3);
+    fireEvent.click(screen.getByText("Формула"));
+    fireEvent.click(screen.getByTitle("Корень"));
+    expect(area.value).toBe("$n$ $\\sqrt{x}$");
+    area.setSelectionRange(0, 3);
+    fireEvent.click(screen.getByText("Формула"));
+    fireEvent.click(screen.getByTitle("Корень"));
+    expect(area.value).toBe("$\\sqrt{n}$ $\\sqrt{x}$");
+  });
 });
 
 describe("inMath", () => {
