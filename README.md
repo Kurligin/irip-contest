@@ -1,8 +1,39 @@
-# irip-contest
+# Оракул
 
-Сервис проверки задач по программированию внутри СДО на Moodle. Студент сдаёт код в практике курса,
-после дедлайна сервис прогоняет работы группы в песочнице, а преподаватель смотрит отчёт, правит баллы
-и выставляет их в журнал Moodle.
+**Автопроверка практических заданий в СДО.** Студент сдаёт код в практике курса Moodle и сразу видит, проходят ли примеры из условия. После дедлайна сервис прогоняет работы группы в песочнице на полном наборе тестов, а утром преподаватель получает отчёт с предварительными баллами, похожими работами и признаками использования ИИ, правит баллы и выставляет их в журнал Moodle одной кнопкой.
+
+> [!NOTE]
+> Студенческий чемпионат по продуктовому программированию **«Кубок ИРИП»** 2026, Институт радиоэлектроники и индустриального программирования РТУ МИРЭА. Команда **«Спайс Герлс»**, защита 18 декабря 2026.
+
+<p align="center">
+  <a href="https://irip.kurligin.ru"><img src="https://img.shields.io/badge/Стенд-irip.kurligin.ru-2f6fe0?style=for-the-badge" alt="Стенд"></a>
+  <a href="docs/defense/Оракул.pdf"><img src="https://img.shields.io/badge/Презентация-PDF-1d1d1f?style=for-the-badge" alt="Презентация, PDF"></a>
+  <a href="docs/defense/Оракул.pptx"><img src="https://img.shields.io/badge/Презентация-PPTX-1d1d1f?style=for-the-badge" alt="Презентация, PPTX"></a>
+  <a href="docs/defense/speech.md"><img src="https://img.shields.io/badge/Текст_выступления-MD-1d1d1f?style=for-the-badge" alt="Текст выступления"></a>
+</p>
+
+![Отчёт преподавателя по практике «Обходы графа»: баллы группы по задачам, отметки похожести и подозрения на ИИ, тесты, которые чаще всего не прошли](docs/img/report.png)
+
+<sub>Стенд, курс «Алгоритмы и структуры данных», практика «Обходы графа (BFS/DFS)». Баллы предварительные, итог ставит преподаватель; цветные точки — причины, на которые стоит посмотреть; внизу — тесты, которые группа чаще всего не прошла.</sub>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/React-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React">
+  <img src="https://img.shields.io/badge/Moodle-5.3_·_LTI_1.3-F98012?style=flat-square&logo=moodle&logoColor=white" alt="Moodle LTI 1.3">
+  <img src="https://img.shields.io/badge/Песочница-Jobe-5A5A5A?style=flat-square" alt="Jobe">
+  <img src="https://img.shields.io/badge/LLM-GigaChat-21A038?style=flat-square" alt="GigaChat">
+  <img src="https://img.shields.io/badge/Docker_Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose">
+</p>
+
+## Артефакты для жюри
+
+- **Работающий стенд** — https://irip.kurligin.ru (вход в сервис только из курса СДО; учётные записи переданы организатору)
+- **Презентация, PDF** — [docs/defense/Оракул.pdf](docs/defense/Оракул.pdf)
+- **Презентация, PPTX** — [docs/defense/Оракул.pptx](docs/defense/Оракул.pptx)
+- **Текст выступления** — [docs/defense/speech.md](docs/defense/speech.md)
+- **Запуск у себя** — раздел «Быстрый запуск» ниже, одна команда `sh start.sh <адрес машины>`
 
 ## Быстрый запуск
 
